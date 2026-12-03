@@ -99,8 +99,14 @@ def init_db():
             FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
         );
         CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, id);
+        CREATE TABLE IF NOT EXISTS projects (
+            id TEXT PRIMARY KEY, name TEXT NOT NULL, root_path TEXT NOT NULL UNIQUE,
+            knowledge_version INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'active',
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_projects_status ON projects(status);
         CREATE TABLE IF NOT EXISTS tasks (
-            id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, user_message TEXT NOT NULL, attachments_json TEXT,
+            id TEXT PRIMARY KEY, project_id TEXT, conversation_id TEXT NOT NULL, user_message TEXT NOT NULL, attachments_json TEXT,
             initial_message_event_id TEXT,
             status TEXT NOT NULL, result TEXT, error TEXT, checkpoint_json TEXT,
             created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
@@ -193,6 +199,9 @@ def init_db():
             con.execute("UPDATE messages SET event_id=? WHERE id=?", (uuid.uuid4().hex, row["id"]))
         con.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_event_id ON messages(event_id) WHERE event_id IS NOT NULL")
         task_columns = {row[1] for row in con.execute("PRAGMA table_info(tasks)").fetchall()}
+        if "project_id" not in task_columns:
+            con.execute("ALTER TABLE tasks ADD COLUMN project_id TEXT")
+        con.execute("CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id, created_at)")
         if "attachments_json" not in task_columns:
             con.execute("ALTER TABLE tasks ADD COLUMN attachments_json TEXT")
         if "initial_message_event_id" not in task_columns:
@@ -403,17 +412,17 @@ def get_conversation_attachments(cid: str) -> list[dict]:
     return result
 
 
-def create_task(cid: str, user_message: str, attachments: list[dict] | None = None) -> dict:
+def create_task(cid: str, user_message: str, attachments: list[dict] | None = None, *, project_id: str | None = None) -> dict:
     """Create a task and its original user event atomically."""
     tid, ts, event_id = str(uuid.uuid4()), now(), uuid.uuid4().hex
     attachment_json = json.dumps(attachments or [], ensure_ascii=False)
     with _lock, connect() as con:
         con.execute(
             """INSERT INTO tasks
-               (id,conversation_id,user_message,attachments_json,initial_message_event_id,
+               (id,project_id,conversation_id,user_message,attachments_json,initial_message_event_id,
                 status,created_at,updated_at)
-               VALUES(?,?,?,?,?,'queued',?,?)""",
-            (tid, cid, user_message, attachment_json, event_id, ts, ts),
+               VALUES(?,?,?,?,?,?,'queued',?,?)""",
+            (tid, project_id, cid, user_message, attachment_json, event_id, ts, ts),
         )
         con.execute(
             """INSERT INTO messages
@@ -423,6 +432,48 @@ def create_task(cid: str, user_message: str, attachments: list[dict] | None = No
         )
         con.execute("UPDATE conversations SET updated_at=? WHERE id=?", (ts, cid))
     return get_task(tid)
+
+
+def create_project(name: str, root_path: str, project_id: str | None = None) -> dict:
+    """Register a durable project shared by multiple independent tasks."""
+    pid, ts = str(project_id or uuid.uuid4()), now()
+    with _lock, connect() as con:
+        con.execute(
+            "INSERT INTO projects(id,name,root_path,knowledge_version,status,created_at,updated_at) "
+            "VALUES(?,?,?,1,'active',?,?)",
+            (pid, str(name or "LocalAgent Project")[:160], str(root_path), ts, ts),
+        )
+    return get_project(pid)
+
+
+def get_project(project_id: str) -> dict | None:
+    with connect() as con:
+        row = con.execute("SELECT * FROM projects WHERE id=?", (project_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def list_projects(status: str = "active") -> list[dict]:
+    with connect() as con:
+        rows = con.execute("SELECT * FROM projects WHERE status=? ORDER BY updated_at DESC", (status,)).fetchall()
+        return [dict(row) for row in rows]
+
+
+def assign_task_project(task_id: str, project_id: str) -> None:
+    ts = now()
+    with _lock, connect() as con:
+        if not con.execute("SELECT 1 FROM projects WHERE id=?", (project_id,)).fetchone():
+            raise ValueError(f"Unknown project id: {project_id}")
+        con.execute("UPDATE tasks SET project_id=?, updated_at=? WHERE id=?", (project_id, ts, task_id))
+
+
+def update_project(project_id: str, **fields) -> None:
+    allowed = {"name", "root_path", "knowledge_version", "status"}
+    values = {key: value for key, value in fields.items() if key in allowed}
+    values["updated_at"] = now()
+    with _lock, connect() as con:
+        con.execute("UPDATE projects SET " + ", ".join(f"{key}=?" for key in values) + " WHERE id=?",
+                    (*values.values(), project_id))
+
 
 def update_task(tid: str, **fields):
     allowed = {"status", "result", "error", "checkpoint_json", "initial_message_event_id"}
