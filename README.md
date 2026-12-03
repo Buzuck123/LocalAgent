@@ -335,3 +335,8 @@ load_file_for_model and ask_model share the same container-file preparation path
 Browser uploads are stored unchanged under workspace/work and are exposed inside the conversation container as /host-workspace/<filename>. The user message tells the agent to load each file with load_file_for_model; the original prompt is included only once, and the file is not also duplicated as a direct attachment. Unsupported formats and over-budget files are reported explicitly.
 
 Ollama adapter compatibility is intentionally not probed by this implementation; media transport is based on the configured model-family assumptions and should be validated separately.
+
+
+## Experimental Planner–Executor Project Knowledge
+
+Plan-mode projects now have a persistent SQLite Project registry and a bind-mounted Project Root shared by tasks that are explicitly assigned the same `project_id`. Project Knowledge is stored in `.localagent/knowledge/` as Planner-owned Markdown (`project_brief.md`, `architecture.md`, `contracts.md`, `decisions.md`, `handoffs/`, and `manifest.md`). The first multi-stage plan initializes the knowledge folder; after an accepted stage, the Planner LLM prepares a handoff and proposes full Markdown replacements only for affected current documents. The files are saved in the project workspace and included in the controller's Git checkpoint. Context Builder creates a stage-specific package from the knowledge in a clean LLM call; the Executor still verifies uncertain knowledge against the actual project files. Context Discovery helper is implemented as an isolated LLM utility, but its Executor tool wiring and project-selection UI/API remain follow-up integration work. Simple Mode remains on its existing task-scoped flow.
