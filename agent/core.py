@@ -2499,7 +2499,7 @@ Rules:
 - revise_step means replace the current stage approach. Provide a revised task_prompt. The controller restores the Git checkpoint from before this stage and starts a fresh Executor context. Consider previous stage instructions and attempts supplied in planning_context; do not repeat a failed approach.
 - revise_plan means the current route is no longer suitable or the remaining plan needs restructuring. Return ONLY the remaining stages as short strings in plan_update.steps. Do not repeat completed work. Preserve the original user goal. The Python controller assigns ids and defaults; do not generate metadata. If no stage is completed or skipped yet, do not return a one-stage plan: choose retry_step/continue_step for a single remaining action, or return at least two genuinely necessary stages.
 - When useful, split an oversized current stage into smaller stages. Reconsider all remaining work, not just the last action.
-- If revision_required is true, choose revise_plan and make the new route meaningfully different from the unsuccessful one.
+- If revision_required asks for a stage-level change, choose revise_step or revise_plan as instructed. If it explicitly requires a plan revision, choose revise_plan and make the new route meaningfully different from the unsuccessful one.
 - question means reasonable alternatives and a meaningfully revised route have been exhausted. Explain the obstacle and ask the user one specific question. The controller pauses the task in the `question` step state.
 - Never claim an action occurred unless evidence shows it.
 """
@@ -5926,7 +5926,7 @@ class Agent:
                                     # A deterministic acceptance check is a sufficient
                                     # completion receipt for this step. Do not ask the model
                                     # to re-vote on a fact the program has already verified.
-                                    if acceptance_proof:
+                                    if acceptance_proof and state.get("execution_mode") == "simple":
                                         completed_step_id = active_step["id"]
                                         set_step_status(
                                             plan,
@@ -6391,11 +6391,10 @@ class Agent:
                                 deterministic_check, settings.workspace_path, messages, task_id
                             )
                         )
-                        if deterministic_ok:
-                            # The worker's final response is already available. A
-                            # successful deterministic acceptance check is sufficient
-                            # evidence; do not spend another LLM request merely to
-                            # approve completion or restate the same result.
+                        if deterministic_ok and state.get("execution_mode") == "simple":
+                            # Preserve legacy Direct-mode behavior. In Planner-Executor
+                            # mode even a passed deterministic check is only evidence;
+                            # Planner still makes the stage decision.
                             decision = {
                                 "decision": "complete_step",
                                 "reason": "Deterministic acceptance check passed; successful tool evidence is present.",
@@ -6421,7 +6420,8 @@ class Agent:
                         # continue/complete with an exact, actionable retry.
                         acceptance_check = active_step.get("acceptance_check")
                         if (
-                            choice in {"complete_step", "continue_step"}
+                            state.get("execution_mode") == "simple"
+                            and choice in {"complete_step", "continue_step"}
                             and acceptance_check is not None
                             and not verify_acceptance_check_state(
                                 acceptance_check, settings.workspace_path, messages, task_id
@@ -6468,7 +6468,7 @@ class Agent:
                         consecutive_failures = int(
                             state.get("step_tool_failures", {}).get(active_step_id, 0) or 0
                         )
-                        if consecutive_failures >= 3 and choice != "revise_plan":
+                        if state.get("execution_mode") == "simple" and consecutive_failures >= 3 and choice != "revise_plan":
                             decision = dict(decision)
                             decision["reason"] = (
                                 f"На этапе {active_step_id} получено "
@@ -6498,8 +6498,9 @@ class Agent:
                             tool_evidence = state.get("step_tool_evidence", {}).get(
                                 active_step["id"], []
                             )
-                            evidence_problem = _completion_evidence_problem(
-                                active_step, tool_evidence, acceptance_proof
+                            evidence_problem = (
+                                _completion_evidence_problem(active_step, tool_evidence, acceptance_proof)
+                                if state.get("execution_mode") == "simple" else None
                             )
 
                             if evidence_problem:
@@ -6561,9 +6562,11 @@ class Agent:
                                     task_id,
                                     after_step_id=active_step["id"],
                                 )
-                                deterministic_reconciled = reconcile_plan_with_workspace(
-                                    plan, settings.workspace_path, messages, task_id,
-                                    after_step_id=active_step["id"],
+                                deterministic_reconciled = (
+                                    reconcile_plan_with_workspace(
+                                        plan, settings.workspace_path, messages, task_id,
+                                        after_step_id=active_step["id"],
+                                    ) if state.get("execution_mode") == "simple" else []
                                 )
                                 reconciled = review_reconciled + deterministic_reconciled
                                 if reconciled:
