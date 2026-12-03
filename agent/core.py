@@ -2478,7 +2478,14 @@ Describe only the concrete work and observable checks needed for this step. Do n
 Return only JSON, without Markdown: {"task_prompt":"Concrete work and checks for this step"}
 """
 
-STEP_REVIEW_SYSTEM_PROMPT = """Review the current LocalAgent plan step and the WHOLE task plan. Consider the original goal, completed work, remaining stages, latest observations and previous attempts. Return one compact JSON object, without Markdown:
+STEP_REVIEW_SYSTEM_PROMPT = """You are the PROJECT PLANNER and REVIEWER, not the Executor.
+You own the user's complete goal and direct the project from beginning to end. You receive the original task, the current complete plan (including completed stages and their accepted results), the current stage's expected result, and the Executor's report. Compare the report with the stage expectation in the context of the overall goal and remaining plan.
+
+Do not implement the project, write or edit its source files, or perform the Executor's work. Your role is to plan, review, verify at a sensible top level, and decide the next action. You may use tools to inspect/check the result. If this stage was expected to create files, verify that the expected files exist and are non-empty, and inspect the project/file structure as needed. For code, run syntax/build checks and tests when the stage required tests or the Executor says tests were created/run. For tables or databases, inspect their structure and basic integrity. Use judgment: do not exhaustively read large files, dump whole datasets into context, or perform a needless audit. These checks guide your decision; they are not a rigid controller quality gate. You may accept a useful partial result even if it is not perfect, then adapt the next stage or remaining plan to the actual state.
+
+When revising a stage or plan, use the whole task, actual project state, completed-stage results, and what failed before. Avoid repeating previous approaches. Never claim that a check ran unless you actually ran it or its result was supplied.
+
+Return one compact JSON object, without Markdown:
 {"decision":"complete_step | retry_step | continue_step | revise_plan | question","reason":"what was tried and why it cannot proceed","question":"specific question for the user, only for question","verification":"optional concise evidence note for complete_step","reconciled_steps":[{"step_id":"existing later step id","verification":"concrete observed result"}],"task_prompt":"next instruction, only for retry_step/continue_step","plan_update":{"steps":["remaining stage 1","remaining stage 2"]}}
 Rules:
 - `verification` is optional. Do not repeat or invalidate an otherwise sound decision because this descriptive note is absent; the controller creates a concise receipt from `reason` and the executor result.
@@ -3271,135 +3278,106 @@ def _planning_context_snapshot(plan, state=None, messages=None):
 def _review_step(
     plan, step, result_text, messages, step_tool_evidence=None,
     max_attempts=3, reasoning=True, revision_required=None,
-    planning_context=None,
+    planning_context=None, task_id=None, planner_model="bonsai2.5-27b",
 ):
-    recent_messages = []
-    for message in messages[-20:]:
-        if not isinstance(message, dict):
-            continue
-        role = message.get("role")
-        if role == "tool":
-            tool_name = str(message.get("tool_name") or "")
-            internal = message.get("_localagent_internal")
-            if tool_name == "terminal" and isinstance(internal, dict):
-                terminal_state = str(internal.get("state") or "")
-                terminal_failed = (
-                    internal.get("timed_out") is True
-                    or terminal_state in {"failed", "timed_out", "interrupted"}
-                    or (
-                        isinstance(internal.get("exit_code"), int)
-                        and not isinstance(internal.get("exit_code"), bool)
-                        and internal.get("exit_code") != 0
-                    )
-                )
-                # The terminal tool message is a plain transcript, not a JSON
-                # {ok: true/false} receipt. Skip successful/running transcripts;
-                # retain only actual failed, timed-out, or interrupted operations.
-                if not terminal_failed:
-                    continue
-                error_text = str(
-                    internal.get("_terminal_output") or message.get("content", "") or ""
-                )
-                if terminal_state:
-                    error_text = f"Terminal state: {terminal_state}. {error_text}"
-            else:
-                # Successful structured receipts are already represented in
-                # step_tool_evidence. Keep only failures here.
-                parsed = _parse_json_object(message.get("content", ""))
-                if isinstance(parsed, dict) and parsed.get("ok") is True:
-                    continue
-                error_payload = parsed.get("error") if isinstance(parsed, dict) else None
-                if error_payload is None and isinstance(parsed, dict):
-                    nested = parsed.get("result")
-                    error_payload = nested.get("error") if isinstance(nested, dict) else nested
-                if isinstance(error_payload, dict):
-                    error_text = _model_visible_tool_result(tool_name, error_payload)
-                else:
-                    error_text = error_payload if error_payload is not None else str(message.get("content", ""))[:1200]
-            recent_messages.append({
-                "role": "tool_error",
-                "tool_name": tool_name if tool_name in {"terminal", "load_file_for_model", "publish_file", "get_tool_result"} else "legacy_result",
-                "error": str(error_text or "Tool result could not be parsed")[:1200],
-            })
-        elif role == "user":
-            content = str(message.get("content", "") or "").strip()
-            if content:
-                recent_messages.append({"role": "user", "content": content[:1200]})
-        elif role == "assistant" and message.get("tool_calls"):
-            visible_calls = _model_visible_tool_calls(message.get("tool_calls"))
-            if visible_calls:
-                recent_messages.append({
-                    "role": "assistant_tool_calls",
-                    "tool_calls": visible_calls,
-                })
-    recent_messages = recent_messages[-12:]
-    review_evidence = []
-    for item in (step_tool_evidence if isinstance(step_tool_evidence, list) else [])[-12:]:
-        if not isinstance(item, dict):
-            continue
-        tool_name = str(item.get("tool_name") or "")
-        raw_arguments = str(item.get("arguments_summary") or "")
-        if tool_name in {"terminal_start", "terminal_poll", "terminal_input", "terminal_interrupt", "terminal_resize"}:
-            tool_name = "terminal"
-            arguments_summary = ""
-        else:
-            try:
-                parsed_arguments = json.loads(raw_arguments)
-                if isinstance(parsed_arguments, dict):
-                    parsed_arguments = {
-                        key: value for key, value in parsed_arguments.items()
-                        if key not in {"operation_id", "process_id", "pool", "session", "cursor", "next_cursor"}
-                        and not key.startswith("_")
-                    }
-                    arguments_summary = json.dumps(parsed_arguments, ensure_ascii=False, default=str)[:500]
-                else:
-                    arguments_summary = raw_arguments[:500]
-            except (TypeError, json.JSONDecodeError):
-                arguments_summary = raw_arguments[:500]
-        raw_summary = str(item.get("result_summary") or "")
-        try:
-            parsed_summary = json.loads(raw_summary)
-            if isinstance(parsed_summary, dict) and isinstance(parsed_summary.get("result"), dict):
-                parsed_summary = parsed_summary["result"]
-            safe_summary = _model_visible_tool_result(tool_name, parsed_summary)
-            result_summary = json.dumps(safe_summary, ensure_ascii=False, default=str)[:900]
-        except (TypeError, json.JSONDecodeError):
-            result_summary = raw_summary[:900]
-        review_evidence.append({
-            "tool_name": tool_name if tool_name in {"terminal", "load_file_for_model", "publish_file", "get_tool_result"} else "legacy_result",
-            "arguments_summary": arguments_summary,
-            "result_summary": result_summary,
-        })
+    # Planner gets a compact management snapshot, never the Executor's raw
+    # transcript, tool-result summaries, or failure-by-failure conversation.
+    # The complete goal and current plan remain visible so it can redirect
+    # subsequent stages when a partial result is worth accepting.
     review_context = dict(planning_context) if isinstance(planning_context, dict) else {}
-    # Recent dialogue is represented above; do not send the same user messages
-    # and action intents a second time inside the planning snapshot.
+    # Do not pass historical plan revisions or raw recent dialogue: Planner
+    # receives the authoritative current plan and stage statuses only.
+    review_context.pop("revision_history", None)
     review_context.pop("recent_dialogue", None)
-    review_context.pop("steps", None)  # The authoritative current plan is already supplied above.
-    review_context.pop("goal", None)
     payload = {
-        "goal": plan["goal"],
-        "plan": plan,
-        "current_step": step,
-        "task_prompt": step.get("task_prompt"),
-        "success_criteria": step.get("success_criteria", [step["expected_result"]]),
-        "step_tool_evidence": review_evidence,
-        "latest_model_result": result_text,
-        "recent_interaction": recent_messages,
-        "revision_required": revision_required,
+        "original_user_task": plan.get("goal"),
+        "current_plan_and_stage_statuses": plan,
+        "completed_stage_results": [
+            {
+                "step_id": item.get("id"),
+                "description": item.get("description"),
+                "expected_result": item.get("expected_result"),
+                "status": item.get("status"),
+                "accepted_result": item.get("verification"),
+            }
+            for item in plan.get("steps", [])
+            if isinstance(item, dict) and item.get("status") in {"completed", "skipped"}
+        ],
+        "current_stage": {
+            "description": step.get("description"),
+            "expected_result": step.get("expected_result"),
+            "success_criteria": step.get("success_criteria", [step.get("expected_result")]),
+            "executor_instruction": step.get("task_prompt"),
+        },
+        "executor_report": str(result_text or ""),
         "planning_context": review_context,
+        "revision_required": revision_required,
     }
+    planner_messages = [
+        {"role": "system", "content": STEP_REVIEW_SYSTEM_PROMPT},
+        {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+    ]
+    planner_tools = [
+        item for item in TOOL_DEFINITIONS
+        if isinstance(item, dict)
+        and isinstance(item.get("function"), dict)
+        and item["function"].get("name") == "terminal"
+    ]
     last_error = None
     for _ in range(max_attempts):
         try:
-            response = _client_chat(
-                [
-                    {"role": "system", "content": STEP_REVIEW_SYSTEM_PROMPT},
-                    {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
-                ],
-                None,
-                reasoning=reasoning,
-            )
-            content = response.get("message", {}).get("content", "")
+            # Planner can inspect/check project state through terminal. There is
+            # intentionally no arbitrary call-count ceiling: it decides when it
+            # has enough evidence, while the task controller's normal lifecycle
+            # and tool-operation safeguards still apply.
+            while True:
+                response = _client_chat(
+                    planner_messages,
+                    planner_tools,
+                    reasoning=reasoning,
+                    model=planner_model,
+                )
+                assistant_message = response.get("message", {}) or {}
+                tool_calls = assistant_message.get("tool_calls") or []
+                if not tool_calls:
+                    content = assistant_message.get("content", "")
+                    break
+                for call in tool_calls:
+                    function = call.get("function", {}) if isinstance(call, dict) else {}
+                    tool_name = str(function.get("name") or "")
+                    arguments, arguments_error = _parse_tool_arguments(function.get("arguments", {}))
+                    if tool_name != "terminal":
+                        tool_result = {"ok": False, "error": "Planner review may use terminal for checking only; project implementation belongs to Executor."}
+                    elif arguments_error:
+                        tool_result = {"ok": False, "error": arguments_error}
+                    elif not task_id:
+                        tool_result = {"ok": False, "error": "Task ID unavailable; Planner cannot access the task sandbox for verification."}
+                    else:
+                        try:
+                            tool_result = _dispatch_tool_for_task(
+                                tool_name,
+                                arguments,
+                                task_id,
+                                idempotency_key="planner-review-" + uuid.uuid4().hex,
+                                context_messages=planner_messages,
+                                main_model=planner_model,
+                            )
+                        except Exception as tool_exc:
+                            tool_result = {"ok": False, "error": f"{type(tool_exc).__name__}: {str(tool_exc)[:1600]}"}
+                    planner_messages.append({
+                        "role": "assistant",
+                        "content": assistant_message.get("content", ""),
+                        "tool_calls": [call],
+                    })
+                    visible_result = _model_visible_tool_result(tool_name, tool_result)
+                    if not isinstance(visible_result, str):
+                        visible_result = json.dumps(visible_result, ensure_ascii=False, default=str)
+                    planner_messages.append({
+                        "role": "tool",
+                        "tool_call_id": call.get("id", "planner-terminal"),
+                        "name": tool_name or "terminal",
+                        "content": visible_result[:12000],
+                    })
             decision = _parse_step_decision(content)
             if decision.get("decision") == "complete_step" and not decision.get("verification"):
                 # Keep the persisted step receipt useful without forcing the
