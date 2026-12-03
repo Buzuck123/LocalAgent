@@ -462,6 +462,33 @@ def list_projects(status: str = "active") -> list[dict]:
         rows = con.execute("SELECT * FROM projects WHERE status=? ORDER BY updated_at DESC", (status,)).fetchall()
         return [dict(row) for row in rows]
 
+def get_task_project(task_id: str) -> dict | None:
+    with connect() as con:
+        row = con.execute(
+            "SELECT p.* FROM projects p JOIN tasks t ON t.project_id=p.id WHERE t.id=?",
+            (task_id,),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def list_projects_for_conversation(conversation_id: str, status: str = "active") -> list[dict]:
+    """List persistent projects and recent task counts for project-selection UI."""
+    with connect() as con:
+        rows = con.execute(
+            """SELECT p.*, COUNT(t.id) AS task_count,
+                      MAX(t.updated_at) AS last_task_at
+               FROM projects p LEFT JOIN tasks t ON t.project_id=p.id
+               WHERE p.status=?
+               GROUP BY p.id ORDER BY p.updated_at DESC""",
+            (status,),
+        ).fetchall()
+        return [dict(row) for row in rows
+                if row["task_count"] == 0 or con.execute(
+                    "SELECT 1 FROM tasks WHERE project_id=? AND conversation_id=? LIMIT 1",
+                    (row["id"], conversation_id),
+                ).fetchone()]
+
+
 
 def assign_task_project(task_id: str, project_id: str) -> None:
     ts = now()
