@@ -2466,7 +2466,7 @@ PLAN_CONTEXT_MARKER = "[LOCAL_AGENT_PLAN_CONTEXT]"
 PLAN_SYSTEM_PROMPT = """Create a concise execution plan for LocalAgent.
 Do not create a final-answer, final-report, or user-facing summary stage. The final response is produced after the plan is resolved, outside the plan.
 Return a SIMPLE numbered or bulleted plain-text list. Do NOT return JSON, code fences, ids, dependencies, acceptance checks, or other metadata.
-Each list item must describe one meaningful, independently reviewable result-oriented stage in one short sentence. Use a plan only when the work genuinely has multiple distinct stages; do not create a one-stage plan. For complex tasks, usually use 3-6 stages. Do not split work into tiny tool-level actions. Do not put the entire project implementation into the first stage; keep stages distinct and avoid making an early stage a vague instruction to "build the project". Do not plan every implementation detail in advance; leave details of later stages to be refined when they become current. Keep stages in a sensible order, but do not invent dependencies or filenames.
+Each stage must be a self-contained task specification: identify its input data or existing project state, the concrete work to perform, and the observable result to produce. A stage must be executable independently without seeing the user's overall request. Keep each stage independently reviewable. Use a plan only when the work genuinely has multiple distinct stages; do not create a one-stage plan. For complex tasks, usually use 3-6 stages. Do not split work into tiny tool-level actions. Do not put the entire project implementation into the first stage; keep stages distinct and avoid making an early stage a vague instruction to "build the project". Do not plan every implementation detail in advance; leave details of later stages to be refined when they become current. Keep stages in a sensible order, but do not invent dependencies or filenames.
 The plan is a working hypothesis, not a rigid script. The agent may later split a stage, replace the remaining stages, or change the approach when new information makes the current plan unsuitable.
 For spreadsheets, inspect workbook structure first, process only relevant sheets, and do not load an entire workbook into model context. Use Python libraries such as openpyxl or pandas; use SQLite for large aggregations. Do not manually parse XLSX ZIP/XML when a suitable library covers the need.
 Never replace a directory existence check with a fabricated marker file. Do not turn your own examples into additional user requirements. Do not invent output paths; use only paths stated by the user or discovered during execution.
@@ -2487,7 +2487,7 @@ Do not implement the project, write or edit its source files, or perform the Exe
 When revising a stage or plan, use the whole task, actual project state, completed-stage results, and what failed before. Avoid repeating previous approaches. Never claim that a check ran unless you actually ran it or its result was supplied.
 
 Return one compact JSON object, without Markdown:
-{"decision":"complete_step | retry_step | continue_step | revise_plan | question","reason":"what was tried and why it cannot proceed","question":"specific question for the user, only for question","verification":"optional concise evidence note for complete_step","reconciled_steps":[{"step_id":"existing later step id","verification":"concrete observed result"}],"task_prompt":"next instruction, only for retry_step/continue_step","plan_update":{"steps":["remaining stage 1","remaining stage 2"]}}
+{"decision":"complete_step | continue_step | revise_step | revise_plan | question","reason":"what was tried and why it cannot proceed","question":"specific question for the user, only for question","verification":"optional concise evidence note for complete_step","reconciled_steps":[{"step_id":"existing later step id","verification":"concrete observed result"}],"task_prompt":"next instruction, only for retry_step/continue_step","plan_update":{"steps":["remaining stage 1","remaining stage 2"]}}
 Rules:
 - `verification` is optional. Do not repeat or invalidate an otherwise sound decision because this descriptive note is absent; the controller creates a concise receipt from `reason` and the executor result.
 - You may accept a stage when the Executor produced a useful, usable partial result even if it does not perfectly match every expectation. Explain the gap and update the next stage or remaining plan so the project moves forward from the actual state. Do not demand perfection when adapting the plan is more sensible.
@@ -2495,14 +2495,101 @@ Rules:
 - Detect scope leakage: if the executor performed work belonging to later stages, list each demonstrably completed later stage in `reconciled_steps` using its exact existing step_id and concrete observed evidence. Do not include work that was merely planned or attempted. Preserve results and do not demand that already completed work be repeated. Return an empty list when no later stage is demonstrably complete.
 - Assistant text alone is not proof of an external action. Respect any existing machine-checkable acceptance criterion.
 - Evidence marked `task_level_before_planning` records real successful actions from before this plan existed. Use it to understand what has already been done and avoid repeating it, but do not treat it alone as proof that the current stage is complete; inspect the actual outputs and compare them with the current stage criteria.
-- retry_step means the current approach can be corrected; task_prompt is required.
-- continue_step means more work remains within the current stage; task_prompt is required.
+- continue_step means continue the same stage in the same Executor context; task_prompt contains only the additional clarification/instruction and is required.
+- revise_step means replace the current stage approach. Provide a revised task_prompt. The controller restores the Git checkpoint from before this stage and starts a fresh Executor context. Consider previous stage instructions and attempts supplied in planning_context; do not repeat a failed approach.
 - revise_plan means the current route is no longer suitable or the remaining plan needs restructuring. Return ONLY the remaining stages as short strings in plan_update.steps. Do not repeat completed work. Preserve the original user goal. The Python controller assigns ids and defaults; do not generate metadata. If no stage is completed or skipped yet, do not return a one-stage plan: choose retry_step/continue_step for a single remaining action, or return at least two genuinely necessary stages.
 - When useful, split an oversized current stage into smaller stages. Reconsider all remaining work, not just the last action.
 - If revision_required is true, choose revise_plan and make the new route meaningfully different from the unsuccessful one.
 - question means reasonable alternatives and a meaningfully revised route have been exhausted. Explain the obstacle and ask the user one specific question. The controller pauses the task in the `question` step state.
 - Never claim an action occurred unless evidence shows it.
 """
+
+
+def _task_project_root(task_id: str) -> str:
+    """Return the one filesystem/Git boundary owned by this task."""
+    try:
+        safe_id = str(uuid.UUID(str(task_id)))
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise ValueError("Invalid task id for project workspace") from exc
+    return f"/host-workspace/work/{safe_id}"
+
+
+def _git_task_checkpoint(conversation_id: str, task_id: str, label: str, *, rollback: bool = False) -> dict:
+    """Create/restore a Git checkpoint strictly inside this task's project root."""
+    import shlex
+    from .sandbox_manager import sandbox_manager
+
+    root = _task_project_root(task_id)
+    qroot = shlex.quote(root)
+    if rollback:
+        command = (
+            f"git -C {qroot} rev-parse --is-inside-work-tree >/dev/null 2>&1 "
+            f"&& git -C {qroot} reset --hard HEAD "
+            f"&& git -C {qroot} clean -fd -- ."
+        )
+    else:
+        command = (
+            f"mkdir -p -- {qroot} "
+            f"&& (git -C {qroot} rev-parse --is-inside-work-tree >/dev/null 2>&1 "
+            f"|| git -C {qroot} init -q) "
+            f"&& git -C {qroot} config user.name LocalAgent "
+            f"&& git -C {qroot} config user.email localagent@localhost "
+            f"&& git -C {qroot} add -A "
+            f"&& git -C {qroot} commit --allow-empty -m {shlex.quote(label)}"
+        )
+    result = sandbox_manager.execute(
+        conversation_id, command, timeout=45, output_limit=3000,
+    )
+    if result.get("exit_code") != 0:
+        raise RuntimeError(
+            f"Git {'rollback' if rollback else 'checkpoint'} failed inside {root}: "
+            f"{str(result.get('stderr') or result.get('stdout') or result)[:1800]}"
+        )
+    return {"root": root, "rollback": rollback, "output": str(result.get("stdout") or "")[:1200]}
+
+
+def _build_executor_stage_messages(messages, step, task_id, attachments=None):
+    """Start an isolated Executor context containing only this stage, never the user goal."""
+    root = _task_project_root(task_id)
+    system = next(
+        (str(item.get("content") or "") for item in messages
+         if isinstance(item, dict) and item.get("role") == "system"
+         and PLAN_CONTEXT_MARKER not in str(item.get("content") or "")
+         and not str(item.get("content") or "").startswith(CONTEXT_SUMMARY_MARKER)),
+        SYSTEM_PROMPT,
+    )
+    system += (
+        "\n\nPLANNER-EXECUTOR MODE: You are the Executor for one independent stage. "
+        "You do not receive the user's overall task. Do not infer or attempt later stages. "
+        "Complete only the stage described in the user message, then return a concise report: "
+        "what was done, what was not done, and why. "
+        f"The exclusive project working directory for this task is {root}. "
+        "For file/project work, keep all created or modified project files inside this directory. "
+        "Use absolute paths under this directory or prefix shell commands with "
+        f"cd {root} &&. Never use Git outside this exact directory."
+    )
+    prompt = {
+        "stage": step.get("description"),
+        "expected_result": step.get("expected_result"),
+        "success_criteria": step.get("success_criteria") or [],
+        "stage_instruction": step.get("task_prompt") or "",
+        "available_input_files": [
+            {"name": item.get("name"), "path": item.get("sandbox_path") or item.get("path")}
+            for item in (attachments or []) if isinstance(item, dict)
+        ],
+        "project_directory": root,
+        "report_format": {
+            "completed": "What was actually done",
+            "not_completed": "What remains incomplete",
+            "reasons": "Why anything remains incomplete",
+            "artifacts": "Files/results created and their paths",
+            "checks": "Tests or checks actually run and their outcomes",
+        },
+    }
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": json.dumps(prompt, ensure_ascii=False)},
+    ]
 
 
 def _snapshot_ask_model_file(conversation_id, tool_name, arguments):
@@ -2745,7 +2832,7 @@ def _parse_step_decision(content):
     if not isinstance(data, dict):
         raise ValueError("Решение этапа должно быть JSON-объектом")
     decision = data.get("decision")
-    allowed = {"complete_step", "retry_step", "continue_step", "revise_plan", "question"}
+    allowed = {"complete_step", "retry_step", "continue_step", "revise_step", "revise_plan", "question"}
     if decision not in allowed:
         raise ValueError(f"Недопустимое решение этапа: {decision}")
     if not isinstance(data.get("reason"), str) or not data["reason"].strip():
@@ -2759,7 +2846,7 @@ def _parse_step_decision(content):
         if isinstance(verification, str) and verification.strip()
         else None
     )
-    if decision in {"retry_step", "continue_step"} and (
+    if decision in {"retry_step", "continue_step", "revise_step"} and (
         not isinstance(data.get("task_prompt"), str)
         or not data["task_prompt"].strip()
     ):
@@ -3272,6 +3359,7 @@ def _planning_context_snapshot(plan, state=None, messages=None):
         "steps": steps,
         "revision_count": int(state.get("plan_revision_count", 0) or 0),
         "revision_history": state.get("plan_revision_history", [])[-5:],
+        "stage_revision_history": state.get("stage_revision_history", {}).get((current_step(plan) or {}).get("id"), [])[-6:],
         "recent_dialogue": recent,
     }
 
@@ -3311,6 +3399,7 @@ def _review_step(
             "executor_instruction": step.get("task_prompt"),
         },
         "executor_report": str(result_text or ""),
+        "task_project_root": _task_project_root(task_id) if task_id else None,
         "planning_context": review_context,
         "revision_required": revision_required,
     }
@@ -3393,9 +3482,9 @@ def _review_step(
                     receipt += f" Результат исполнителя: {observed_result[:1200]}"
                 decision["verification"] = receipt[:2000]
             _validate_revision_size_for_plan(plan, decision)
-            if revision_required and decision.get("decision") != "revise_plan":
+            if revision_required and decision.get("decision") not in {"revise_step", "revise_plan"}:
                 raise ValueError(
-                    "После исчерпания попыток требуется revise_plan, "
+                    "После исчерпания попыток требуется revise_step или revise_plan, "
                     f"получено {decision.get('decision')!r}"
                 )
             return decision
@@ -3508,7 +3597,7 @@ def _remove_unrequested_acceptance_paths(user_message: str, steps: list[dict]) -
     return steps
 
 
-def _create_plan_with_retries(user_message, max_attempts=3, reasoning=True, attachments=None):
+def _create_plan_with_retries(user_message, max_attempts=3, reasoning=True, attachments=None, model="bonsai2.5-27b"):
     """Ask for a valid plan; normalize stale dependencies in adaptive fallback plans."""
     normalize_dependencies = (
         "Create a NEW plan only for the remaining work" in user_message
@@ -3531,6 +3620,7 @@ def _create_plan_with_retries(user_message, max_attempts=3, reasoning=True, atta
                 ],
                 None,
                 reasoning=reasoning,
+                model=model,
             )
             content = response.get("message", {}).get("content", "")
             plan_data = _parse_plan_json(content)
@@ -5285,10 +5375,18 @@ class Agent:
                     default_planned or (_goal_requires_action(task.get("user_message", "")) and not fast_python_workflow)
                 ))
             )
+            if checkpoint.get("execution_mode", "planned") != "simple":
+                checkpoint.setdefault("planner_model", "bonsai2.5-27b")
+                checkpoint.setdefault("executor_model", "qwen3.5:9b")
             state = {
                 "version": 1,
                 "legacy_tool_compat": bool(checkpoint.get("legacy_tool_compat", False)),
                 "execution_mode": checkpoint.get("execution_mode", "planned"),
+                "planner_model": checkpoint.get("planner_model") or "bonsai2.5-27b",
+                "executor_model": checkpoint.get("executor_model") or "qwen3.5:9b",
+                "executor_stage_id": checkpoint.get("executor_stage_id"),
+                "stage_revision_history": checkpoint.get("stage_revision_history", {}) if isinstance(checkpoint.get("stage_revision_history", {}), dict) else {},
+                "stage_revision_counts": checkpoint.get("stage_revision_counts", {}) if isinstance(checkpoint.get("stage_revision_counts", {}), dict) else {},
                 "round": round_index,
                 "phase": phase,
                 "messages": messages,
@@ -5710,7 +5808,7 @@ class Agent:
                                     result = _dispatch_tool_for_task(
                                         name, args, task_id, operation_id,
                                         context_messages=messages,
-                                        main_model=str(checkpoint.get("model") or getattr(settings, "model", "")),
+                                        main_model=str(state.get("executor_model") or checkpoint.get("model") or getattr(settings, "model", "")),
                                         context_limit=(
                                             _CURRENT_MODEL_CONTEXT.get()
                                             or checkpoint.get("model_num_ctx")
@@ -6097,6 +6195,31 @@ class Agent:
                     save_checkpoint(state)
                     continue
 
+                # In Planner-Executor mode every stage starts with a fresh Executor
+                # context. The original user goal and previous stages remain Planner-only.
+                active_stage_for_context = current_step(plan) if state.get("execution_mode") != "simple" else None
+                if active_stage_for_context is not None and state.get("executor_stage_id") != active_stage_for_context.get("id"):
+                    stage_id = active_stage_for_context["id"]
+                    try:
+                        git_receipt = _git_task_checkpoint(
+                            cid, task_id, f"Before stage {stage_id}: {active_stage_for_context.get('description', '')[:100]}"
+                        )
+                        state.setdefault("git_stage_checkpoints", {})[stage_id] = git_receipt
+                    except Exception as git_exc:
+                        state.setdefault("git_checkpoint_warnings", []).append(
+                            f"{stage_id}: {type(git_exc).__name__}: {str(git_exc)[:800]}"
+                        )
+                    messages = _build_executor_stage_messages(
+                        messages, active_stage_for_context, task_id, attachments
+                    )
+                    state["executor_stage_id"] = stage_id
+                    state["messages"] = messages
+                    state["phase"] = "loop"
+                    state["pending_calls"] = []
+                    state["next_tool_index"] = 0
+                    state["activity"] = f"Исполнитель начинает этап: {active_stage_for_context.get('description', '')}"
+                    save_checkpoint(state)
+
                 # Legacy checkpoints {"round", "messages"} remain supported.
                 # Compact only at a safe boundary (no unresolved tool call).
                 # The full removed transcript remains in the durable checkpoint archive.
@@ -6225,6 +6348,7 @@ class Agent:
                         _messages_with_tool_scope(messages, current_tools),
                         current_tools,
                         reasoning=reasoning,
+                        model=state.get("executor_model") or "qwen3.5:9b",
                     )
                 except Exception as model_exc:
                     if _is_context_overflow_error(model_exc) and _replace_overflowed_file_load_with_error(messages):
@@ -6445,6 +6569,19 @@ class Agent:
                                     history = state.setdefault("plan_reconciliation_history", [])
                                     history.extend(reconciled)
                                     state["plan_reconciliation_history"] = history[-30:]
+                                try:
+                                    git_receipt = _git_task_checkpoint(
+                                        cid, task_id, f"Accepted stage {active_step['id']}: {active_step.get('description', '')[:100]}"
+                                    )
+                                    state.setdefault("git_accepted_stages", {})[active_step["id"]] = git_receipt
+                                except Exception as git_exc:
+                                    state.setdefault("git_checkpoint_warnings", []).append(
+                                        f"Accepted {active_step['id']}: {type(git_exc).__name__}: {str(git_exc)[:800]}"
+                                    )
+                                state.setdefault("step_attempts", {}).pop(active_step["id"], None)
+                                state.setdefault("stage_revision_counts", {}).pop(active_step["id"], None)
+                                state.setdefault("stage_revision_history", {}).pop(active_step["id"], None)
+                                state["executor_stage_id"] = None
                                 state["plan"] = plan
                                 state["phase"] = "loop"
                                 state["messages"] = messages
@@ -6461,6 +6598,127 @@ class Agent:
                                         round_index += 1
                                         continue
                                     return
+                                phase = "loop"
+                                round_index += 1
+                                continue
+
+                        if choice == "continue_step":
+                            attempts = state.setdefault("step_attempts", {})
+                            count = int(attempts.get(active_step["id"], 0)) + 1
+                            attempts[active_step["id"]] = count
+                            if count <= 3:
+                                # Keep this exact Executor transcript; Planner's new
+                                # instruction is appended as a clarification only.
+                                messages.append({
+                                    "role": "user",
+                                    "content": "Уточнение планировщика для продолжения того же этапа:\\n"
+                                               + decision["task_prompt"].strip(),
+                                })
+                                state["messages"] = messages
+                                state["plan"] = plan
+                                state["phase"] = "loop"
+                                save_checkpoint(state)
+                                phase = "loop"
+                                round_index += 1
+                                continue
+                            # Three unsuccessful continuations: ask Planner to replace
+                            # this stage, or replan if no viable stage-level route exists.
+                            try:
+                                decision = _review_step(
+                                    plan, active_step, model_result, messages,
+                                    state.get("step_tool_evidence", {}).get(active_step["id"], []),
+                                    reasoning=reasoning,
+                                    revision_required=(
+                                        f"Этап {active_step['id']} уже получил три продолжения без принятого результата. "
+                                        "Теперь выбери revise_step с действительно новой постановкой или revise_plan, "
+                                        "если локальная переработка этапа не поможет."
+                                    ),
+                                    planning_context=_planning_context_snapshot(plan, state, messages),
+                                    task_id=task_id,
+                                    planner_model=state.get("planner_model") or "bonsai2.5-27b",
+                                )
+                                choice = decision["decision"]
+                                state["last_step_decision"] = decision
+                            except Exception as review_exc:
+                                decision = {
+                                    "decision": "revise_step",
+                                    "reason": f"Три продолжения исчерпаны; ревью не удалось: {review_exc}",
+                                    "task_prompt": (
+                                        "Пересмотри подход к текущему этапу с нуля. Сначала изучи фактическое "
+                                        "состояние проекта и используй уже созданные полезные результаты; не повторяй "
+                                        "последнюю неудачную последовательность действий."
+                                    ),
+                                }
+                                choice = "revise_step"
+
+                        if choice == "revise_step":
+                            revisions = state.setdefault("stage_revision_counts", {})
+                            revision_count = int(revisions.get(active_step["id"], 0)) + 1
+                            if revision_count > 3:
+                                try:
+                                    decision = _review_step(
+                                        plan, active_step, model_result, messages,
+                                        state.get("step_tool_evidence", {}).get(active_step["id"], []),
+                                        reasoning=reasoning,
+                                        revision_required=(
+                                            f"Для этапа {active_step['id']} уже использованы три пересмотра. "
+                                            "Нужен новый маршрут: revise_plan. Не повторяй ни одну из прежних постановок."
+                                        ),
+                                        planning_context=_planning_context_snapshot(plan, state, messages),
+                                        task_id=task_id,
+                                        planner_model=state.get("planner_model") or "bonsai2.5-27b",
+                                    )
+                                    choice = decision["decision"]
+                                    state["last_step_decision"] = decision
+                                except Exception as review_exc:
+                                    decision = {
+                                        "decision": "revise_plan",
+                                        "reason": f"Три пересмотра этапа исчерпаны; не удалось получить новое решение: {review_exc}",
+                                        "plan_update": {"steps": [
+                                            "Найти альтернативный способ достижения исходной цели, используя уже сохранённые результаты и не повторяя провалившийся подход.",
+                                            "Выполнить альтернативный способ и проверить полученный результат на верхнем уровне."
+                                        ]},
+                                    }
+                                    choice = "revise_plan"
+                            else:
+                                revisions[active_step["id"]] = revision_count
+                                history = state.setdefault("stage_revision_history", {})
+                                attempts_history = history.setdefault(active_step["id"], [])
+                                attempts_history.append({
+                                    "revision": revision_count,
+                                    "previous_instruction": str(active_step.get("task_prompt") or active_step.get("description") or "")[:2500],
+                                    "planner_reason": str(decision.get("reason") or "")[:1500],
+                                    "new_instruction": str(decision.get("task_prompt") or "")[:2500],
+                                    "executor_report": str(model_result or "")[:2500],
+                                })
+                                history[active_step["id"]] = attempts_history[-4:]
+                                try:
+                                    rollback_receipt = _git_task_checkpoint(
+                                        cid, task_id, f"Rollback before revised stage {active_step['id']}", rollback=True
+                                    )
+                                    state.setdefault("git_rollbacks", []).append({
+                                        "step_id": active_step["id"], "revision": revision_count,
+                                        "receipt": rollback_receipt,
+                                    })
+                                except Exception as rollback_exc:
+                                    state["phase"] = "paused"
+                                    state["pause_reason"] = "git_rollback_failed"
+                                    state["blocked_reason"] = (
+                                        f"Не удалось автоматически восстановить состояние проекта перед пересмотром этапа "
+                                        f"{active_step['id']}: {type(rollback_exc).__name__}: {rollback_exc}"
+                                    )
+                                    save_checkpoint(state)
+                                    db.update_task(task_id, status="paused", result=state["blocked_reason"], error=None)
+                                    return
+                                active_step["task_prompt"] = decision["task_prompt"].strip()
+                                state.setdefault("step_attempts", {}).pop(active_step["id"], None)
+                                state.setdefault("step_tool_evidence", {}).pop(active_step["id"], None)
+                                state.setdefault("step_tool_failures", {}).pop(active_step["id"], None)
+                                state["executor_stage_id"] = None
+                                state["plan"] = plan
+                                state["messages"] = []
+                                state["phase"] = "loop"
+                                save_checkpoint(state)
                                 phase = "loop"
                                 round_index += 1
                                 continue
