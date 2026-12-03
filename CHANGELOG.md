@@ -410,3 +410,12 @@
 - Add video inputs to chat uploads and `load_file_for_model`. Since Ollama's chat API accepts images but not native video payloads, videos are sampled into up to 12 ordered, timestamped frames and sent as images. Audio is not analysed.
 - Require `ffmpeg`/`ffprobe` for video sampling; support video files up to 100 MB in workspace and 12 MB in direct chat uploads, with a maximum sampled duration of 30 minutes.
 - Add regression tests for path aliases, recovery after script rewrites, and bounded video frame sampling.
+
+
+## Planner–Executor Project Knowledge
+- Added SQLite Project registry and task-to-project association with backward-compatible task schema migration.
+- Added persistent `.localagent/knowledge/` Markdown storage, manifest, and accepted stage handoff utilities.
+- Added Context Builder and isolated Context Discovery LLM helpers.
+- Integrated initial Project Knowledge creation, per-stage Context Package generation, Planner-reviewed handoff and selective Markdown knowledge updates into plan mode.
+- Project roots now persist across explicitly linked tasks; Simple Mode retains its legacy task workspace.
+- Added tests for knowledge lifecycle and context helper isolation (not yet executed in this environment).
