@@ -5421,7 +5421,7 @@ class Agent:
                             project_root = f"/host-workspace/projects/{project_id}"
                             db.create_project(
                                 name=str(task.get("user_message") or "LocalAgent Project")[:100],
-                                root_path=str(Path(settings.workspace_path) / "projects" / project_id),
+                                root_path=str(Path(settings.workspace_path) / "work" / "projects" / project_id),
                                 container_root=project_root, project_id=project_id,
                             )
                             db.assign_task_project(task_id, project_id)
@@ -5446,7 +5446,7 @@ class Agent:
                                     "# Important Decisions\\n\\nSignificant decisions will be recorded by the Planner after accepted stages.\\n"
                                 ),
                             }
-                            project_knowledge.initialize(str(Path(settings.workspace_path) / 'projects' / project_id), initial_docs)
+                            project_knowledge.initialize(str(Path(settings.workspace_path) / 'work' / 'projects' / project_id), initial_docs)
                             from .sandbox_manager import sandbox_manager
                             import shlex
                             mkdir_result = sandbox_manager.execute(
