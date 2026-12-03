@@ -2520,6 +2520,60 @@ def _task_project_root(task_id: str) -> str:
     return f"/host-workspace/work/{safe_id}"
 
 
+def _update_project_knowledge_after_stage(task_id, stage, executor_report, plan, reasoning=True):
+    """Planner validates Executor handoff and updates only affected Markdown knowledge."""
+    task = db.get_task(task_id) or {}
+    if not task.get("project_id"):
+        return None
+    root = _task_project_root(task_id)
+    current = project_knowledge.read_current(root)
+    handoff_response = _client_chat([
+        {"role": "system", "content": (
+            "You are the Project Planner. Turn the Executor's stage report into a concise, factual accepted-stage handoff. "
+            "You know the whole plan, but do not invent facts or claim checks were run. Separate completed work, files created/changed, "
+            "architecture changes, contracts, actual verification, and known limitations. If the report is vague, keep the handoff cautious. "
+            "Return Markdown only."
+        )},
+        {"role": "user", "content": json.dumps({
+            "project_goal": plan.get("goal", ""),
+            "accepted_stage": stage,
+            "executor_report": str(executor_report or ""),
+            "current_project_knowledge": current,
+        }, ensure_ascii=False, default=str)},
+    ], None, reasoning=reasoning, model="bonsai2.5-27b")
+    handoff = str((handoff_response.get("message") or {}).get("content") or "").strip()
+    if not handoff:
+        raise ValueError("Planner produced an empty stage handoff")
+    project_knowledge.save_handoff(root, task_id, str(stage.get("id") or "stage"), handoff)
+    writer_response = _client_chat([
+        {"role": "system", "content": (
+            "You maintain current Project Knowledge in Markdown. Update only documents materially affected by this accepted stage. "
+            "Keep unrelated documents unchanged; preserve all still-valid knowledge; remove or correct stale statements; keep decisions history "
+            "only for significant decisions and rationale. Do not copy small implementation details into global knowledge. "
+            "Return zero or more blocks in the form <knowledge file=\"project_brief.md\">COMPLETE NEW MARKDOWN</knowledge>. "
+            "Use only project_brief.md, architecture.md, contracts.md, decisions.md. Return no unchanged documents, commentary, or JSON."
+        )},
+        {"role": "user", "content": json.dumps({
+            "current_documents": {name: current.get(name, "") for name in project_knowledge.CURRENT_DOCS},
+            "accepted_handoff": handoff,
+            "project_goal": plan.get("goal", ""),
+            "remaining_plan": [
+                {"description": item.get("description"), "expected_result": item.get("expected_result")}
+                for item in plan.get("steps", []) if item.get("status") != "completed"
+            ],
+        }, ensure_ascii=False, default=str)},
+    ], None, reasoning=reasoning, model="bonsai2.5-27b")
+    update_text = str((writer_response.get("message") or {}).get("content") or "")
+    updates = {}
+    for match in re.finditer(r"<knowledge file=\"([a-z_]+\\.md)\">(.*?)</knowledge>", update_text, re.DOTALL):
+        name, content = match.group(1), match.group(2).strip()
+        if name in project_knowledge.CURRENT_DOCS and content:
+            updates[name] = content
+    if updates:
+        project_knowledge.apply_document_updates(root, updates)
+    return {"updated_documents": list(updates), "handoff_saved": True}
+
+
 def _git_task_checkpoint(conversation_id: str, task_id: str, label: str, *, rollback: bool = False) -> dict:
     """Create/restore a Git checkpoint strictly inside this task's project root."""
     import shlex
@@ -6650,6 +6704,11 @@ class Agent:
                                     history.extend(reconciled)
                                     state["plan_reconciliation_history"] = history[-30:]
                                 try:
+                                    if state.get("execution_mode") != "simple" and task.get("project_id"):
+                                        knowledge_receipt = _update_project_knowledge_after_stage(
+                                            task_id, active_step, model_result, plan, reasoning=reasoning
+                                        )
+                                        state.setdefault("project_knowledge_updates", []).append(knowledge_receipt)
                                     git_receipt = _git_task_checkpoint(
                                         cid, task_id, f"Accepted stage {active_step['id']}: {active_step.get('description', '')[:100]}"
                                     )
