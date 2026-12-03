@@ -2487,7 +2487,7 @@ Do not implement the project, write or edit its source files, or perform the Exe
 When revising a stage or plan, use the whole task, actual project state, completed-stage results, and what failed before. Avoid repeating previous approaches. Never claim that a check ran unless you actually ran it or its result was supplied.
 
 Return one compact JSON object, without Markdown:
-{"decision":"complete_step | continue_step | revise_step | revise_plan | question","reason":"what was tried and why it cannot proceed","question":"specific question for the user, only for question","verification":"optional concise evidence note for complete_step","reconciled_steps":[{"step_id":"existing later step id","verification":"concrete observed result"}],"task_prompt":"next instruction, only for retry_step/continue_step","plan_update":{"steps":["remaining stage 1","remaining stage 2"]}}
+{"decision":"complete_step | continue_step | revise_step | revise_plan | question","reason":"what was tried and why it cannot proceed","question":"specific question for the user, only for question","verification":"optional concise evidence note for complete_step","reconciled_steps":[{"step_id":"existing later step id","verification":"concrete observed result"}],"task_prompt":"next instruction, only for continue_step/revise_step","plan_update":{"steps":["remaining stage 1","remaining stage 2"]}}
 Rules:
 - `verification` is optional. Do not repeat or invalidate an otherwise sound decision because this descriptive note is absent; the controller creates a concise receipt from `reason` and the executor result.
 - You may accept a stage when the Executor produced a useful, usable partial result even if it does not perfectly match every expectation. Explain the gap and update the next stage or remaining plan so the project moves forward from the actual state. Do not demand perfection when adapting the plan is more sensible.
@@ -2497,7 +2497,7 @@ Rules:
 - Evidence marked `task_level_before_planning` records real successful actions from before this plan existed. Use it to understand what has already been done and avoid repeating it, but do not treat it alone as proof that the current stage is complete; inspect the actual outputs and compare them with the current stage criteria.
 - continue_step means continue the same stage in the same Executor context; task_prompt contains only the additional clarification/instruction and is required.
 - revise_step means replace the current stage approach. Provide a revised task_prompt. The controller restores the Git checkpoint from before this stage and starts a fresh Executor context. Consider previous stage instructions and attempts supplied in planning_context; do not repeat a failed approach.
-- revise_plan means the current route is no longer suitable or the remaining plan needs restructuring. Return ONLY the remaining stages as short strings in plan_update.steps. Do not repeat completed work. Preserve the original user goal. The Python controller assigns ids and defaults; do not generate metadata. If no stage is completed or skipped yet, do not return a one-stage plan: choose retry_step/continue_step for a single remaining action, or return at least two genuinely necessary stages.
+- revise_plan means the current route is no longer suitable or the remaining plan needs restructuring. Return ONLY the remaining stages as short strings in plan_update.steps. Do not repeat completed work. Preserve the original user goal. The Python controller assigns ids and defaults; do not generate metadata. If no stage is completed or skipped yet, do not return a one-stage plan: choose continue_step/revise_step for a single remaining action, or return at least two genuinely necessary stages.
 - When useful, split an oversized current stage into smaller stages. Reconsider all remaining work, not just the last action.
 - If revision_required asks for a stage-level change, choose revise_step or revise_plan as instructed. If it explicitly requires a plan revision, choose revise_plan and make the new route meaningfully different from the unsuccessful one.
 - question means reasonable alternatives and a meaningfully revised route have been exhausted. Explain the obstacle and ask the user one specific question. The controller pauses the task in the `question` step state.
@@ -5486,13 +5486,13 @@ class Agent:
                 # execution history but must not veto a verified alternative.
                 completion_blocker = None
                 contract_errors = state.get("unresolved_tool_contract_errors", [])
-                if isinstance(contract_errors, list) and contract_errors:
+                if state.get("execution_mode") == "simple" and isinstance(contract_errors, list) and contract_errors:
                     completion_blocker = (
                         "Задача не может быть отмечена выполненной: модель предложила недопустимый вызов инструмента, "
                         "который не был исправлен. Последняя ошибка: "
                         + str(contract_errors[-1])[:500]
                     )
-                if completion_blocker is None and _is_bounded_python_script_workflow(task.get("user_message", "")):
+                if state.get("execution_mode") == "simple" and completion_blocker is None and _is_bounded_python_script_workflow(task.get("user_message", "")):
                     task_summary = state.get("task_state", {})
                     successful = set(task_summary.get("successful_tools", [])) if isinstance(task_summary, dict) else set()
                     missing = {"terminal"} - successful
@@ -6585,10 +6585,23 @@ class Agent:
                                 state.setdefault("step_attempts", {}).pop(active_step["id"], None)
                                 state.setdefault("stage_revision_counts", {}).pop(active_step["id"], None)
                                 state.setdefault("stage_revision_history", {}).pop(active_step["id"], None)
+                                state.setdefault("step_tool_evidence", {}).pop(active_step["id"], None)
+                                state.setdefault("step_tool_failures", {}).pop(active_step["id"], None)
+                                # The accepted result is now represented by the plan receipt
+                                # and project files. Drop the Executor transcript and failed
+                                # tool/context archives before the next stage.
+                                messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+                                state["messages"] = messages
+                                state["archived_messages"] = []
+                                state["context_summary"] = ""
+                                state["context_compactions"] = 0
+                                state["tool_result_archive"] = {}
+                                state["raw_tool_result_archive"] = {}
+                                state["tool_failure_history"] = []
+                                state["unresolved_tool_contract_errors"] = []
                                 state["executor_stage_id"] = None
                                 state["plan"] = plan
                                 state["phase"] = "loop"
-                                state["messages"] = messages
                                 save_checkpoint(state)
                                 if current_step(plan) is None:
                                     final_answer = decision.get("final_answer") or model_result
@@ -6734,6 +6747,15 @@ class Agent:
                                 state.setdefault("step_attempts", {}).pop(active_step["id"], None)
                                 state.setdefault("step_tool_evidence", {}).pop(active_step["id"], None)
                                 state.setdefault("step_tool_failures", {}).pop(active_step["id"], None)
+                                # Planner keeps the concise failed-attempt receipt above;
+                                # Executor starts with no transcript, archives or stale errors.
+                                state["archived_messages"] = []
+                                state["context_summary"] = ""
+                                state["context_compactions"] = 0
+                                state["tool_result_archive"] = {}
+                                state["raw_tool_result_archive"] = {}
+                                state["tool_failure_history"] = []
+                                state["unresolved_tool_contract_errors"] = []
                                 state["executor_stage_id"] = None
                                 state["plan"] = plan
                                 state["messages"] = []
