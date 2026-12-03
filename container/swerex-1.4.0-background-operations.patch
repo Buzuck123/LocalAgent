@@ -473,7 +473,7 @@
              except pexpect.TIMEOUT:
                  msg = "timeout while getting exit code"
                  raise NoExitCodeError(msg)
-@@ -337,7 +520,7 @@
+@@ -337,7 +490,7 @@
              exit_code = int(exit_code[0])
              # We get at least one more PS1 here.
              try:
@@ -482,7 +482,7 @@
              except pexpect.TIMEOUT:
                  msg = "Timeout while getting PS1 after exit code extraction"
                  raise CommandTimeoutError(msg)
-@@ -349,9 +532,284 @@
+@@ -349,9 +502,284 @@
              exit_code = None
          return BashObservation(output=output, exit_code=exit_code, expect_string=matched_expect_string)
  
@@ -767,7 +767,7 @@
          self.shell.close()
          self._shell = None
          return CloseBashSessionResponse()
-@@ -406,6 +864,46 @@
+@@ -406,6 +834,46 @@
              raise SessionDoesNotExistError(msg)
          return await self.sessions[action.session].run(action)
  
@@ -814,7 +814,7 @@
      async def close_session(self, request: CloseSessionRequest) -> CloseSessionResponse:
          """Closes a shell session."""
          if request.session not in self.sessions:
-@@ -423,7 +921,8 @@
+@@ -423,7 +891,8 @@
              NonZeroExitCodeError: If the command has a non-zero exit code and `check` is True.
          """
          try:
@@ -824,7 +824,7 @@
                  command.command,
                  shell=command.shell,
                  timeout=command.timeout,
-@@ -470,7 +969,13 @@
+@@ -470,7 +939,13 @@
          return UploadResponse()
  
      async def close(self) -> CloseResponse:
