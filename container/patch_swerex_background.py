@@ -74,7 +74,7 @@ def methods_from_patch_hunk(patch_text: str, header: str) -> dict[str, str]:
         sys.exit(f"Cannot parse methods from SWE-ReX patch hunk {header}: {exc}")
 
     return {
-        node.name: ast.get_source_segment(wrapped, node)
+        node.name: "    " + ast.get_source_segment(wrapped, node)
         for node in tree.body[0].body
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
     }
