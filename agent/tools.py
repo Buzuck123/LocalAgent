@@ -509,6 +509,15 @@ def copy_workspace_file(source: str, destination: str, overwrite: bool = False,
 
 TOOL_DEFINITIONS = [
     {"type": "function", "function": {
+        "name": "discover_project_context",
+        "description": ("Ask an isolated Project Knowledge lookup for relevant project architecture, contracts, prior accepted handoffs, or design decisions. "
+                        "Use when you need project-level information not included in the current stage Context Package. This does not inspect source files; "
+                        "verify uncertain or implementation-specific details using project tools. Only available in Planner–Executor projects."),
+        "parameters": {"type": "object", "properties": {
+            "query": {"type": "string", "description": "A focused question about relevant project knowledge."}},
+            "required": ["query"], "additionalProperties": False}}},
+
+    {"type": "function", "function": {
         "name": "get_tool_result",
         "description": ("Retrieve the complete model-visible form of a previous tool result using the exact result_id returned with that result. "
                         "Internal runtime/controller metadata is excluded. Use start and length for sequential character ranges; the response reports total_chars, has_more, and next_start."),
@@ -649,6 +658,26 @@ def _dispatch_tool_impl(name: str, arguments: dict[str, Any], *, task_id: str | 
                         conversation_id: str | None = None, idempotency_key: str | None = None) -> dict:
     if not isinstance(arguments, dict):
         raise ValueError("Tool arguments must be a JSON object")
+    if name == "discover_project_context":
+        from .context_discovery import discover_context
+        from . import db, project_knowledge
+        current_task = db.get_task(task_id) if task_id else None
+        if not current_task or not current_task.get("project_id"):
+            raise ValueError("Context Discovery is available only for tasks assigned to a persistent Project")
+        project = db.get_project(str(current_task["project_id"]))
+        if not project:
+            raise ValueError("Persistent Project registry entry is missing")
+        root = str(project.get("root_path") or "")
+        knowledge = project_knowledge.collect_context_sources(root)
+        from .core import _client_chat
+        from .config import settings
+        answer = discover_context(
+            lambda messages, tools=None: _client_chat(
+                messages, tools, reasoning=False, model="bonsai2.5-27b"
+            ),
+            knowledge, str(arguments.get("query") or ""),
+        )
+        return {"ok": True, "project_id": current_task["project_id"], "answer": answer}
     if name == "terminal":
         from .sandbox_manager import sandbox_manager
         if not conversation_id:
