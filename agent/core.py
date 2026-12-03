@@ -4711,6 +4711,15 @@ def _client_for_task_record(task):
 
 
 class Agent:
+    @staticmethod
+    def list_projects(conversation_id: str | None = None) -> list[dict]:
+        """Return active persistent Projects for a project picker."""
+        return db.list_projects_for_conversation(conversation_id) if conversation_id else db.list_projects()
+
+    @staticmethod
+    def get_task_project(task_id: str) -> dict | None:
+        return db.get_task_project(task_id)
+
     def __init__(self):
         self.controls: dict[str, TaskControl] = {}
         self.threads: dict[str, threading.Thread] = {}
