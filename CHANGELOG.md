@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.1-exp-planner-executor — Planner review experiment
+
+- Reworked the stage reviewer system prompt to make Planner the project-level manager/reviewer, explicitly separate from implementation work performed by Executor.
+- Planner review receives the original goal, current full plan/statuses, completed-stage receipts, current stage expectation, and Executor report; it no longer receives the Executor's recent raw dialogue or summarized tool-result bundle.
+- Added model-directed terminal checks during review without a fixed small call-count ceiling. Verification instructions are proportionate and advisory, not a universal hard quality gate.
+- Allows Planner to accept useful partial stage results and adapt subsequent work to the actual project state.
+- Documented the exact software-project workspace boundary as `/host-workspace/work/<task-id>/` and prohibited Git operations at shared/parent roots.
+- This is a review-path experiment; isolated Executor context lifecycle and automatic per-stage Git rollback still require separate implementation and validation.
+
 ## 0.8.0
 
 - Route `ask_model` to Gemma 4 12B through the dedicated llama.cpp Router, independent of the primary provider.
