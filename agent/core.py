@@ -5671,6 +5671,7 @@ class Agent:
                                     ],
                                     None,
                                     reasoning=reasoning,
+                                    model=state.get("planner_model") or "bonsai2.5-27b",
                                 )
                                 active_step["task_prompt"] = _bind_task_prompt_to_acceptance_check(
                                     active_step,
