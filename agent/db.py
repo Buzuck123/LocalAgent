@@ -420,6 +420,8 @@ def create_task(cid: str, user_message: str, attachments: list[dict] | None = No
     tid, ts, event_id = str(uuid.uuid4()), now(), uuid.uuid4().hex
     attachment_json = json.dumps(attachments or [], ensure_ascii=False)
     with _lock, connect() as con:
+        if project_id and not con.execute("SELECT 1 FROM projects WHERE id=? AND status='active'", (project_id,)).fetchone():
+            raise ValueError(f"Unknown or inactive project id: {project_id}")
         con.execute(
             """INSERT INTO tasks
                (id,project_id,conversation_id,user_message,attachments_json,initial_message_event_id,
