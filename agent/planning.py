@@ -452,6 +452,7 @@ def reconcile_plan_with_review_evidence(
     messages: list[dict[str, Any]] | None = None,
     task_id: str | None = None,
     after_step_id: str | None = None,
+    require_acceptance_check: bool = True,
 ) -> list[dict[str, str]]:
     """Reconcile scope-leaked work identified by the step reviewer.
 
@@ -495,7 +496,7 @@ def reconcile_plan_with_review_evidence(
             continue
 
         check = item.get("acceptance_check")
-        if check is not None:
+        if check is not None and require_acceptance_check:
             proof = verify_acceptance_check_state(check, workspace_root, messages, task_id)
             if not proof:
                 continue
