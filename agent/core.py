@@ -2522,16 +2522,20 @@ def _git_task_checkpoint(conversation_id: str, task_id: str, label: str, *, roll
     root = _task_project_root(task_id)
     qroot = shlex.quote(root)
     if rollback:
+        # Refuse to touch a parent/shared repository if this task root is nested in one.
         command = (
-            f"git -C {qroot} rev-parse --is-inside-work-tree >/dev/null 2>&1 "
+            f"test \"$(git -C {qroot} rev-parse --show-toplevel 2>/dev/null)\" = {qroot} "
             f"&& git -C {qroot} reset --hard HEAD "
             f"&& git -C {qroot} clean -fd -- ."
         )
     else:
+        # A parent workspace may itself be a Git repository. Always create/verify
+        # a nested repository whose top-level is exactly this task's directory.
         command = (
             f"mkdir -p -- {qroot} "
-            f"&& (git -C {qroot} rev-parse --is-inside-work-tree >/dev/null 2>&1 "
-            f"|| git -C {qroot} init -q) "
+            f"&& if [ \"$(git -C {qroot} rev-parse --show-toplevel 2>/dev/null)\" != {qroot} ]; "
+            f"then git -C {qroot} init -q; fi "
+            f"&& test \"$(git -C {qroot} rev-parse --show-toplevel)\" = {qroot} "
             f"&& git -C {qroot} config user.name LocalAgent "
             f"&& git -C {qroot} config user.email localagent@localhost "
             f"&& git -C {qroot} add -A "
