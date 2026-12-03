@@ -942,7 +942,7 @@ def _is_context_overflow_error(error: BaseException) -> bool:
 
 
 def _compact_context_summary_with_llm(goal: str, factual_summary: str,
-                                      reasoning: bool = True) -> str | None:
+                                      reasoning: bool = True, model: str | None = None) -> str | None:
     """LLM compaction over the deterministic factual projection; never replaces the raw archive."""
     try:
         response = _client_chat([
@@ -952,7 +952,7 @@ def _compact_context_summary_with_llm(goal: str, factual_summary: str,
                 "\n\nДетерминированная фактическая проекция истории:\n" +
                 str(factual_summary or "")[:50000]
             )},
-        ], None, reasoning=reasoning)
+        ], None, reasoning=reasoning, model=model)
         message = response.get("message", {}) if isinstance(response, dict) else {}
         summary = str(message.get("content", "") if isinstance(message, dict) else "").strip()
         if not summary or len(summary) > 24000:
@@ -3440,6 +3440,12 @@ def _review_step(
                     function = call.get("function", {}) if isinstance(call, dict) else {}
                     tool_name = str(function.get("name") or "")
                     arguments, arguments_error = _parse_tool_arguments(function.get("arguments", {}))
+                    if tool_name == "terminal" and not arguments_error and task_id and isinstance(arguments, dict):
+                        command = str(arguments.get("command") or "")
+                        if command:
+                            import shlex
+                            project_root = shlex.quote(_task_project_root(task_id))
+                            arguments["command"] = f"cd {project_root} && {command}"
                     if tool_name != "terminal":
                         tool_result = {"ok": False, "error": "Planner review may use terminal for checking only; project implementation belongs to Executor."}
                     elif arguments_error:
@@ -5856,7 +5862,7 @@ class Agent:
                             content = json.dumps(failure, ensure_ascii=False)
                         else:
                             if name == "load_file_for_model" and isinstance(result, dict):
-                                selected_model = str(checkpoint.get("model") or "").lower()
+                                selected_model = str((state.get("executor_model") or checkpoint.get("model") or "") if state.get("execution_mode") != "simple" else checkpoint.get("model") or "").lower()
                                 if result.get("ok") is True and result.get("kind") == "audio" and not model_supports_audio_input(selected_model):
                                     result = {
                                         "ok": False,
@@ -6293,6 +6299,7 @@ class Agent:
                     llm_summary = _compact_context_summary_with_llm(
                         task["user_message"] if state.get("execution_mode") == "simple" else str((current_step(plan) or {}).get("task_prompt") or (current_step(plan) or {}).get("description") or "Текущий этап"),
                         summary, reasoning=reasoning,
+                        model=(state.get("executor_model") if state.get("execution_mode") != "simple" else None),
                     )
                     if llm_summary and estimate_tokens(
                         [{"role": "system", "content": llm_summary}], model=selected_model
