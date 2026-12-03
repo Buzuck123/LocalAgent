@@ -5808,7 +5808,7 @@ class Agent:
                                     result = _dispatch_tool_for_task(
                                         name, args, task_id, operation_id,
                                         context_messages=messages,
-                                        main_model=str(state.get("executor_model") or checkpoint.get("model") or getattr(settings, "model", "")),
+                                        main_model=(str(state.get("executor_model") or "qwen3.5:9b") if state.get("execution_mode") != "simple" else str(checkpoint.get("model") or getattr(settings, "model", ""))),
                                         context_limit=(
                                             _CURRENT_MODEL_CONTEXT.get()
                                             or checkpoint.get("model_num_ctx")
@@ -6271,7 +6271,7 @@ class Agent:
                     for keep_recent in (8, 5, 3, 1):
                         compacted, summary, archived = compact_messages(
                             messages,
-                            goal=task["user_message"],
+                            goal=(task["user_message"] if state.get("execution_mode") == "simple" else str((current_step(plan) or {}).get("task_prompt") or (current_step(plan) or {}).get("description") or "Текущий этап")),
                             previous_summary="",
                             keep_recent=keep_recent,
                             max_summary_chars=summary_char_budget,
@@ -6287,7 +6287,8 @@ class Agent:
                     # Do not let a second LLM summarization silently expand the
                     # compacted context. Accept it only when materially smaller.
                     llm_summary = _compact_context_summary_with_llm(
-                        task["user_message"], summary, reasoning=reasoning,
+                        task["user_message"] if state.get("execution_mode") == "simple" else str((current_step(plan) or {}).get("task_prompt") or (current_step(plan) or {}).get("description") or "Текущий этап"),
+                        summary, reasoning=reasoning,
                     )
                     if llm_summary and estimate_tokens(
                         [{"role": "system", "content": llm_summary}], model=selected_model
@@ -6348,7 +6349,7 @@ class Agent:
                         _messages_with_tool_scope(messages, current_tools),
                         current_tools,
                         reasoning=reasoning,
-                        model=state.get("executor_model") or "qwen3.5:9b",
+                        model=(state.get("executor_model") or "qwen3.5:9b") if state.get("execution_mode") != "simple" else None,
                     )
                 except Exception as model_exc:
                     if _is_context_overflow_error(model_exc) and _replace_overflowed_file_load_with_error(messages):
@@ -6670,6 +6671,22 @@ class Agent:
                                     )
                                     choice = decision["decision"]
                                     state["last_step_decision"] = decision
+                                    if choice != "revise_plan":
+                                        alternative_steps = _create_alternative_remaining_steps(
+                                            plan, active_step,
+                                            "Three stage revisions have already failed; a different route is required.",
+                                            model_result, messages,
+                                            state.get("step_tool_evidence", {}).get(active_step["id"], []),
+                                            int(state.get("plan_revision_count", 0) or 0) + 1,
+                                            reasoning=reasoning,
+                                            planning_context=_planning_context_snapshot(plan, state, messages),
+                                        )
+                                        decision = {
+                                            "decision": "revise_plan",
+                                            "reason": "Три пересмотра этапа не привели к результату; построен альтернативный маршрут для оставшейся задачи.",
+                                            "plan_update": {"steps": alternative_steps},
+                                        }
+                                        choice = "revise_plan"
                                 except Exception as review_exc:
                                     decision = {
                                         "decision": "revise_plan",
@@ -6745,7 +6762,10 @@ class Agent:
                                         "Исчерпан лимит адаптивных перепланирований (3). "
                                         f"Последняя причина: {decision['reason']}"
                                     )
-                                    state["pending_question"] = "Как изменить оставшуюся задачу или ограничения, чтобы можно было продолжить?"
+                                    state["pending_question"] = (
+                                        "Как изменить задачу или ограничения? Три пересмотра плана не позволили найти рабочий маршрут. "
+                                        f"Последняя проблема: {str(decision.get('reason') or model_result or 'неизвестна')[:900]}"
+                                    )
                                     state["pause_reason"] = "needs_user_input"
                                     state["clarification"] = {
                                         "question": state["pending_question"],
