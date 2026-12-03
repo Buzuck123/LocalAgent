@@ -6567,6 +6567,7 @@ class Agent:
                                     messages,
                                     task_id,
                                     after_step_id=active_step["id"],
+                                    require_acceptance_check=(state.get("execution_mode") == "simple"),
                                 )
                                 deterministic_reconciled = (
                                     reconcile_plan_with_workspace(
