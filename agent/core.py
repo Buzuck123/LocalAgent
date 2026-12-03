@@ -6711,15 +6711,20 @@ class Agent:
                                         }
                                         choice = "revise_plan"
                                 except Exception as review_exc:
+                                    # Do not fabricate a generic route when Planner itself
+                                    # cannot produce a meaningful alternative plan.
                                     decision = {
-                                        "decision": "revise_plan",
-                                        "reason": f"Три пересмотра этапа исчерпаны; не удалось получить новое решение: {review_exc}",
-                                        "plan_update": {"steps": [
-                                            "Найти альтернативный способ достижения исходной цели, используя уже сохранённые результаты и не повторяя провалившийся подход.",
-                                            "Выполнить альтернативный способ и проверить полученный результат на верхнем уровне."
-                                        ]},
+                                        "decision": "question",
+                                        "reason": (
+                                            "Три пересмотра текущего этапа не помогли, а Planner не смог "
+                                            f"сформировать альтернативный маршрут: {type(review_exc).__name__}: {review_exc}"
+                                        ),
+                                        "question": (
+                                            "Какой другой способ достижения исходной цели или какое дополнительное "
+                                            "ограничение/условие следует учесть?"
+                                        ),
                                     }
-                                    choice = "revise_plan"
+                                    choice = "question"
                             else:
                                 revisions[active_step["id"]] = revision_count
                                 history = state.setdefault("stage_revision_history", {})
