@@ -5695,8 +5695,7 @@ class Agent:
                         state["plan"] = plan
                         state["messages"] = messages
                         save_checkpoint(state)
-                if state.get("execution_mode") != "simple":
-                    _sync_plan_context(messages, plan)
+                # Planner owns the full plan. Do not inject it into Executor context.
                 state["messages"] = messages
 
                 control.boundary(task_id, state)
@@ -6322,7 +6321,7 @@ class Agent:
                     state["phase"] = "thinking"
                     state["activity"] = "Сокращает рабочий контекст, сохраняя состояние задачи"
                     save_checkpoint(state)
-                    _sync_plan_context(messages, plan)
+                    # Keep compaction scoped to the current Executor stage.
                     state["messages"] = messages
                     save_checkpoint(state)
 
