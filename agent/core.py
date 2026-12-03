@@ -2508,16 +2508,25 @@ Rules:
 
 
 def _task_project_root(task_id: str) -> str:
-    """Return the persistent Project Root, falling back to legacy task workspace."""
+    """Return the container-visible persistent Project Root, or legacy task workspace."""
     try:
         safe_id = str(uuid.UUID(str(task_id)))
     except (ValueError, TypeError, AttributeError) as exc:
         raise ValueError("Invalid task id for project workspace") from exc
     task = db.get_task(safe_id) or {}
     project = db.get_project(str(task.get("project_id") or "")) if task.get("project_id") else None
+    if project and project.get("container_root"):
+        return str(project["container_root"])
+    return f"/host-workspace/work/{safe_id}"
+
+
+def _task_knowledge_host_root(task_id: str) -> str:
+    """Resolve the same bind-mounted project root on the LocalAgent host."""
+    task = db.get_task(task_id) or {}
+    project = db.get_project(str(task.get("project_id") or "")) if task.get("project_id") else None
     if project and project.get("root_path"):
         return str(project["root_path"])
-    return f"/host-workspace/work/{safe_id}"
+    return str(Path(settings.workspace_path) / "work" / str(task_id))
 
 
 def _update_project_knowledge_after_stage(task_id, stage, executor_report, plan, reasoning=True):
@@ -2525,7 +2534,7 @@ def _update_project_knowledge_after_stage(task_id, stage, executor_report, plan,
     task = db.get_task(task_id) or {}
     if not task.get("project_id"):
         return None
-    root = _task_project_root(task_id)
+    root = _task_knowledge_host_root(task_id)
     current = project_knowledge.read_current(root)
     handoff_response = _client_chat([
         {"role": "system", "content": (
@@ -5397,7 +5406,8 @@ class Agent:
                             project_root = f"/host-workspace/projects/{project_id}"
                             db.create_project(
                                 name=str(task.get("user_message") or "LocalAgent Project")[:100],
-                                root_path=project_root, project_id=project_id,
+                                root_path=str(Path(settings.workspace_path) / "projects" / project_id),
+                                container_root=project_root, project_id=project_id,
                             )
                             db.assign_task_project(task_id, project_id)
                             task["project_id"] = project_id
@@ -5421,7 +5431,7 @@ class Agent:
                                     "# Important Decisions\\n\\nSignificant decisions will be recorded by the Planner after accepted stages.\\n"
                                 ),
                             }
-                            project_knowledge.initialize(project_root, initial_docs)
+                            project_knowledge.initialize(str(Path(settings.workspace_path) / 'projects' / project_id), initial_docs)
                             from .sandbox_manager import sandbox_manager
                             import shlex
                             mkdir_result = sandbox_manager.execute(
