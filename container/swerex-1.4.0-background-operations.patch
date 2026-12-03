@@ -409,6 +409,38 @@
          else:
              # Interactive command.
              # For some reason, this often times enables echo mode within the shell.
+@@ -272,0 +395,30 @@
++    def _sendline_all(self, command: str) -> int:
++        """Send a complete command through a possibly nonblocking PTY."""
++        import select
++
++        text = self.shell._coerce_send_string(command + self.shell.linesep)
++
++        if self.shell.delaybeforesend is not None:
++            time.sleep(self.shell.delaybeforesend)
++
++        self.shell._log(text, "send")
++        data = self.shell._encoder.encode(text, final=False)
++
++        fd = self.shell.child_fd
++        sent = 0
++
++        while sent < len(data):
++            try:
++                written = os.write(fd, data[sent:])
++            except BlockingIOError:
++                select.select([], [fd], [])
++                continue
++            except InterruptedError:
++                continue
++
++            if written <= 0:
++                raise OSError(f"PTY write returned {written}")
++
++            sent += written
++
++        return sent
+
 @@ -282,7 +405,7 @@
          action = deepcopy(action)
  
@@ -418,6 +450,11 @@
  
          # Part 2: Execute the command
  
+@@ -304,3 +487,3 @@
+             action.command = " ; ".join(individual_commands)
+-        self.shell.sendline(action.command)
++        await asyncio.to_thread(self._sendline_all, action.command)
+         if not fallback_terminator:
 @@ -308,7 +431,7 @@
          else:
              expect_strings = [self._UNIQUE_STRING]
@@ -436,7 +473,7 @@
              except pexpect.TIMEOUT:
                  msg = "timeout while getting exit code"
                  raise NoExitCodeError(msg)
-@@ -337,7 +460,7 @@
+@@ -337,7 +490,7 @@
              exit_code = int(exit_code[0])
              # We get at least one more PS1 here.
              try:
@@ -445,7 +482,7 @@
              except pexpect.TIMEOUT:
                  msg = "Timeout while getting PS1 after exit code extraction"
                  raise CommandTimeoutError(msg)
-@@ -349,9 +472,284 @@
+@@ -349,9 +502,284 @@
              exit_code = None
          return BashObservation(output=output, exit_code=exit_code, expect_string=matched_expect_string)
  
@@ -537,7 +574,7 @@
 +        self.shell.logfile_read = operation.capture
 +        try:
 +            await asyncio.to_thread(_check_bash_command, action.command)
-+            await asyncio.to_thread(self.shell.sendline, action.command)
++            await asyncio.to_thread(self._sendline_all, action.command)
 +            operation.started_event.set()
 +
 +            async def execute_until_prompt() -> None:
@@ -730,7 +767,7 @@
          self.shell.close()
          self._shell = None
          return CloseBashSessionResponse()
-@@ -406,6 +804,46 @@
+@@ -406,6 +834,46 @@
              raise SessionDoesNotExistError(msg)
          return await self.sessions[action.session].run(action)
  
@@ -777,7 +814,7 @@
      async def close_session(self, request: CloseSessionRequest) -> CloseSessionResponse:
          """Closes a shell session."""
          if request.session not in self.sessions:
-@@ -423,7 +861,8 @@
+@@ -423,7 +891,8 @@
              NonZeroExitCodeError: If the command has a non-zero exit code and `check` is True.
          """
          try:
@@ -787,7 +824,7 @@
                  command.command,
                  shell=command.shell,
                  timeout=command.timeout,
-@@ -470,7 +909,13 @@
+@@ -470,7 +939,13 @@
          return UploadResponse()
  
      async def close(self) -> CloseResponse:
