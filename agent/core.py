@@ -69,6 +69,7 @@ COMPUTER
 - The shell state and container filesystem persist between calls in this conversation. The working directory starts at `/workspace`.
 - The container is already prepared. You run as root INSIDE the container: install additional OS/Python packages with `apt`/`pip` when genuinely needed. This is not host root access; do not try to control Podman or inspect the host.
 - `/workspace` is the container's writable working area. `/host-workspace` is a read-write mount of the host's shared workspace; changes there persist outside the container. Do not assume the whole host filesystem is mounted.
+- For a software/programming project, all project source, tests, build files, and project documentation must live under the task's dedicated `/host-workspace/work/<task-id>/` project root. Initialize/use Git only inside that exact project root; never run `git init`, `git add`, `git clean`, or reset at `/workspace`, `/host-workspace`, the user's home, or a parent/shared directory. Keep unrelated user files and other projects outside this repo. Use the same project root for all stages of that task.
 - Network access is routed through the configured container proxy. Proxy environment variables are already set; do not spend calls discovering or configuring the proxy.
 
 WEB SEARCH AND BROWSER
@@ -2489,7 +2490,7 @@ Return one compact JSON object, without Markdown:
 {"decision":"complete_step | retry_step | continue_step | revise_plan | question","reason":"what was tried and why it cannot proceed","question":"specific question for the user, only for question","verification":"optional concise evidence note for complete_step","reconciled_steps":[{"step_id":"existing later step id","verification":"concrete observed result"}],"task_prompt":"next instruction, only for retry_step/continue_step","plan_update":{"steps":["remaining stage 1","remaining stage 2"]}}
 Rules:
 - `verification` is optional. Do not repeat or invalidate an otherwise sound decision because this descriptive note is absent; the controller creates a concise receipt from `reason` and the executor result.
-- complete_step only when the current stage is actually complete and evidence supports it.
+- You may accept a stage when the Executor produced a useful, usable partial result even if it does not perfectly match every expectation. Explain the gap and update the next stage or remaining plan so the project moves forward from the actual state. Do not demand perfection when adapting the plan is more sensible.
 - Evaluate completion against the current stage only, not the whole project. Work performed for later stages does not by itself satisfy the current stage.
 - Detect scope leakage: if the executor performed work belonging to later stages, list each demonstrably completed later stage in `reconciled_steps` using its exact existing step_id and concrete observed evidence. Do not include work that was merely planned or attempted. Preserve results and do not demand that already completed work be repeated. Return an empty list when no later stage is demonstrably complete.
 - Assistant text alone is not proof of an external action. Respect any existing machine-checkable acceptance criterion.
@@ -6282,6 +6283,8 @@ class Agent:
                                 step_evidence,
                                 reasoning=reasoning,
                                 planning_context=_planning_context_snapshot(plan, state, messages),
+                                task_id=task_id,
+                                planner_model=state.get("planner_model") or "bonsai2.5-27b",
                             )
                         choice = decision["decision"]
                         state["last_step_decision"] = decision
@@ -6512,6 +6515,8 @@ class Agent:
                                             "Пересмотри весь оставшийся план и предложи другой путь к исходной цели."
                                         ),
                                         planning_context=_planning_context_snapshot(plan, state, messages),
+                                        task_id=task_id,
+                                        planner_model=state.get("planner_model") or "bonsai2.5-27b",
                                     )
                                 except (ValueError, TypeError, KeyError) as exc:
                                     # The reviewer may keep returning complete_step even though
