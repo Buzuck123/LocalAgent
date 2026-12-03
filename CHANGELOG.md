@@ -419,3 +419,11 @@
 - Integrated initial Project Knowledge creation, per-stage Context Package generation, Planner-reviewed handoff and selective Markdown knowledge updates into plan mode.
 - Project roots now persist across explicitly linked tasks; Simple Mode retains its legacy task workspace.
 - Added tests for knowledge lifecycle and context helper isolation (not yet executed in this environment).
+
+
+## Context Discovery and Project selection
+- Wired `discover_project_context` into the model-facing tool dispatch using a separate clean Context Discovery call.
+- Exposed the tool only for Planner–Executor tasks associated with a persistent Project.
+- Added `Agent.submit(..., project_id=...)`, active Project listing, and task→Project lookup APIs for frontend project pickers.
+- Added task creation validation for selected Project IDs and registry/linkage tests.
+- Frontend HTTP endpoint and UI picker are not part of this backend commit.
