@@ -539,9 +539,15 @@ def _messages_with_tool_scope(messages: list[dict], tool_definitions: list[dict]
     return result
 
 
-def tools_for_task(goal: str, step_description: str = "") -> list[dict]:
-    """Expose every tool on every turn; task-specific regexes never hide capabilities."""
-    return list(TOOL_DEFINITIONS)
+def tools_for_task(goal: str, step_description: str = "", *, project_context_enabled: bool = False) -> list[dict]:
+    """Expose the normal tool catalog and only enable Project Discovery for linked plan tasks."""
+    definitions = list(TOOL_DEFINITIONS)
+    if not project_context_enabled:
+        definitions = [
+            item for item in definitions
+            if item.get("function", {}).get("name") != "discover_project_context"
+        ]
+    return definitions
 
 
 def _run_internal_tool(name, args, result_archive, tool_definitions=None):
@@ -6473,6 +6479,9 @@ class Agent:
                 current_tools = tools_for_task(
                     task.get("user_message", ""),
                     active_step_for_tools.get("description", "") if active_step_for_tools else "",
+                    project_context_enabled=(
+                        state.get("execution_mode") != "simple" and bool(task.get("project_id"))
+                    ),
                 )
                 state["available_tool_names"] = [item["function"]["name"] for item in current_tools]
                 active_step_for_prompt = current_step(plan)
