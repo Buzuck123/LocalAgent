@@ -661,7 +661,8 @@ def _dispatch_tool_impl(name: str, arguments: dict[str, Any], *, task_id: str | 
     if name == "discover_project_context":
         from .context_discovery import discover_context
         from . import db, project_knowledge
-        current_task = db.get_task(task_id) if task_id else None
+        effective_task_id = task_id or _CURRENT_TASK_ID.get()
+        current_task = db.get_task(effective_task_id) if effective_task_id else None
         if not current_task or not current_task.get("project_id"):
             raise ValueError("Context Discovery is available only for tasks assigned to a persistent Project")
         project = db.get_project(str(current_task["project_id"]))
