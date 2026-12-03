@@ -5805,6 +5805,18 @@ class Agent:
                                 controller_blocked = True
                                 result = blocker
                             else:
+                                if name == "terminal" and state.get("execution_mode") != "simple" and str(args.get("command") or "").strip():
+                                    # Keep ordinary Executor shell work inside this task's
+                                    # project root. Do not prefix interactive input to an
+                                    # already-running terminal process.
+                                    from .sandbox_manager import sandbox_manager
+                                    if not sandbox_manager.get_active_operation(cid):
+                                        import shlex
+                                        args = dict(args)
+                                        args["command"] = (
+                                            f"cd {shlex.quote(_task_project_root(task_id))} && "
+                                            + str(args.get("command") or "")
+                                        )
                                 result = _run_internal_tool(
                                     name, args, state.setdefault("tool_result_archive", {}),
                                     tool_definitions=available_for_validation,
