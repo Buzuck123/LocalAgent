@@ -4716,7 +4716,7 @@ class Agent:
         self.threads: dict[str, threading.Thread] = {}
         self._lock = threading.RLock()
 
-    def submit(self, conversation_id: str, user_message: str, reasoning: bool = True, attachments: list[dict] | None = None) -> dict:
+    def submit(self, conversation_id: str, user_message: str, reasoning: bool = True, attachments: list[dict] | None = None, project_id: str | None = None) -> dict:
         if not db.get_conversation(conversation_id):
             raise ValueError("Conversation not found")
         # Route a normal chat submission to the single task explicitly awaiting
@@ -4791,7 +4791,7 @@ class Agent:
                 self.threads[pending["id"]] = thread
                 thread.start()
                 return db.get_task(pending["id"])
-        task = db.create_task(conversation_id, user_message, attachments=attachments or [])
+        task = db.create_task(conversation_id, user_message, attachments=attachments or [], project_id=project_id)
         with _provider_lock:
             task_provider = active_llm_provider
             task_client = client
