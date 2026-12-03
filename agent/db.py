@@ -100,7 +100,7 @@ def init_db():
         );
         CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, id);
         CREATE TABLE IF NOT EXISTS projects (
-            id TEXT PRIMARY KEY, name TEXT NOT NULL, root_path TEXT NOT NULL UNIQUE,
+            id TEXT PRIMARY KEY, name TEXT NOT NULL, root_path TEXT NOT NULL UNIQUE, container_root TEXT,
             knowledge_version INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'active',
             created_at TEXT NOT NULL, updated_at TEXT NOT NULL
         );
@@ -199,6 +199,9 @@ def init_db():
             con.execute("UPDATE messages SET event_id=? WHERE id=?", (uuid.uuid4().hex, row["id"]))
         con.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_event_id ON messages(event_id) WHERE event_id IS NOT NULL")
         task_columns = {row[1] for row in con.execute("PRAGMA table_info(tasks)").fetchall()}
+        project_columns = {row[1] for row in con.execute("PRAGMA table_info(projects)").fetchall()}
+        if "container_root" not in project_columns:
+            con.execute("ALTER TABLE projects ADD COLUMN container_root TEXT")
         if "project_id" not in task_columns:
             con.execute("ALTER TABLE tasks ADD COLUMN project_id TEXT")
         con.execute("CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id, created_at)")
@@ -434,14 +437,14 @@ def create_task(cid: str, user_message: str, attachments: list[dict] | None = No
     return get_task(tid)
 
 
-def create_project(name: str, root_path: str, project_id: str | None = None) -> dict:
+def create_project(name: str, root_path: str, project_id: str | None = None, *, container_root: str | None = None) -> dict:
     """Register a durable project shared by multiple independent tasks."""
     pid, ts = str(project_id or uuid.uuid4()), now()
     with _lock, connect() as con:
         con.execute(
-            "INSERT INTO projects(id,name,root_path,knowledge_version,status,created_at,updated_at) "
-            "VALUES(?,?,?,1,'active',?,?)",
-            (pid, str(name or "LocalAgent Project")[:160], str(root_path), ts, ts),
+            "INSERT INTO projects(id,name,root_path,container_root,knowledge_version,status,created_at,updated_at) "
+            "VALUES(?,?,?, ?,1,'active',?,?)",
+            (pid, str(name or "LocalAgent Project")[:160], str(root_path), container_root, ts, ts),
         )
     return get_project(pid)
 
