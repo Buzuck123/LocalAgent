@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.0-exp-planner-executor — isolated Planner–Executor loop
+
+- Plan mode now assigns separate model roles: Planner defaults to `bonsai2.5-27b`; Executor defaults to `qwen3.5:9b`. Direct Mode continues to use its existing selected model and conversation flow.
+- Planner stages are specified as independent work units with inputs, requested actions, and observable outputs. Executor receives only the current stage specification, not the original user task or previous stage transcripts.
+- Each new/revised stage starts a fresh Executor context. `continue_step` retains the current Executor context and appends Planner clarification; `revise_step` stores the failed stage variants for Planner, restores the task-scoped Git checkpoint, and starts a clean Executor context.
+- Planner receives the full original goal, current plan/statuses, accepted stage receipts, current expected result, and Executor report. It may inspect the project with terminal tools; checks remain advisory rather than controller quality gates.
+- Added task-scoped project roots and Git checkpoints under `/host-workspace/work/<task-id>/`. Rollback uses Git only inside that task root.
+- Retry policy: after three unsuccessful continuations Planner is asked to revise the stage; after three stage revisions it is asked to replan; after three plan revisions the task pauses with the blocker and asks the user for input.
+- UI selection of Planner/Executor models and task-category-to-model routing are deferred to a later change.
+
 ## 0.8.1-exp-planner-executor — Planner review experiment
 
 - Reworked the stage reviewer system prompt to make Planner the project-level manager/reviewer, explicitly separate from implementation work performed by Executor.
