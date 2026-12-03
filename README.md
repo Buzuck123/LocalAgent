@@ -1,8 +1,8 @@
 # LocalAgent
 
-### Version 0.8.0
+### Version 0.8.1-exp-planner-executor
 
-Версия: 0.8.0
+Версия: 0.8.1-exp-planner-executor
 
 LocalAgent is a local AI agent with switchable Ollama and llama.cpp providers, a persistent conversation planner, and a conversation-scoped Linux execution environment.
 
@@ -28,6 +28,18 @@ LocalAgent is a local AI agent with switchable Ollama and llama.cpp providers, a
 - Added SWE-ReX 1.4.0 `RemoteRuntime`, persistent Bash session `main`, recovery after LocalAgent restarts, and cleanup when a conversation is deleted.
 - Added a SQLite migration for sandbox metadata and a dedicated `publish_file` tool for delivering generated files to the user.
 - The old Bubblewrap implementation remains in the source tree for rollback/reference, but its specialized tools are no longer exposed to the model and it is not an automatic fallback.
+
+## Experimental Planner–Executor review
+
+This branch introduces a two-role review experiment on top of the existing plan-mode controller:
+
+- Planner/reviewer defaults to `bonsai2.5-27b`; the task's selected model remains the Executor model for stage work.
+- Planner receives the original goal, the authoritative current plan and stage statuses, completed-stage receipts, the current stage expectation, and the Executor's report. It does not receive the Executor's raw conversation or a bundle of summarized tool receipts.
+- Planner is explicitly instructed to direct and review the whole project, not implement it. It may inspect/check results through the task's terminal tool. Checks should be top-level and proportionate: expected files and structure, syntax/build, tests when specified or reported, or basic table/database structure. These checks are advisory, not a hard universal controller gate; useful partial work may be accepted and the next stage/plan adapted.
+- Planner tool use is model-directed; no fixed small terminal-call quota is imposed by the review loop. Existing task/tool lifecycle safeguards still apply.
+- For software projects, the intended project boundary is the dedicated `/host-workspace/work/<task-id>/` directory. Git operations must stay inside that exact project root and must never initialize or clean a parent/shared workspace or another project.
+
+This is an experimental review-path change, not a claim that every desired isolated Executor-context and automatic per-stage Git rollback behavior has already been completed or validated. See the branch history and remaining integration work before using it for unattended production tasks.
 
 ## Architecture
 
