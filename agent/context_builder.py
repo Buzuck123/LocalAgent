@@ -1,0 +1,25 @@
+"""LLM-assisted, stage-specific Project Knowledge selection."""
+from __future__ import annotations
+
+SYSTEM_PROMPT = """You are Context Builder for LocalAgent. You prepare a compact working knowledge package for an isolated Executor stage.
+Use only supplied Project Knowledge and stage details. Select relevant facts, architecture, contracts, important decisions, prior handoffs, and likely useful file paths. Do not invent file paths, APIs, implementation facts, or requirements. Do not copy entire knowledge documents. Do not implement or plan other stages. Return concise Markdown, organized naturally. Include a short project orientation, relevant architecture/contracts, stage-specific constraints, useful files to inspect, and verification guidance when available. If knowledge is uncertain or possibly stale, explicitly say the Executor should verify the real project through tools. Never claim source files were inspected unless their contents were supplied."""
+
+
+def build_context_package(llm_call, knowledge: str, stage: dict, plan_goal: str = "",
+                          max_chars: int = 18_000) -> str:
+    payload = (
+        f"Project knowledge (authoritative description, not guaranteed to match files):\n{knowledge}\n\n"
+        f"Overall project goal for orientation:\n{plan_goal}\n\n"
+        f"Current stage:\n{stage.get('description', '')}\n"
+        f"Expected result:\n{stage.get('expected_result', '')}\n"
+        f"Success criteria:\n{stage.get('success_criteria', [])}\n"
+        f"Executor stage instruction:\n{stage.get('task_prompt', '')}"
+    )
+    response = llm_call([{"role": "system", "content": SYSTEM_PROMPT},
+                         {"role": "user", "content": payload}], None)
+    content = str((response.get("message") or {}).get("content") or "").strip()
+    if not content:
+        raise ValueError("Context Builder returned an empty Context Package")
+    if len(content) > max_chars:
+        content = content[:max_chars].rstrip() + "\n\n[Context Package trimmed to its configured character budget.]"
+    return content
