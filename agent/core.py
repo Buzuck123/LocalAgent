@@ -5359,9 +5359,11 @@ class Agent:
                 checkpoint.get("tool_result_archive", {}),
                 checkpoint.get("raw_tool_result_archive", {}),
             )
-            reopened_steps = _revalidate_completed_steps(
-                plan, messages, getattr(settings, "workspace_path", "."),
-                step_attempts, step_tool_evidence, None if legacy_tool_compat else task_id
+            reopened_steps = (
+                _revalidate_completed_steps(
+                    plan, messages, getattr(settings, "workspace_path", "."),
+                    step_attempts, step_tool_evidence, None if legacy_tool_compat else task_id
+                ) if checkpoint.get("execution_mode", "planned") == "simple" else set()
             )
 
             # New tasks use a concise deterministic instruction derived from the
