@@ -22,6 +22,8 @@ from . import db
 from .tools import TOOL_DEFINITIONS, dispatch_tool
 from .attachments import ATTACHMENT_ROOT, model_message_content
 from .media_capabilities import model_supports_audio_input
+from . import project_knowledge
+from .context_builder import build_context_package
 
 # Backward-compatible alias for existing integrations and regression tests.
 _model_supports_audio_input = model_supports_audio_input
@@ -2506,11 +2508,15 @@ Rules:
 
 
 def _task_project_root(task_id: str) -> str:
-    """Return the one filesystem/Git boundary owned by this task."""
+    """Return the persistent Project Root, falling back to legacy task workspace."""
     try:
         safe_id = str(uuid.UUID(str(task_id)))
     except (ValueError, TypeError, AttributeError) as exc:
         raise ValueError("Invalid task id for project workspace") from exc
+    task = db.get_task(safe_id) or {}
+    project = db.get_project(str(task.get("project_id") or "")) if task.get("project_id") else None
+    if project and project.get("root_path"):
+        return str(project["root_path"])
     return f"/host-workspace/work/{safe_id}"
 
 
@@ -2573,6 +2579,7 @@ def _build_executor_stage_messages(messages, step, task_id, attachments=None):
         f"cd {root} &&. Never use Git outside this exact directory. Do not create commits, switch branches, reset, clean, rebase, or rewrite Git history; LocalAgent manages stage checkpoints."
     )
     prompt = {
+        "context_package": step.get("context_package") or "",
         "stage": step.get("description"),
         "expected_result": step.get("expected_result"),
         "success_criteria": step.get("success_criteria") or [],
@@ -5331,6 +5338,44 @@ class Agent:
                         plan = _create_plan_with_retries(
                             task["user_message"], reasoning=reasoning, attachments=task.get("attachments", [])
                         )
+                        if not plan.get("planner_fallback") and not task.get("project_id"):
+                            project_id = str(uuid.uuid4())
+                            project_root = f"/host-workspace/projects/{project_id}"
+                            db.create_project(
+                                name=str(task.get("user_message") or "LocalAgent Project")[:100],
+                                root_path=project_root, project_id=project_id,
+                            )
+                            db.assign_task_project(task_id, project_id)
+                            task["project_id"] = project_id
+                            # The first Planner plan initializes the persistent project knowledge.
+                            initial_docs = {
+                                "project_brief.md": (
+                                    "# Project Brief\\n\\n## Goal and Requirements\\n"
+                                    + str(task.get("user_message") or "").strip()
+                                    + "\\n\\n## Initial Plan\\n"
+                                    + "\\n".join(f"- {step.get('description', '')}: {step.get('expected_result', '')}"
+                                                for step in plan.get("steps", []))
+                                    + "\\n"
+                                ),
+                                "architecture.md": (
+                                    "# Architecture Map\\n\\nArchitecture will be refined from accepted implementation stages.\\n"
+                                ),
+                                "contracts.md": (
+                                    "# Implementation Contracts\\n\\nNo implementation contracts have been verified yet.\\n"
+                                ),
+                                "decisions.md": (
+                                    "# Important Decisions\\n\\nSignificant decisions will be recorded by the Planner after accepted stages.\\n"
+                                ),
+                            }
+                            project_knowledge.initialize(project_root, initial_docs)
+                            from .sandbox_manager import sandbox_manager
+                            import shlex
+                            mkdir_result = sandbox_manager.execute(
+                                cid, f"mkdir -p -- {shlex.quote(project_root)}", timeout=30, output_limit=1000
+                            )
+                            if mkdir_result.get("exit_code") != 0:
+                                raise RuntimeError(f"Unable to initialize Project Root {project_root}: {mkdir_result}")
+                            _git_task_checkpoint(cid, task_id, "Initialize Project Knowledge and first plan")
                         if plan.get("planner_fallback"):
                             # A failed/one-stage plan is not launched as Plan.
                             # Keep the normal Direct placeholder for checkpoint compatibility.
@@ -6226,6 +6271,18 @@ class Agent:
                         state.setdefault("git_checkpoint_warnings", []).append(
                             f"{stage_id}: {type(git_exc).__name__}: {str(git_exc)[:800]}"
                         )
+                    if task.get("project_id"):
+                        try:
+                            knowledge_text = project_knowledge.collect_context_sources(_task_project_root(task_id))
+                            active_stage_for_context["context_package"] = build_context_package(
+                                lambda prompt_messages, prompt_tools=None: _client_chat(
+                                    prompt_messages, prompt_tools, reasoning=reasoning,
+                                    model=state.get("planner_model") or "bonsai2.5-27b",
+                                ),
+                                knowledge_text, active_stage_for_context, plan.get("goal", ""),
+                            )
+                        except Exception as context_exc:
+                            logger.warning("Context Package generation failed; Executor will receive stage-only context: %s", context_exc)
                     messages = _build_executor_stage_messages(
                         messages, active_stage_for_context, task_id, attachments
                     )
