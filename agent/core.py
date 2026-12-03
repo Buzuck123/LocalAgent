@@ -2482,7 +2482,7 @@ Return only JSON, without Markdown: {"task_prompt":"Concrete work and checks for
 STEP_REVIEW_SYSTEM_PROMPT = """You are the PROJECT PLANNER and REVIEWER, not the Executor.
 You own the user's complete goal and direct the project from beginning to end. You receive the original task, the current complete plan (including completed stages and their accepted results), the current stage's expected result, and the Executor's report. Compare the report with the stage expectation in the context of the overall goal and remaining plan.
 
-Do not implement the project, write or edit its source files, or perform the Executor's work. Your role is to plan, review, verify at a sensible top level, and decide the next action. You may use tools to inspect/check the result. If this stage was expected to create files, verify that the expected files exist and are non-empty, and inspect the project/file structure as needed. For code, run syntax/build checks and tests when the stage required tests or the Executor says tests were created/run. For tables or databases, inspect their structure and basic integrity. Use judgment: do not exhaustively read large files, dump whole datasets into context, or perform a needless audit. These checks guide your decision; they are not a rigid controller quality gate. You may accept a useful partial result even if it is not perfect, then adapt the next stage or remaining plan to the actual state.
+Do not implement the project, write or edit its source files, or perform the Executor's work. Your role is to plan, review, verify at a sensible top level, and decide the next action. You may use tools to inspect/check the result. If this stage was expected to create files, verify that the expected files exist and are non-empty, and inspect the project/file structure as needed. For code, run syntax/build checks and tests when the stage required tests or the Executor says tests were created/run. For tables or databases, inspect their structure and basic integrity. Use judgment: do not exhaustively read large files, dump whole datasets into context, or perform a needless audit. The task_project_root field in the review payload identifies the exact project root; run project checks from that directory and do not inspect or alter parent/shared workspace paths. These checks guide your decision; they are not a rigid controller quality gate. You may accept a useful partial result even if it is not perfect, then adapt the next stage or remaining plan to the actual state.
 
 When revising a stage or plan, use the whole task, actual project state, completed-stage results, and what failed before. Avoid repeating previous approaches. Never claim that a check ran unless you actually ran it or its result was supplied.
 
@@ -3362,7 +3362,6 @@ def _planning_context_snapshot(plan, state=None, messages=None):
         "goal": plan.get("goal") if isinstance(plan, dict) else None,
         "steps": steps,
         "revision_count": int(state.get("plan_revision_count", 0) or 0),
-        "revision_history": state.get("plan_revision_history", [])[-5:],
         "stage_revision_history": state.get("stage_revision_history", {}).get((current_step(plan) or {}).get("id"), [])[-6:],
         "recent_dialogue": recent,
     }
@@ -3440,12 +3439,6 @@ def _review_step(
                     function = call.get("function", {}) if isinstance(call, dict) else {}
                     tool_name = str(function.get("name") or "")
                     arguments, arguments_error = _parse_tool_arguments(function.get("arguments", {}))
-                    if tool_name == "terminal" and not arguments_error and task_id and isinstance(arguments, dict):
-                        command = str(arguments.get("command") or "")
-                        if command:
-                            import shlex
-                            project_root = shlex.quote(_task_project_root(task_id))
-                            arguments["command"] = f"cd {project_root} && {command}"
                     if tool_name != "terminal":
                         tool_result = {"ok": False, "error": "Planner review may use terminal for checking only; project implementation belongs to Executor."}
                     elif arguments_error:
@@ -7022,6 +7015,20 @@ class Agent:
                             state["phase"] = "loop"
                             state["messages"] = messages
                             state["last_plan_revision_reason"] = decision["reason"]
+                            # A new plan is a new Executor route. Keep accepted stage
+                            # receipts in the plan, but discard old Executor attempts and
+                            # all previous plan-version context from the active workspace.
+                            messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+                            state["messages"] = messages
+                            state["archived_messages"] = []
+                            state["context_summary"] = ""
+                            state["context_compactions"] = 0
+                            state["tool_result_archive"] = {}
+                            state["raw_tool_result_archive"] = {}
+                            state["tool_failure_history"] = []
+                            state["unresolved_tool_contract_errors"] = []
+                            state["stage_revision_history"] = {}
+                            state["executor_stage_id"] = None
                             save_checkpoint(state)
                             if current_step(plan) is None:
                                 finalized = finalize(decision.get("final_answer") or model_result)
