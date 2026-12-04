@@ -408,6 +408,7 @@ class LlamaCppClient:
             message = {"role": "assistant", "content": ""}
             calls: dict[int, dict] = {}
             usage = {}
+            finish_reason = None
             response = None
             stream_done = False
             self.last_generation_stats = {
@@ -447,7 +448,10 @@ class LlamaCppClient:
                     choices = chunk.get("choices") or []
                     if not choices:
                         continue
-                    delta = choices[0].get("delta") or {}
+                    choice = choices[0]
+                    if choice.get("finish_reason") is not None:
+                        finish_reason = str(choice.get("finish_reason"))
+                    delta = choice.get("delta") or {}
                     if delta.get("content"):
                         message["content"] += str(delta["content"])
                     reasoning_text = delta.get("reasoning_content") or delta.get("reasoning")
@@ -505,6 +509,7 @@ class LlamaCppClient:
                     "eval_count": completion_tokens, "prompt_eval_count": prompt_tokens,
                     "tokens_per_second": round(completion_tokens / elapsed, 2) if completion_tokens else None,
                     "elapsed_seconds": round(elapsed, 2), "usage": usage,
+                    "finish_reason": finish_reason,
                     "num_ctx": int(context_limit), "num_predict": None,
                     "current_prompt_tokens": prompt_tokens,
                     "context_used_tokens": prompt_tokens,
@@ -515,10 +520,11 @@ class LlamaCppClient:
                     "eval_count": completion_tokens, "prompt_eval_count": prompt_tokens,
                     "eval_duration": int(elapsed * 1_000_000_000),
                     "prompt_eval_duration": 0, "done": True,
+                    "finish_reason": finish_reason,
                 }
                 db.record_debug_trace(task_id, "llm_response", {
                     "model": selected, "message": message,
-                    "usage": usage, "provider": "llama_cpp",
+                    "usage": usage, "finish_reason": finish_reason, "provider": "llama_cpp",
                 })
                 if message.get("thinking") and db._debug_setting_enabled(
                     "debug_llm_trace", getattr(settings, "debug_llm_trace", False)
