@@ -91,7 +91,7 @@ def _fake_db(monkeypatch, record=None):
 
 def test_tool_catalog_uses_terminal_and_keeps_only_non_duplicate_capabilities():
     names = {item["function"]["name"] for item in TOOL_DEFINITIONS}
-    assert names == {"get_tool_result", "terminal",
+    assert names == {"discover_project_context", "get_tool_result", "terminal",
                      "publish_file", "load_file_for_model", "ask_model"}
     assert not names.intersection({"read_file", "write_file", "run_python", "read_excel",
                                    "write_excel", "sqlite_query", "copy_file"})
@@ -295,8 +295,9 @@ def test_swerex_adapter_uses_main_session_and_preserves_nonzero_exit(monkeypatch
 
 def test_project_version_and_swerex_pin_are_consistent():
     root = Path(__file__).resolve().parents[1]
-    assert (root / "VERSION").read_text().strip() == "0.8.0"
-    assert 'VERSION = "0.8.0"' in (root / "agent" / "version.py").read_text()
+    expected_version = "0.9.0-exp-planner-executor"
+    assert (root / "VERSION").read_text().strip() == expected_version
+    assert f'VERSION = "{expected_version}"' in (root / "agent" / "version.py").read_text()
     assert "swe-rex==1.4.0" in (root / "requirements.txt").read_text()
     assert "swe-rex==1.4.0" in (root / "container" / "requirements.txt").read_text()
 
