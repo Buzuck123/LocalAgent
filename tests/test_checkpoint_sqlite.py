@@ -210,7 +210,7 @@ def test_sqlite_resume_uses_saved_tool_result_without_reexecution(
 
     assert dispatched == []
     assert len(chat_inputs) == 1
-    assert recovered_task["status"] == "completed"
+    assert recovered_task["status"] == "completed", recovered_task.get("error")
     assert recovered_task["result"] == "Файл создан ранее."
     assert json.loads(recovered_task["checkpoint_json"])["phase"] == "completed"
 
