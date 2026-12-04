@@ -40,6 +40,57 @@ def test_tool_call_messages_are_not_silently_merged():
         raise AssertionError("Malformed tool-call history must not be silently rewritten")
 
 
+
+def test_legacy_tool_receipt_does_not_leave_orphaned_assistant_tool_calls():
+    definitions = [{
+        "function": {
+            "name": "terminal",
+            "parameters": {
+                "type": "object",
+                "properties": {"command": {"type": "string"}},
+            },
+        },
+    }]
+    messages = [
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [{
+                "id": "call-current-terminal",
+                "function": {
+                    "name": "terminal",
+                    "arguments": {"command": "echo inspect"},
+                },
+            }],
+        },
+        {
+            "role": "tool",
+            "tool_name": "terminal_poll",
+            "tool_call_id": "call-current-terminal",
+            "content": '{"ok": true, "result": {"state": "completed", "_terminal_text": "legacy output"}}',
+        },
+    ]
+
+    sanitized = core._sanitize_messages_for_ollama(messages, definitions)
+
+    assert all(
+        not (message.get("role") == "assistant" and "tool_calls" in message)
+        for message in sanitized
+    )
+    assert all(message.get("role") != "tool" for message in sanitized)
+    assistant_text = "\n".join(
+        message.get("content", "")
+        for message in sanitized
+        if message.get("role") == "assistant"
+    )
+    assert "not replayed" in assistant_text
+    assert "terminal(" in assistant_text
+    assert "Earlier checkpoint result from a retired internal tool interface" in assistant_text
+
+    prepared = core._prepare_messages_for_next_model_turn(sanitized, "Continue safely")
+    assert prepared[-1] == {"role": "user", "content": "Continue safely"}
+
+
 def test_planner_cannot_turn_its_own_filename_into_a_required_acceptance_path():
     steps = [{"acceptance_check": {"type": "file_exists", "path": "/work/create_excel.py"}}]
     core._remove_unrequested_acceptance_paths(
