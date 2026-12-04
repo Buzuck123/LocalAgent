@@ -190,7 +190,7 @@ def test_agent_replans_after_four_unsuccessful_step_reviews(tmp_path, monkeypatc
     original_client_chat = core._client_chat
 
     def fake_planner_chat(messages, tools=None, reasoning=True, model=None):
-        system = "\\n".join(
+        system = "\n".join(
             str(item.get("content", ""))
             for item in messages
             if isinstance(item, dict) and item.get("role") == "system"
