@@ -3436,6 +3436,7 @@ def _project_has_source_artifacts(project_root):
                     candidate.suffix.lower() in _SOFTWARE_SOURCE_SUFFIXES
                     and not candidate.is_symlink()
                     and candidate.is_file()
+                    and candidate.stat().st_size > 0
                 ):
                     return True
     except OSError:
