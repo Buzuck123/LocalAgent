@@ -61,6 +61,20 @@ def test_repeated_continue_step_requests_replan_then_pauses_if_reviewer_refuses(
 
     fake = FakeClient()
     monkeypatch.setattr(core, "client", fake)
+    from agent.sandbox_manager import sandbox_manager
+    monkeypatch.setattr(
+        sandbox_manager, "execute",
+        lambda conversation_id, command, **kwargs: {
+            "stdout": "", "stderr": "", "exit_code": 0, "timed_out": False,
+        },
+    )
+    monkeypatch.setattr(
+        core, "_git_task_checkpoint",
+        lambda conversation_id, task_id, label, **kwargs: {
+            "root": f"/host-workspace/work/{task_id}", "rollback": kwargs.get("rollback", False),
+            "output": "test checkpoint",
+        },
+    )
 
     core.Agent()._run_task(task["id"], core.TaskControl())
 
