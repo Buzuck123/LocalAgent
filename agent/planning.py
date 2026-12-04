@@ -96,14 +96,28 @@ def verify_acceptance_check(
             command = result.get("command")
         if not isinstance(command, str):
             return None
-        # LocalAgent prefixes task-scoped terminal commands with a controller-owned
-        # directory change. Strip only that exact prefix before matching the
-        # deterministic acceptance command; otherwise valid receipts from /work
-        # are mistaken for an unrelated "cd" command.
+        # Strip only a controller-owned task/project directory prefix before
+        # matching deterministic acceptance commands. Current planned tasks use
+        # persistent project roots; older checkpoints used task-scoped /work roots.
         if task_id:
-            task_prefix = f"cd /host-workspace/work/{task_id} && "
-            if command.startswith(task_prefix):
-                command = command[len(task_prefix):]
+            task_prefixes = [f"cd /host-workspace/work/{task_id} && "]
+            try:
+                from . import db
+                task = db.get_task(str(task_id)) or {}
+                project_id = task.get("project_id")
+                project = db.get_project(str(project_id)) if project_id else None
+                project_root = project.get("container_root") if isinstance(project, dict) else None
+                if isinstance(project_root, str) and project_root:
+                    import shlex
+                    task_prefixes.insert(0, f"cd {shlex.quote(project_root)} && ")
+            except Exception:
+                # Legacy task-scoped receipts remain verifiable if project metadata
+                # is unavailable; never strip an arbitrary shell prefix.
+                pass
+            for task_prefix in task_prefixes:
+                if command.startswith(task_prefix):
+                    command = command[len(task_prefix):]
+                    break
         try:
             parts = shlex.split(command)
         except ValueError:
@@ -165,8 +179,9 @@ def verify_acceptance_check_state(
     workspace_root: str | Path,
     messages: list[dict[str, Any]] | None = None,
     task_id: str | None = None,
+    tool_evidence: list[dict[str, Any]] | None = None,
 ) -> str | None:
-    """Verify only from recorded terminal receipts; sandbox files are not host files."""
+    """Verify recorded terminal receipts, durable project state, or legacy receipts."""
     if not _valid_acceptance_check(check):
         return None
     for message in reversed(messages or []):
@@ -188,6 +203,49 @@ def verify_acceptance_check_state(
         result = wrapper.get("result")
         arguments = {"command": result.get("command")} if isinstance(result, dict) else {}
         proof = verify_acceptance_check(check, "terminal", arguments, result, workspace_root, task_id)
+        if proof:
+            return proof
+    # Project roots are persistent host bind mounts, unlike the old ephemeral
+    # conversation sandbox. Verify current state only inside this task's isolated
+    # project directory so later stages can rely on accepted files after receipts
+    # from earlier Executor contexts have been archived.
+    if task_id and not str(check.get("path", "")).startswith("/work/"):
+        try:
+            from . import db
+            task = db.get_task(str(task_id)) or {}
+            project_id = task.get("project_id")
+            project = db.get_project(str(project_id)) if project_id else None
+            project_root_value = project.get("root_path") if isinstance(project, dict) else None
+            if isinstance(project_root_value, str) and project_root_value:
+                project_root = Path(project_root_value).resolve()
+                if project_root.is_dir():
+                    candidate = _acceptance_path_candidate(check["path"], project_root)
+                    kind = check["type"]
+                    if kind == "directory_exists" and candidate.is_dir():
+                        return f"Фактически проверено в проекте: каталог существует — {check['path']}"
+                    if kind in {"file_exists", "file_contains"} and candidate.is_file():
+                        if kind == "file_exists" or check["text"] in candidate.read_text(encoding="utf-8"):
+                            return f"Фактически проверено в проекте: файл подтверждён — {check['path']}"
+        except (OSError, UnicodeError, ValueError):
+            pass
+    # Context compaction may remove old tool messages from the Executor transcript.
+    # The controller keeps a bounded per-step evidence ledger; use it only when it
+    # contains the exact command and an explicit successful terminal exit receipt.
+    for receipt in reversed(tool_evidence or []):
+        if not isinstance(receipt, dict) or receipt.get("tool_name") != "terminal":
+            continue
+        if receipt.get("exit_code") != 0 or receipt.get("timed_out") is not False:
+            continue
+        try:
+            arguments = json.loads(receipt.get("arguments_summary") or "{}")
+        except (TypeError, json.JSONDecodeError):
+            continue
+        if not isinstance(arguments, dict):
+            continue
+        proof = verify_acceptance_check(
+            check, "terminal", arguments,
+            {"exit_code": 0, "timed_out": False}, workspace_root, task_id,
+        )
         if proof:
             return proof
     # Preserve old checkpoint receipts without treating host workspace files as
