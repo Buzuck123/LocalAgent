@@ -671,10 +671,17 @@ def _dispatch_tool_impl(name: str, arguments: dict[str, Any], *, task_id: str | 
         root = str(project.get("root_path") or "")
         knowledge = project_knowledge.collect_context_sources(root)
         from .core import _client_chat
-        from .config import settings
+        try:
+            checkpoint = json.loads(current_task.get("checkpoint_json") or "{}")
+        except (TypeError, json.JSONDecodeError):
+            checkpoint = {}
+        planner_model = (
+            str(checkpoint.get("planner_model") or "bonsai2.5-27b")
+            if isinstance(checkpoint, dict) else "bonsai2.5-27b"
+        )
         answer = discover_context(
             lambda messages, tools=None: _client_chat(
-                messages, tools, reasoning=False, model="bonsai2.5-27b"
+                messages, tools, reasoning=False, model=planner_model
             ),
             knowledge, str(arguments.get("query") or ""),
         )
