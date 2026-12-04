@@ -140,18 +140,43 @@ def test_plan_steps_are_verified_and_checkpointed(tmp_path, monkeypatch):
             self.operations = {}
             self.commands = []
 
+        def _host_command(self, command):
+            import re
+            current_task = core.db.get_task(task["id"])
+            project = core.db.get_project(current_task["project_id"])
+            project_root = Path(project["root_path"])
+            project_root.mkdir(parents=True, exist_ok=True)
+            return re.sub(
+                r"/host-workspace/(?:projects|work)/[^ /]+", str(project_root), command
+            )
+
+        def run(self, command, *, session="main", timeout=None):
+            result = subprocess.run(
+                ["bash", "-c", self._host_command(command)], cwd=workspace,
+                capture_output=True, text=True, check=False,
+            )
+            return {
+                "stdout": result.stdout, "stderr": result.stderr,
+                "exit_code": result.returncode, "timed_out": False,
+                "shell_recovered": False,
+            }
+
         def start_operation(self, command, *, session="main", timeout=None,
                             idempotency_key=None):
             operation_id = str(uuid.uuid4())
-            # SandboxManager prepends a PS2 prompt marker for interactive
-            # continuation detection. Keep the original user command as the
-            # execution ledger used by FakeClient, while executing the exact
-            # instrumented command received at the runtime boundary.
-            marker = "export PS2='__LOCALAGENT_BASH_CONTINUATION__'\n"
+            # SandboxManager prepends a PS2 marker and the controller prefixes
+            # task commands with the container project root. Keep the raw
+            # Executor command as the ledger, while mapping that root locally.
+            marker = "export PS2='__LOCALAGENT_BASH_CONTINUATION__'\\n"
             original_command = command[len(marker):] if command.startswith(marker) else command
+            import re
+            original_command = re.sub(
+                r"^cd /host-workspace/(?:projects|work)/[^ ]+ && ",
+                "", original_command, count=1,
+            )
             self.commands.append(original_command)
             result = subprocess.run(
-                ["bash", "-c", command], cwd=workspace,
+                ["bash", "-c", self._host_command(command)], cwd=workspace,
                 capture_output=True, text=True, check=False,
             )
             self.operations[operation_id] = {
@@ -185,8 +210,10 @@ def test_plan_steps_are_verified_and_checkpointed(tmp_path, monkeypatch):
     assert saved_task["result"] == "Оба файла созданы и проверены."
     assert runtime.commands == tool_commands
 
-    assert (workspace / "first.txt").read_text(encoding="utf-8") == "VERIFIED"
-    assert (workspace / "second.txt").read_text(encoding="utf-8") == "SECOND FILE"
+    project = core.db.get_project(core.db.get_task(task["id"])["project_id"])
+    project_root = Path(project["root_path"])
+    assert (project_root / "first.txt").read_text(encoding="utf-8") == "VERIFIED"
+    assert (project_root / "second.txt").read_text(encoding="utf-8") == "SECOND FILE"
 
     checkpoint = json.loads(saved_task["checkpoint_json"])
     plan = checkpoint["plan"]
