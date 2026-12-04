@@ -1,0 +1,233 @@
+"""Synchronous, bounded ComfyUI image generation service."""
+from __future__ import annotations
+
+import copy
+import io
+import os
+import secrets
+import threading
+import time
+import uuid
+from pathlib import Path
+from urllib.parse import quote
+
+import requests
+
+from .config import settings
+from .workflow_registry import load_workflow, validate_dimensions
+
+_GENERATION_LOCK = threading.Lock()
+MAX_REFERENCE_BYTES = 12 * 1024 * 1024
+MAX_OUTPUT_BYTES = 12 * 1024 * 1024
+
+
+class ComfyUIError(RuntimeError):
+    """ComfyUI is unavailable or failed to produce a valid image."""
+
+
+def _base_url() -> str:
+    return settings.comfyui_url.rstrip("/")
+
+
+def _request(method: str, path: str, *, payload=None, params=None, files=None, timeout=None):
+    url = _base_url() + path
+    try:
+        response = requests.request(
+            method, url, json=payload, params=params, files=files,
+            timeout=timeout or settings.comfyui_request_timeout,
+            proxies={"http": None, "https": None},
+        )
+        response.raise_for_status()
+        return response
+    except requests.RequestException as exc:
+        detail = ""
+        if getattr(exc, "response", None) is not None:
+            detail = exc.response.text[:1000]
+        raise ComfyUIError(f"ComfyUI request failed ({path}): {exc} {detail}".strip()) from exc
+
+
+def _upload_reference(path: Path) -> str:
+    if path.stat().st_size <= 0 or path.stat().st_size > MAX_REFERENCE_BYTES:
+        raise ValueError("Reference image must be non-empty and no larger than 12 MB")
+    from .attachments import _valid_image_signature
+    import mimetypes
+
+    mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    raw = path.read_bytes()
+    if mime not in {"image/png", "image/jpeg", "image/webp", "image/gif"} or not _valid_image_signature(mime, raw):
+        raise ValueError("Reference file is not a supported, valid image")
+    response = _request(
+        "POST", "/upload/image",
+        files={"image": (path.name, io.BytesIO(raw), mime)},
+        timeout=60,
+    )
+    try:
+        result = response.json()
+    except ValueError as exc:
+        raise ComfyUIError("ComfyUI returned invalid JSON after reference upload") from exc
+    name = result.get("name") if isinstance(result, dict) else None
+    if not isinstance(name, str) or not name:
+        raise ComfyUIError("ComfyUI did not return the uploaded reference filename")
+    return name
+
+
+def _wait_for_history(prompt_id: str, timeout: int) -> dict:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        response = _request("GET", "/history/" + quote(prompt_id, safe=""), timeout=30)
+        try:
+            history = response.json()
+        except ValueError as exc:
+            raise ComfyUIError("ComfyUI returned invalid history JSON") from exc
+        record = history.get(prompt_id) if isinstance(history, dict) else None
+        if isinstance(record, dict):
+            status = record.get("status") if isinstance(record.get("status"), dict) else {}
+            status_text = str(status.get("status_str", "")).lower()
+            messages = status.get("messages", [])
+            if status_text in {"error", "failed"}:
+                raise ComfyUIError(f"ComfyUI execution failed: {str(messages)[:2000]}")
+            if status.get("completed") is True or status_text in {"success", "completed"}:
+                return record
+        time.sleep(2)
+    raise TimeoutError(
+        f"ComfyUI generation exceeded {timeout} seconds (prompt_id={prompt_id}); "
+        "the queued generation may still be running."
+    )
+
+
+def _extract_output(record: dict, output_node: str) -> tuple[bytes, str]:
+    outputs = record.get("outputs") if isinstance(record.get("outputs"), dict) else {}
+    node_output = outputs.get(output_node) if isinstance(outputs.get(output_node), dict) else {}
+    images = node_output.get("images") if isinstance(node_output.get("images"), list) else []
+    if not images:
+        raise ComfyUIError(f"Workflow completed but output node {output_node} produced no image")
+    image_info = images[0]
+    if not isinstance(image_info, dict):
+        raise ComfyUIError("ComfyUI returned malformed image metadata")
+    filename = image_info.get("filename")
+    subfolder = image_info.get("subfolder", "")
+    image_type = image_info.get("type", "output")
+    if not isinstance(filename, str) or Path(filename).name != filename:
+        raise ComfyUIError("ComfyUI returned an unsafe output filename")
+    response = _request(
+        "GET", "/view",
+        params={"filename": filename, "subfolder": subfolder, "type": image_type},
+        timeout=120,
+    )
+    raw = response.content
+    if not raw or len(raw) > MAX_OUTPUT_BYTES:
+        raise ComfyUIError("Generated image is empty or exceeds the 12 MB output limit")
+    if not raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise ComfyUIError("The configured workflow must return a PNG image")
+    return raw, filename
+
+
+def generate_image(
+    conversation_id: str,
+    prompt: str,
+    *,
+    width: int = 512,
+    height: int = 512,
+    seed: int | None = None,
+    reference_image: str | None = None,
+    workflow_id: str = "flux2_klein_4b",
+) -> dict:
+    """Generate an image, store it as a managed attachment, and upload it to the sandbox."""
+    if not conversation_id:
+        raise ValueError("Image generation requires a conversation-scoped sandbox")
+    if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 12000:
+        raise ValueError("prompt must contain 1–12000 characters")
+    if seed is not None and (isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed <= 2**64 - 1):
+        raise ValueError("seed must be an integer between 0 and 2^64-1")
+    if not _GENERATION_LOCK.acquire(blocking=False):
+        raise ComfyUIError("Another image generation is already running; wait for it to finish.")
+    reference_copy = None
+    try:
+        graph, manifest = load_workflow(workflow_id)
+        width, height = validate_dimensions(width, height, manifest)
+        nodes = manifest["nodes"]
+        graph = copy.deepcopy(graph)
+        graph[str(nodes["prompt"])]["inputs"]["text"] = prompt.strip()
+        graph[str(nodes["scheduler"])]["inputs"]["width"] = width
+        graph[str(nodes["scheduler"])]["inputs"]["height"] = height
+        graph[str(nodes["latent"])]["inputs"]["width"] = width
+        graph[str(nodes["latent"])]["inputs"]["height"] = height
+        chosen_seed = secrets.randbelow(2**64) if seed is None else seed
+        graph[str(nodes["seed"])]["inputs"]["noise_seed"] = chosen_seed
+
+        if reference_image:
+            from .attachments import ATTACHMENT_ROOT
+            from .sandbox_manager import sandbox_manager
+            import mimetypes
+
+            suffix = Path(reference_image).suffix.lower()
+            if suffix not in {".png", ".jpg", ".jpeg", ".webp", ".gif"}:
+                raise ValueError("reference_image must point to a PNG, JPEG, WEBP, or GIF in the conversation container")
+            temp_root = ATTACHMENT_ROOT / "comfyui_reference"
+            temp_root.mkdir(parents=True, exist_ok=True)
+            reference_copy = temp_root / (uuid.uuid4().hex + suffix)
+            sandbox_manager.download_file(
+                conversation_id, reference_image, reference_copy,
+                max_bytes=MAX_REFERENCE_BYTES,
+            )
+            uploaded_name = _upload_reference(reference_copy)
+            graph[str(nodes["reference_image"])]["inputs"]["image"] = uploaded_name
+        else:
+            if not manifest.get("supports_reference"):
+                pass
+            else:
+                graph[str(nodes["guider"])]["inputs"]["positive"] = [str(nodes["prompt"]), 0]
+                for optional_key in ("reference_image", "reference_encode", "reference_latent"):
+                    graph.pop(str(nodes[optional_key]), None)
+
+        queued = _request("POST", "/prompt", payload={"prompt": graph}, timeout=60).json()
+        prompt_id = queued.get("prompt_id") if isinstance(queued, dict) else None
+        if not isinstance(prompt_id, str) or not prompt_id:
+            errors = queued.get("node_errors") if isinstance(queued, dict) else None
+            raise ComfyUIError(f"ComfyUI rejected the workflow: {str(errors or queued)[:2000]}")
+        record = _wait_for_history(prompt_id, settings.comfyui_generation_timeout)
+        raw, _ = _extract_output(record, str(nodes["output"]))
+
+        from .attachments import ATTACHMENT_ROOT
+        from .sandbox_manager import sandbox_manager
+        output_root = ATTACHMENT_ROOT / "generated_images"
+        output_root.mkdir(parents=True, exist_ok=True)
+        filename = f"generated_{uuid.uuid4().hex}.png"
+        output_path = output_root / filename
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        fd = os.open(output_path, flags, 0o600)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(raw)
+                stream.flush()
+                os.fsync(stream.fileno())
+        except Exception:
+            output_path.unlink(missing_ok=True)
+            raise
+        try:
+            container_path = sandbox_manager.upload_file(conversation_id, output_path, filename)
+        except Exception:
+            output_path.unlink(missing_ok=True)
+            raise
+        return {
+            "ok": True,
+            "workflow_id": workflow_id,
+            "prompt_id": prompt_id,
+            "prompt": prompt.strip(),
+            "width": width,
+            "height": height,
+            "seed": chosen_seed,
+            "reference_used": bool(reference_image),
+            "filename": filename,
+            "container_path": container_path,
+            "size_bytes": len(raw),
+            "delivery": "saved_to_container_and_attached_to_model",
+            "_model_attachment": {
+                "kind": "image", "name": filename, "path": str(output_path),
+                "source": "managed_attachment",
+            },
+        }
+    finally:
+        if reference_copy is not None:
+            reference_copy.unlink(missing_ok=True)
+        _GENERATION_LOCK.release()
