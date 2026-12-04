@@ -3407,8 +3407,8 @@ def _software_stage_requires_source_artifacts(goal, step):
         goal_text,
     )
     implementation_stage = re.search(
-        r"\b(scaffold\w*|core engine|engine|implement\w*|develop\w*|"
-        r"build\w*|реализац\w*|разработ\w*|каркас\w*|движок|ядро)\b",
+        r"\b(scaffold\w*|core engine|implement\w*|develop\w*|create\w*|build\w*|"
+        r"реализац\w*|разработ\w*|созда\w*|каркас\w*)\b",
         step_text,
     )
     return bool(software_goal and implementation_stage)
