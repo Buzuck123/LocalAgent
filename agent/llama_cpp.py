@@ -377,6 +377,7 @@ class LlamaCppClient:
                 "model": selected,
                 "messages": model_messages,
                 "stream": True,
+                "max_tokens": max_output_tokens,
                 "stream_options": {"include_usage": True},
             }
             if tools:
@@ -391,11 +392,23 @@ class LlamaCppClient:
                 estimated_prompt_tokens = int(estimate_tokens(model_messages, model=selected))
             except Exception:
                 estimated_prompt_tokens = 0
+            # The configured generation budget is half of the allocated context,
+            # further bounded by the estimated free context remaining after prompt.
+            max_output_tokens = max(
+                1,
+                min(
+                    max(1, int(context_limit) // 2),
+                    max(1, int(context_limit) - max(0, estimated_prompt_tokens)),
+                ),
+            )
             db.record_debug_trace(task_id, "llm_request", {
                 "model": selected,
                 "reasoning_requested": bool(reasoning),
                 "model_profile": self.model_profile(selected),
-                "generation_parameters": {"stream": True, "request_options_sent": False},
+                "generation_parameters": {
+                    "stream": True, "max_tokens": max_output_tokens,
+                    "request_options_sent": True,
+                },
                 "messages": self._trace_safe_messages(model_messages),
                 "tools": tools or [],
                 "context_estimate": context_limit,
@@ -510,7 +523,7 @@ class LlamaCppClient:
                     "tokens_per_second": round(completion_tokens / elapsed, 2) if completion_tokens else None,
                     "elapsed_seconds": round(elapsed, 2), "usage": usage,
                     "finish_reason": finish_reason,
-                    "num_ctx": int(context_limit), "num_predict": None,
+                    "num_ctx": int(context_limit), "num_predict": max_output_tokens,
                     "current_prompt_tokens": prompt_tokens,
                     "context_used_tokens": prompt_tokens,
                     "prompt_tokens_per_second": None,
@@ -520,6 +533,7 @@ class LlamaCppClient:
                     "eval_count": completion_tokens, "prompt_eval_count": prompt_tokens,
                     "eval_duration": int(elapsed * 1_000_000_000),
                     "prompt_eval_duration": 0, "done": True,
+                    "num_predict": max_output_tokens,
                     "finish_reason": finish_reason,
                 }
                 db.record_debug_trace(task_id, "llm_response", {
