@@ -215,7 +215,7 @@ def test_llm_context_compaction_preserves_exact_goal_and_uses_model_summary(monk
     from agent import core
 
     captured = {}
-    def fake_chat(messages, tools=None, reasoning=True):
+    def fake_chat(messages, tools=None, reasoning=True, model=None, target_client=None):
         captured["messages"] = messages
         return {"message": {"content": "Факты: файл app.py создан и тесты пройдены."}}
     monkeypatch.setattr(core, "_client_chat", fake_chat)
