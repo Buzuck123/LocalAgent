@@ -97,8 +97,6 @@ def test_text_to_image_switches_conditioning_and_does_not_mutate_source(
     def fake_request(method, path, *, payload=None, params=None, **kwargs):
         if method == "GET" and path == "/queue":
             return FakeResponse(payload={"queue_running": [], "queue_pending": []})
-        if method == "GET" and path == "/queue":
-            return FakeResponse(payload={"queue_running": [], "queue_pending": []})
         if method == "POST" and path == "/prompt":
             uploaded["graph"] = payload["prompt"]
             return FakeResponse(payload={"prompt_id": "job-1"})
@@ -159,6 +157,8 @@ def test_reference_generation_keeps_reference_branch_and_uploads_image(
     monkeypatch.setattr(sandbox_module, "sandbox_manager", FakeSandbox())
 
     def fake_request(method, path, *, payload=None, **kwargs):
+        if method == "GET" and path == "/queue":
+            return FakeResponse(payload={"queue_running": [], "queue_pending": []})
         if method == "POST" and path == "/prompt":
             captured["graph"] = payload["prompt"]
             return FakeResponse(payload={"prompt_id": "job-2"})
