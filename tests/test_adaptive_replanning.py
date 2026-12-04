@@ -29,7 +29,7 @@ def test_review_requires_plan_revision_after_retry_budget(monkeypatch):
         },
     ]
 
-    def fake_client_chat(messages, tools=None, reasoning=True):
+    def fake_client_chat(messages, tools=None, reasoning=True, model=None):
         calls.append(messages)
         return {"message": {"content": json.dumps(responses.pop(0), ensure_ascii=False)}}
 
@@ -282,7 +282,7 @@ def test_review_rejects_invalid_acceptance_check_in_revised_plan(monkeypatch):
         },
     ]
 
-    def fake_client_chat(messages, tools=None, reasoning=True):
+    def fake_client_chat(messages, tools=None, reasoning=True, model=None):
         calls.append(messages)
         return {"message": {"content": json.dumps(responses.pop(0), ensure_ascii=False)}}
 
@@ -527,7 +527,7 @@ def test_fallback_replanning_normalizes_dependencies(monkeypatch):
         ]
     }
 
-    def fake_client_chat(messages, tools=None, reasoning=True):
+    def fake_client_chat(messages, tools=None, reasoning=True, model=None):
         return {
             "message": {
                 "content": json.dumps(raw_plan, ensure_ascii=False)
