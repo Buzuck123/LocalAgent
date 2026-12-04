@@ -17,7 +17,7 @@ When Plan mode is selected, the experimental branch uses two model roles:
 - Each task's project files belong under `/host-workspace/work/<task-id>/`. LocalAgent creates Git checkpoints there; choosing `revise_step` restores that task's last pre-stage checkpoint. Git rollback is confined to that exact task directory.
 - Direct Mode keeps its existing model and conversation flow.
 
-The Planner/Executor model choices are currently experimental defaults. UI controls for selecting each role independently, plus task-category routing (programming, images, video, audio, spreadsheets/databases, writing, etc.), are intentionally deferred.
+The interface now provides independent Planner and Executor model selectors for the active LLM provider. Choices are persisted separately per provider and pinned into each new task checkpoint, so changing the selectors does not alter running or paused tasks. The existing Direct model selector remains dedicated to Direct Mode. Task-category routing (programming, images, video, audio, spreadsheets/databases, writing, etc.) remains future work.
 
 ## What's new in 0.7.1
 
@@ -46,7 +46,7 @@ The Planner/Executor model choices are currently experimental defaults. UI contr
 
 This branch introduces a two-role review experiment on top of the existing plan-mode controller:
 
-- Planner/reviewer defaults to `bonsai2.5-27b`; the task's selected model remains the Executor model for stage work.
+- Planner defaults to `bonsai2.5-27b` and Executor to `qwen3.5:9b`; both can be selected independently in the UI from models available on the active provider. Planner handles plan and stage-prompt formation, stage review/replanning, Context Package generation, and Project Knowledge handoffs/updates. Executor's selected model is used for current-stage execution only. Direct Mode continues to use the separate Direct model selector.
 - Planner receives the original goal, the authoritative current plan and stage statuses, completed-stage receipts, the current stage expectation, and the Executor's report. It does not receive the Executor's raw conversation or a bundle of summarized tool receipts.
 - Planner is explicitly instructed to direct and review the whole project, not implement it. It may inspect/check results through the task's terminal tool. Checks should be top-level and proportionate: expected files and structure, syntax/build, tests when specified or reported, or basic table/database structure. These checks are advisory, not a hard universal controller gate; useful partial work may be accepted and the next stage/plan adapted.
 - Planner tool use is model-directed; no fixed small terminal-call quota is imposed by the review loop. Existing task/tool lifecycle safeguards still apply.
