@@ -167,7 +167,10 @@ def test_resume_continues_from_saved_in_progress_step(tmp_path, monkeypatch):
     recovered_plan = recovered_checkpoint["plan"]
 
     # Повторно выполнился только второй этап.
-    assert [args["command"] for _, args in dispatched] == [
+    commands = [args["command"] for _, args in dispatched]
+    assert len(commands) == 2
+    assert all(" && " in command for command in commands)
+    assert [command.rsplit(" && ", 1)[-1] for command in commands] == [
         "printf '%s' 'SECOND' > second.txt", "grep -F -- SECOND second.txt"
     ]
 
