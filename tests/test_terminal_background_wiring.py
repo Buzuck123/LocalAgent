@@ -177,3 +177,52 @@ def test_terminal_internal_metadata_is_hidden_from_model_but_kept_for_acceptance
     assert "operation_id" not in message["content"]
     assert message["_localagent_internal"]["operation_id"] == "internal-op"
     assert message["_localagent_internal"]["exit_code"] == 0
+
+
+def test_background_terminal_disables_interactive_git_pager():
+    from agent.sandbox_manager import SandboxManager
+
+    class Runtime:
+        def __init__(self):
+            self.command = None
+        def start_operation(self, command, **kwargs):
+            self.command = command
+            return {"operation_id": "op-pager", "state": "running"}
+
+    runtime = Runtime()
+    manager = SandboxManager(command_runner=lambda *args, **kwargs: None)
+    manager.get_runtime = lambda conversation_id: runtime
+    manager.ensure_session_idle = lambda conversation_id: None
+    manager._ensure_network_proxy = lambda runtime, command: None
+
+    result = manager.start_operation("conversation", "git log --oneline")
+
+    assert result["operation_id"] == "op-pager"
+    assert runtime.command.startswith(
+        "export GIT_PAGER=cat PAGER=cat GIT_TERMINAL_PROMPT=0\\n"
+    )
+    assert runtime.command.endswith("git log --oneline")
+
+
+def test_internal_terminal_execution_disables_interactive_git_pager():
+    from agent.sandbox_manager import SandboxManager
+
+    class Runtime:
+        def __init__(self):
+            self.command = None
+        def run(self, command, **kwargs):
+            self.command = command
+            return {"stdout": "commit list", "stderr": "", "exit_code": 0, "timed_out": False}
+
+    runtime = Runtime()
+    manager = SandboxManager(command_runner=lambda *args, **kwargs: None)
+    manager.get_runtime = lambda conversation_id: runtime
+    manager.ensure_session_idle = lambda conversation_id: None
+    manager._ensure_network_proxy = lambda runtime, command: None
+
+    result = manager.execute("conversation", "git log --oneline")
+
+    assert result["exit_code"] == 0
+    assert runtime.command.startswith(
+        "export GIT_PAGER=cat PAGER=cat GIT_TERMINAL_PROMPT=0\\n"
+    )
