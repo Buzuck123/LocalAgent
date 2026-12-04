@@ -3379,71 +3379,6 @@ def _build_tool_messages(tool_name: str, content: str) -> list[dict]:
     return [message]
 
 
-_SOFTWARE_SOURCE_SUFFIXES = {
-    ".c", ".cc", ".cpp", ".cs", ".css", ".gd", ".go", ".h", ".hpp",
-    ".html", ".java", ".js", ".jsx", ".lua", ".php", ".py", ".rb",
-    ".rs", ".sh", ".swift", ".ts", ".tsx", ".vue", ".svelte",
-}
-
-
-def _assistant_response_has_usable_output(message):
-    """A reasoning-only/empty assistant turn is not an Executor report."""
-    if not isinstance(message, dict):
-        return False
-    if str(message.get("content") or "").strip():
-        return True
-    return bool(message.get("tool_calls"))
-
-
-def _software_stage_requires_source_artifacts(goal, step):
-    """Identify implementation stages where accepting zero source files is unsafe."""
-    goal_text = str(goal or "").lower()
-    step_text = " ".join(
-        str(step.get(key) or "") for key in ("description", "expected_result", "task_prompt")
-    ).lower() if isinstance(step, dict) else ""
-    software_goal = re.search(
-        r"\b(game|games|software|application|app|website|web site|program|"
-        r"игр\w*|приложен\w*|сайт\w*|программ\w*)\b",
-        goal_text,
-    )
-    implementation_stage = re.search(
-        r"\b(scaffold\w*|core engine|implement\w*|develop\w*|create\w*|build\w*|"
-        r"реализац\w*|разработ\w*|созда\w*|каркас\w*)\b",
-        step_text,
-    )
-    return bool(software_goal and implementation_stage)
-
-
-def _project_has_source_artifacts(project_root):
-    """Find real source files while ignoring VCS, agent metadata and generated trees."""
-    root = Path(project_root)
-    if not root.is_dir() or root.is_symlink():
-        return False
-    excluded = {
-        ".git", ".localagent", ".venv", "venv", "__pycache__", "node_modules",
-        "dist", "build", "coverage", ".next", ".svelte-kit",
-    }
-    try:
-        for current, directories, filenames in os.walk(root, followlinks=False):
-            directories[:] = [
-                name for name in directories
-                if name not in excluded and not name.startswith(".")
-                and not (Path(current) / name).is_symlink()
-            ]
-            for filename in filenames:
-                candidate = Path(current) / filename
-                if (
-                    candidate.suffix.lower() in _SOFTWARE_SOURCE_SUFFIXES
-                    and not candidate.is_symlink()
-                    and candidate.is_file()
-                    and candidate.stat().st_size > 0
-                ):
-                    return True
-    except OSError:
-        return False
-    return False
-
-
 def _completion_evidence_problem(step, tool_evidence, acceptance_proof=None):
     """Only explicit machine-checkable criteria are hard gates; ordinary steps use review."""
     check = step.get("acceptance_check")
@@ -6883,39 +6818,6 @@ class Agent:
                             )
                         choice = decision["decision"]
                         state["last_step_decision"] = decision
-
-                        # For implementation stages in software projects, a Planner
-                        # vote alone cannot accept an empty project directory. Require
-                        # at least one real source artifact before creating a checkpoint.
-                        if (
-                            choice == "complete_step"
-                            and state.get("execution_mode") != "simple"
-                            and _software_stage_requires_source_artifacts(
-                                task.get("user_message", ""), active_step
-                            )
-                        ):
-                            project_record = db.get_project(task.get("project_id")) if task.get("project_id") else None
-                            project_root = project_record.get("root_path") if isinstance(project_record, dict) else None
-                            if project_root and not _project_has_source_artifacts(project_root):
-                                decision = dict(decision)
-                                decision.update({
-                                    "decision": "retry_step",
-                                    "reason": (
-                                        "Приёмка отклонена: этап разработки ПО/игры требует исходные файлы, "
-                                        "но в корне проекта и его рабочих подкаталогах не найдено ни одного "
-                                        "файла исходного кода."
-                                    ),
-                                    "task_prompt": (
-                                        "Создай фактические исходные файлы текущего этапа внутри переданного "
-                                        "корня проекта. Не ограничивайся планом, документацией, каталогами "
-                                        "или обещанием реализации. После создания перечисли файлы и проверь "
-                                        "их содержимое; для проекта с package.json также выполни подходящую "
-                                        "проверку сборки или тестов, если скрипты уже существуют."
-                                    ),
-                                    "verification": None,
-                                })
-                                state["last_step_decision"] = decision
-                                choice = "retry_step"
 
                         # A failed deterministic acceptance check must lead to a
                         # concrete correction, not another free-form continue loop.
