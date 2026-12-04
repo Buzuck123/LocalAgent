@@ -33,7 +33,7 @@ def test_stage_reviewer_receives_success_evidence_once_and_keeps_recent_errors(m
     from agent import core
 
     captured = {}
-    def fake_chat(messages, tools=None, reasoning=True):
+    def fake_chat(messages, tools=None, reasoning=True, model=None):
         captured["payload"] = json.loads(messages[1]["content"])
         return {"message": {"content": json.dumps({
             "decision": "continue_step",
@@ -226,7 +226,7 @@ def test_stage_reviewer_ignores_successful_plain_terminal_transcript_and_keeps_f
     from agent import core
 
     captured = {}
-    def fake_chat(messages, tools=None, reasoning=True):
+    def fake_chat(messages, tools=None, reasoning=True, model=None):
         captured["payload"] = json.loads(messages[1]["content"])
         return {"message": {"content": json.dumps({
             "decision": "continue_step",
