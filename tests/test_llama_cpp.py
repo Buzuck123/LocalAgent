@@ -117,6 +117,48 @@ def test_streaming_openai_tool_call_is_normalized(monkeypatch):
 
 
 
+
+def test_streaming_response_preserves_length_finish_reason(monkeypatch):
+    class FakeResponse:
+        def __init__(self, lines):
+            self.lines = lines
+        def __iter__(self):
+            return iter(self.lines)
+        def close(self):
+            pass
+
+    class FakeOpener:
+        def __init__(self, response):
+            self.response = response
+        def open(self, request, timeout=None):
+            return self.response
+
+    chunks = [
+        {
+            "choices": [{
+                "delta": {"reasoning_content": "long internal reasoning"},
+                "finish_reason": "length",
+            }],
+            "usage": {"prompt_tokens": 64, "completion_tokens": 8192},
+        },
+    ]
+    response = FakeResponse(
+        [("data: " + json.dumps(item) + "\\n\\n").encode() for item in chunks]
+        + [b"data: [DONE]\\n\\n"]
+    )
+    client = LlamaCppClient()
+    client.opener = FakeOpener(response)
+
+    result = client.chat([{"role": "user", "content": "implement the stage"}], model="bonsai")
+
+    assert result["message"]["content"] == ""
+    assert result["message"]["thinking"] == "long internal reasoning"
+    assert result["eval_count"] == 8192
+    assert result["finish_reason"] == "length"
+    assert client.last_generation_stats["finish_reason"] == "length"
+
+
+
 def test_document_visuals_are_marked_for_multimodal_delivery(tmp_path):
     receipt = {
         "ok": True,
