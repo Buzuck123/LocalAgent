@@ -2520,14 +2520,14 @@ def _project_display_name(plan: dict | None, user_message: str) -> str:
         source = str(plan.get("goal") or plan.get("title") or "").strip()
     if not source:
         source = str(user_message or "").strip()
-    source = re.sub(r"\\s+", " ", source)
-    source = re.sub(r"^[\\s:;,.—–-]+", "", source)
+    source = re.sub(r"\s+", " ", source)
+    source = re.sub(r"^[\s:;,.—–-]+", "", source)
     source = re.sub(r"[.!?;:]+$", "", source).strip()
     if not source:
         return "Новый проект"
     # Avoid labels that begin with conversational boilerplate.
     source = re.sub(
-        r"^(?:пожалуйста,?\\s+)?(?:создай|создать|разработай|разработать|сделай|сделать|напиши|написать|построй|построить)\\s+",
+        r"^(?:пожалуйста,?\s+)?(?:создай|создать|разработай|разработать|сделай|сделать|напиши|написать|построй|построить)\s+",
         "", source, flags=re.IGNORECASE,
     )
     source = source[:1].upper() + source[1:]
