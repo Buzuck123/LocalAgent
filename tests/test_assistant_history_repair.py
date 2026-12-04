@@ -33,5 +33,5 @@ def test_adjacent_assistant_text_fragments_still_merge_and_get_user_turn():
         {"role": "assistant", "content": "part two"},
     ])
 
-    assert prepared[0]["content"] == "part one\\n\\npart two"
+    assert prepared[0]["content"] == "part one\n\npart two"
     assert prepared[-1]["role"] == "user"
