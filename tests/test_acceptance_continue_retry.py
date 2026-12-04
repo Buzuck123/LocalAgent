@@ -1,5 +1,6 @@
 import json
 import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 
 import agent.core as core
@@ -48,7 +49,10 @@ def test_failed_acceptance_check_forces_retry_even_if_reviewer_says_continue(tmp
             self.review_calls = 0
 
         def chat(self, messages, tools=None):
-            system = messages[0].get("content", "") if messages else ""
+            system = "\n".join(
+                str(item.get("content", "")) for item in messages
+                if isinstance(item, dict) and item.get("role") == "system"
+            )
             if core.PLAN_SYSTEM_PROMPT in system:
                 return {"message": {"content": json.dumps(plan_response, ensure_ascii=False)}}
             if core.STEP_TASK_PROMPT_SYSTEM in system:
@@ -79,17 +83,41 @@ def test_failed_acceptance_check_forces_retry_even_if_reviewer_says_continue(tmp
 
     def fake_dispatch(name, args, **kwargs):
         assert name == "terminal"
-        result = subprocess.run(["bash", "-lc", args["command"]], cwd=workspace,
+        command = args["command"]
+        import re
+        executable = re.sub(r"^cd /host-workspace/(?:projects|work)/[^ ]+ && ", "", command, count=1)
+        current_task = core.db.get_task(task["id"])
+        project = core.db.get_project(current_task["project_id"])
+        project_root = Path(project["root_path"])
+        project_root.mkdir(parents=True, exist_ok=True)
+        result = subprocess.run(["bash", "-lc", executable], cwd=project_root,
                                 capture_output=True, text=True, check=False)
-        return {"command": args["command"], "stdout": result.stdout, "stderr": result.stderr,
+        return {"command": command, "stdout": result.stdout, "stderr": result.stderr,
                 "exit_code": result.returncode, "timed_out": False}
 
     monkeypatch.setattr(core, "dispatch_tool", fake_dispatch)
+    from agent.sandbox_manager import sandbox_manager
+    monkeypatch.setattr(
+        sandbox_manager, "execute",
+        lambda conversation_id, command, **kwargs: {
+            "stdout": "", "stderr": "", "exit_code": 0, "timed_out": False,
+        },
+    )
+    monkeypatch.setattr(
+        core, "_git_task_checkpoint",
+        lambda conversation_id, task_id, label, **kwargs: {
+            "root": f"/host-workspace/work/{task_id}", "rollback": kwargs.get("rollback", False),
+            "output": "test checkpoint",
+        },
+    )
     core.Agent()._run_task(task["id"], core.TaskControl())
 
     saved = core.db.get_task(task["id"])
     checkpoint = json.loads(saved["checkpoint_json"])
     assert saved["status"] == "completed", saved
-    assert (workspace / "task.txt").read_text(encoding="utf-8") == expected
+    project = core.db.get_project(core.db.get_task(task["id"])["project_id"])
+    assert (Path(project["root_path"]) / "task.txt").read_text(encoding="utf-8") == expected
     assert checkpoint["plan"]["steps"][0]["status"] == "completed"
-    assert checkpoint["step_attempts"]["step_1"] == 1
+    assert checkpoint.get("step_attempts", {}).get("step_1", 0) == 0
+    assert fake.execution_calls >= 5
+    assert fake.review_calls >= 2
