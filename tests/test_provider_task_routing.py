@@ -114,3 +114,71 @@ def test_provider_switch_does_not_reconcile_live_cancellation_worker(monkeypatch
         web.select_llm_provider(web.ProviderSelect(provider="llama_cpp"))
 
     assert exc.value.status_code == 409
+
+
+
+def test_agent_model_settings_are_provider_scoped_and_list_available_models(monkeypatch):
+    class FakeClient:
+        def models(self):
+            return {
+                "selected_model": "qwen3.5:9b",
+                "models": [{"name": "bonsai2.5-27b"}, {"name": "qwen3.5:9b"}],
+            }
+
+    monkeypatch.setattr(core, "client", FakeClient())
+    monkeypatch.setattr(core, "active_llm_provider", "ollama")
+    values = {
+        "planner_model_ollama": "bonsai2.5-27b",
+        "executor_model_ollama": "qwen3.5:9b",
+    }
+    monkeypatch.setattr(web.db, "get_app_setting", lambda key, default=None: values.get(key, default))
+
+    result = web.get_agent_model_settings()
+
+    assert result["provider"] == "ollama"
+    assert result["planner_model"] == "bonsai2.5-27b"
+    assert result["executor_model"] == "qwen3.5:9b"
+    assert [item["name"] for item in result["models"]] == ["bonsai2.5-27b", "qwen3.5:9b"]
+
+
+def test_update_agent_model_settings_validates_and_persists_both_roles(monkeypatch):
+    class FakeClient:
+        def models(self):
+            return {"models": [{"name": "planner-v2"}, {"name": "executor-v3"}]}
+
+    saved = []
+    monkeypatch.setattr(core, "client", FakeClient())
+    monkeypatch.setattr(core, "active_llm_provider", "llama_cpp")
+    monkeypatch.setattr(web.db, "set_app_setting", lambda key, value: saved.append((key, value)))
+
+    result = web.update_agent_model_settings(web.AgentModelsSelect(
+        planner_model="planner-v2", executor_model="executor-v3"
+    ))
+
+    assert result == {
+        "provider": "llama_cpp",
+        "planner_model": "planner-v2",
+        "executor_model": "executor-v3",
+    }
+    assert saved == [
+        ("planner_model_llama_cpp", "planner-v2"),
+        ("executor_model_llama_cpp", "executor-v3"),
+    ]
+
+
+def test_update_agent_model_settings_rejects_models_outside_active_provider(monkeypatch):
+    import pytest
+
+    class FakeClient:
+        def models(self):
+            return {"models": [{"name": "available-model"}]}
+
+    monkeypatch.setattr(core, "client", FakeClient())
+    monkeypatch.setattr(core, "active_llm_provider", "ollama")
+
+    with pytest.raises(web.HTTPException) as exc:
+        web.update_agent_model_settings(web.AgentModelsSelect(
+            planner_model="missing-planner", executor_model="available-model"
+        ))
+
+    assert exc.value.status_code == 400
