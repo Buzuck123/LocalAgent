@@ -48,13 +48,13 @@ def test_repeated_continue_step_requests_replan_then_pauses_if_reviewer_refuses(
 
         def chat(self, messages, tools=None):
             system = "\n".join(str(m.get("content", "")) for m in messages if isinstance(m, dict) and m.get("role") == "system")
-            if "Create a concise execution plan" in system:
+            if core.PLAN_SYSTEM_PROMPT in system:
                 return {"message": {"content": json.dumps(plan_response, ensure_ascii=False)}}
-            if "Prepare a concrete execution instruction" in system:
+            if core.STEP_TASK_PROMPT_SYSTEM in system:
                 return {"message": {"content": json.dumps({
                     "task_prompt": "Подготовь короткий результат текстом."
                 }, ensure_ascii=False)}}
-            if "Review the current LocalAgent plan step" in system:
+            if core.STEP_REVIEW_SYSTEM_PROMPT in system:
                 self.review_calls += 1
                 return {"message": {"content": json.dumps(continue_response, ensure_ascii=False)}}
             return {"message": {"role": "assistant", "content": "Продолжаю."}}
