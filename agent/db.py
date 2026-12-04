@@ -964,7 +964,9 @@ def cleanup_orphaned_project_directories(*, older_than_days: int = 30, dry_run: 
                 continue
             newest_mtime = entry.stat().st_mtime
             for current, dirs, files in os.walk(entry, followlinks=False):
-                dirs[:] = [name for name in dirs if not (Path(current) / name).is_symlink()]
+                current_path = Path(current)
+                newest_mtime = max(newest_mtime, current_path.stat().st_mtime)
+                dirs[:] = [name for name in dirs if not (current_path / name).is_symlink()]
                 for name in files:
                     item = Path(current) / name
                     if item.is_symlink():
@@ -977,7 +979,13 @@ def cleanup_orphaned_project_directories(*, older_than_days: int = 30, dry_run: 
                 continue
             candidates.append(project_id)
             if not dry_run:
-                shutil.rmtree(entry)
+                # Recheck the registry immediately before deletion to avoid
+                # racing a project registration that happened after the scan.
+                with _lock, connect() as con:
+                    if con.execute("SELECT 1 FROM projects WHERE id=?", (project_id,)).fetchone():
+                        skipped.append({"id": project_id, "reason": "registered_during_cleanup"})
+                        continue
+                    shutil.rmtree(entry)
                 removed.append(project_id)
         except OSError as exc:
             skipped.append({"id": project_id, "reason": f"{type(exc).__name__}: {exc}"[:300]})
