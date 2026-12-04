@@ -218,7 +218,8 @@ def test_agent_replans_after_four_unsuccessful_step_reviews(tmp_path, monkeypatc
 
 
 def test_fallback_planner_builds_unique_remaining_step_ids(monkeypatch):
-    def fake_create_plan(prompt, reasoning=True, validate=True):
+    def fake_create_plan(prompt, reasoning=True, validate=True, model="bonsai2.5-27b"):
+        assert model == "bonsai2.5-27b"
         assert "only for the remaining work" in prompt
         assert "Completed steps" in prompt
         return {
