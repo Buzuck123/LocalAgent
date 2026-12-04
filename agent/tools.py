@@ -575,7 +575,7 @@ TOOL_DEFINITIONS.append({"type": "function", "function": {
     "description": (
         "Generate one image through the configured ComfyUI workflow. The prompt describes the image; width and height are exact pixel dimensions (both multiples of 16, maximum area 500,000 pixels). "
         "An optional reference_image is an absolute path to an image in this conversation's Linux container; it is used for reference conditioning, not merely described. "
-        "The generated PNG is saved into the project container and attached to the next model turn so you can inspect it. "
+        "The generated PNG is saved into the project container and attached to the next model turn; visual inspection requires a model that supports image input. "
         "Only one generation runs at a time. This call waits synchronously for completion; do not start a second generation while it is running. "
         "Use seed to reproduce a result; omit it for a random seed. workflow_id defaults to flux2_klein_4b."
     ),
