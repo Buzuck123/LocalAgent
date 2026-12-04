@@ -546,10 +546,10 @@ print(json.dumps(result))
             # Instrument only commands that bash -n identified as syntactically
             # incomplete. Valid heredocs and multiline commands must not emit a
             # PS2 marker that could be mistaken for a stuck shell.
-            shell_command = (
-                "export PS2='__LOCALAGENT_BASH_CONTINUATION__'\n" + command
-                if incomplete_input else command
-            )
+            shell_prefix = ["export GIT_PAGER=cat PAGER=cat GIT_TERMINAL_PROMPT=0"]
+            if incomplete_input:
+                shell_prefix.append("export PS2='__LOCALAGENT_BASH_CONTINUATION__'")
+            shell_command = "\n".join(shell_prefix + [command])
             result = starter(shell_command, session="main", timeout=timeout, idempotency_key=idempotency_key)
             operation_id = str(result.get("operation_id") or "")
             if not operation_id:
@@ -1480,7 +1480,8 @@ print(json.dumps(result))
             runtime = self.get_runtime(conversation_id)
             self._ensure_network_proxy(runtime, command)
             try:
-                result = runtime.run(command, session="main", timeout=timeout)
+                shell_command = "export GIT_PAGER=cat PAGER=cat GIT_TERMINAL_PROMPT=0\n" + command
+                result = runtime.run(shell_command, session="main", timeout=timeout)
             except Exception as exc:
                 db.update_sandbox_status(conversation_id, "error")
                 detail = str(exc)[:400]
