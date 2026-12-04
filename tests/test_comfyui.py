@@ -79,9 +79,10 @@ def test_text_to_image_switches_conditioning_and_does_not_mutate_source(
     monkeypatch.setattr(comfyui, "validate_dimensions", workflow_registry.validate_dimensions)
     data_dir = tmp_path / "data"
     data_dir.mkdir()
-    monkeypatch.setattr(
-        comfyui.settings, "database_path", data_dir / "agent.sqlite3", raising=False
-    )
+    monkeypatch.setattr(comfyui, "settings", SimpleNamespace(
+        database_path=data_dir / "agent.sqlite3",
+        comfyui_generation_timeout=30, comfyui_request_timeout=30,
+    ))
     from agent import attachments, sandbox_manager as sandbox_module
     monkeypatch.setattr(attachments, "ATTACHMENT_ROOT", data_dir / "attachments")
     uploaded = {}
@@ -134,9 +135,10 @@ def test_reference_generation_keeps_reference_branch_and_uploads_image(
     from agent import attachments, sandbox_manager as sandbox_module
     data_dir = tmp_path / "data"
     data_dir.mkdir()
-    monkeypatch.setattr(
-        comfyui.settings, "database_path", data_dir / "agent.sqlite3", raising=False
-    )
+    monkeypatch.setattr(comfyui, "settings", SimpleNamespace(
+        database_path=data_dir / "agent.sqlite3",
+        comfyui_generation_timeout=30, comfyui_request_timeout=30,
+    ))
     monkeypatch.setattr(attachments, "ATTACHMENT_ROOT", data_dir / "attachments")
     monkeypatch.setattr(comfyui, "_upload_reference", lambda path: "uploaded-reference.png")
     captured = {}
