@@ -373,13 +373,6 @@ class LlamaCppClient:
             self._recover_after_timeout()
             selected = model or db.get_app_setting("selected_llama_cpp_model", self.model)
             model_messages = self._safe_messages(messages, selected)
-            payload = {
-                "model": selected,
-                "messages": model_messages,
-                "stream": True,
-                "max_tokens": max_output_tokens,
-                "stream_options": {"include_usage": True},
-            }
             if tools:
                 payload["tools"] = tools
                 payload["tool_choice"] = "auto"
@@ -401,6 +394,13 @@ class LlamaCppClient:
                     max(1, int(context_limit) - max(0, estimated_prompt_tokens)),
                 ),
             )
+            payload = {
+                "model": selected,
+                "messages": model_messages,
+                "stream": True,
+                "max_tokens": max_output_tokens,
+                "stream_options": {"include_usage": True},
+            }
             db.record_debug_trace(task_id, "llm_request", {
                 "model": selected,
                 "reasoning_requested": bool(reasoning),
