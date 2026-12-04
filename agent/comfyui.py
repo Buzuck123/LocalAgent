@@ -169,10 +169,10 @@ def _extract_output(record: dict, output_node: str) -> tuple[bytes, str]:
     filename = image_info.get("filename")
     subfolder = image_info.get("subfolder", "")
     image_type = image_info.get("type", "output")
-    if not isinstance(filename, str) or Path(filename).name != filename or "/" in filename or "\\\\" in filename:
+    if not isinstance(filename, str) or Path(filename).name != filename or "/" in filename or chr(92) in filename:
         raise ComfyUIError("ComfyUI returned an unsafe output filename")
     if (not isinstance(subfolder, str) or Path(subfolder).is_absolute()
-            or ".." in Path(subfolder).parts or "\\\\" in subfolder):
+            or ".." in Path(subfolder).parts or chr(92) in subfolder):
         raise ComfyUIError("ComfyUI returned an unsafe output subfolder")
     if image_type != "output":
         raise ComfyUIError("The configured workflow must return an output image")
