@@ -106,7 +106,7 @@ def validate_tool_call(name: Any, arguments: Any, tool_definitions: list[dict]) 
 # These names describe effects, not permissions. The tool's own sandbox remains
 # the security boundary; this classification controls recovery and repeat policy.
 READ_ONLY_TOOLS = {"get_tool_result", "load_file_for_model"}
-MUTATING_TOOLS = {"terminal", "publish_file"}
+MUTATING_TOOLS = {"terminal", "publish_file", "generate_image"}
 
 
 def classify_failure(tool_name: str, arguments: dict, error_text: str) -> dict:
