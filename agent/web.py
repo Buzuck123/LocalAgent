@@ -43,6 +43,9 @@ class DebugTraceSettings(BaseModel):
     enabled: bool
     thinking: bool = False
 
+class ContextCompactionSettings(BaseModel):
+    threshold_percent: int = Field(ge=50, le=95)
+
 @app.on_event("startup")
 def startup():
     initialize()
@@ -496,6 +499,22 @@ def resume_task(tid: str):
 @app.post("/api/tasks/{tid}/cancel")
 def cancel_task(tid: str):
     return task_action(tid, agent.cancel)
+
+
+@app.get("/api/settings/context-compaction")
+def get_context_compaction_settings():
+    stored = db.get_app_setting("context_compaction_threshold")
+    try:
+        threshold = int(stored) if stored is not None else 80
+    except (TypeError, ValueError):
+        threshold = 80
+    return {"threshold_percent": min(95, max(50, threshold))}
+
+
+@app.put("/api/settings/context-compaction")
+def update_context_compaction_settings(payload: ContextCompactionSettings):
+    db.set_app_setting("context_compaction_threshold", str(payload.threshold_percent))
+    return {"threshold_percent": payload.threshold_percent}
 
 
 @app.get("/api/settings/debug-trace")
