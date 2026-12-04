@@ -378,7 +378,13 @@ class LlamaCppClient:
             context_limit = _CURRENT_MODEL_CONTEXT.get() or settings.llama_cpp_context
             from .core import estimate_tokens
             try:
-                estimated_prompt_tokens = int(estimate_tokens(model_messages, model=selected))
+                budget_messages = list(model_messages)
+                if tools:
+                    budget_messages.append({
+                        "role": "system",
+                        "content": json.dumps(tools, ensure_ascii=False, default=str),
+                    })
+                estimated_prompt_tokens = int(estimate_tokens(budget_messages, model=selected))
             except Exception:
                 estimated_prompt_tokens = 0
             # The configured generation budget is half of the allocated context,
