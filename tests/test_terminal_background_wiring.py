@@ -199,7 +199,7 @@ def test_background_terminal_disables_interactive_git_pager():
 
     assert result["operation_id"] == "op-pager"
     assert runtime.command.startswith(
-        "export GIT_PAGER=cat PAGER=cat GIT_TERMINAL_PROMPT=0\\n"
+        "export GIT_PAGER=cat PAGER=cat GIT_TERMINAL_PROMPT=0\n"
     )
     assert runtime.command.endswith("git log --oneline")
 
@@ -224,5 +224,5 @@ def test_internal_terminal_execution_disables_interactive_git_pager():
 
     assert result["exit_code"] == 0
     assert runtime.command.startswith(
-        "export GIT_PAGER=cat PAGER=cat GIT_TERMINAL_PROMPT=0\\n"
+        "export GIT_PAGER=cat PAGER=cat GIT_TERMINAL_PROMPT=0\n"
     )
