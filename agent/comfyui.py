@@ -113,6 +113,24 @@ def _ensure_no_previous_generation() -> None:
     )
 
 
+def _ensure_comfyui_idle() -> None:
+    """Protect against jobs started outside LocalAgent or before a process restart."""
+    response = _request("GET", "/queue", timeout=15)
+    try:
+        queue = response.json()
+    except ValueError as exc:
+        raise ComfyUIError("Cannot verify the ComfyUI queue state") from exc
+    if not isinstance(queue, dict):
+        raise ComfyUIError("ComfyUI returned an invalid queue status")
+    running = queue.get("queue_running") if isinstance(queue.get("queue_running"), list) else []
+    pending = queue.get("queue_pending") if isinstance(queue.get("queue_pending"), list) else []
+    if running or pending:
+        raise ComfyUIError(
+            f"ComfyUI is busy (running={len(running)}, pending={len(pending)}); "
+            "wait until its queue is empty before requesting another image."
+        )
+
+
 def _wait_for_history(prompt_id: str, timeout: int) -> dict:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -186,6 +204,7 @@ def generate_image(
     reference_copy = None
     try:
         _ensure_no_previous_generation()
+        _ensure_comfyui_idle()
         graph, manifest = load_workflow(workflow_id)
         width, height = validate_dimensions(width, height, manifest)
         nodes = manifest["nodes"]
