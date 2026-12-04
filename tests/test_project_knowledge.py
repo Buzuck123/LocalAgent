@@ -58,3 +58,36 @@ def test_context_discovery_uses_clean_request_context():
     assert "src/api.py" in answer
     assert len(calls[0]) == 2
     assert "Where is API handled?" in calls[0][1]["content"]
+
+
+
+def test_context_discovery_uses_the_task_pinned_planner_model(monkeypatch):
+    import json
+    from agent import core, db, project_knowledge, tools
+
+    captured = {}
+    monkeypatch.setattr(db, "get_task", lambda task_id: {
+        "id": task_id,
+        "project_id": "project-1",
+        "checkpoint_json": json.dumps({"planner_model": "selected-planner"}),
+    })
+    monkeypatch.setattr(db, "get_project", lambda project_id: {
+        "id": project_id, "root_path": "/tmp/project-1",
+    })
+    monkeypatch.setattr(
+        project_knowledge, "collect_context_sources",
+        lambda root: "# Project Knowledge\n\nArchitecture facts.",
+    )
+
+    def fake_chat(messages, tools=None, reasoning=True, model=None, target_client=None):
+        captured["model"] = model
+        return {"message": {"content": "Relevant project context."}}
+
+    monkeypatch.setattr(core, "_client_chat", fake_chat)
+    result = tools._dispatch_tool_impl(
+        "discover_project_context", {"query": "Where is the API?"},
+        task_id="task-1",
+    )
+
+    assert result["answer"] == "Relevant project context."
+    assert captured["model"] == "selected-planner"
