@@ -17,6 +17,8 @@ from .config import settings
 from .workflow_registry import load_workflow, validate_dimensions
 
 _GENERATION_LOCK = threading.Lock()
+_HTTP = requests.Session()
+_HTTP.trust_env = False
 MAX_REFERENCE_BYTES = 12 * 1024 * 1024
 MAX_OUTPUT_BYTES = 12 * 1024 * 1024
 
@@ -32,10 +34,9 @@ def _base_url() -> str:
 def _request(method: str, path: str, *, payload=None, params=None, files=None, timeout=None):
     url = _base_url() + path
     try:
-        response = requests.request(
+        response = _HTTP.request(
             method, url, json=payload, params=params, files=files,
             timeout=timeout or settings.comfyui_request_timeout,
-            proxies={"http": None, "https": None},
         )
         response.raise_for_status()
         return response
@@ -156,6 +157,8 @@ def generate_image(
         graph[str(nodes["seed"])]["inputs"]["noise_seed"] = chosen_seed
 
         if reference_image:
+            if not manifest.get("supports_reference"):
+                raise ValueError(f"Workflow {workflow_id} does not support reference images")
             from .attachments import ATTACHMENT_ROOT
             from .sandbox_manager import sandbox_manager
             import mimetypes
@@ -190,7 +193,14 @@ def generate_image(
 
         from .attachments import ATTACHMENT_ROOT
         from .sandbox_manager import sandbox_manager
-        output_root = ATTACHMENT_ROOT / "generated_images"
+        if ATTACHMENT_ROOT.is_symlink():
+            raise ComfyUIError("Attachment root cannot be a symbolic link")
+        ATTACHMENT_ROOT.mkdir(parents=True, exist_ok=True)
+        safe_root = ATTACHMENT_ROOT.resolve()
+        safe_root.relative_to(settings.database_path.parent.resolve())
+        output_root = safe_root / "generated_images"
+        if output_root.is_symlink():
+            raise ComfyUIError("Generated-image directory cannot be a symbolic link")
         output_root.mkdir(parents=True, exist_ok=True)
         filename = f"generated_{uuid.uuid4().hex}.png"
         output_path = output_root / filename
