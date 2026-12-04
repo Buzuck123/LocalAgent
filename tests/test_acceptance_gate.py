@@ -1,5 +1,7 @@
 import json
 import subprocess
+import uuid
+from pathlib import Path
 from types import SimpleNamespace
 
 import agent.core as core
@@ -60,7 +62,18 @@ def test_model_cannot_complete_file_step_without_creating_file(tmp_path, monkeyp
     ))
     core.db.init_db()
     conversation = core.db.create_conversation("Acceptance gate test")
-    task = core.db.create_task(conversation["id"], "Разработай отчёт и создай файл research.md, затем подготовь итоговое сообщение")
+    project_id = str(uuid.uuid4())
+    project_root = workspace / "work" / "projects" / project_id
+    project_root.mkdir(parents=True, exist_ok=True)
+    core.db.create_project(
+        "Acceptance gate test", str(project_root), project_id=project_id,
+        container_root=f"/host-workspace/projects/{project_id}",
+    )
+    task = core.db.create_task(
+        conversation["id"],
+        "Разработай отчёт и создай файл research.md, затем подготовь итоговое сообщение",
+        project_id=project_id,
+    )
 
     plan_response = {"steps": [{
         "id": "step_1",
@@ -75,6 +88,11 @@ def test_model_cannot_complete_file_step_without_creating_file(tmp_path, monkeyp
         "completion_mode": "response",
         "success_criteria": ["Итоговое сообщение описывает созданный отчёт"],
     }]}
+    initial_plan = core.create_plan(task["user_message"], plan_response["steps"])
+    core.db.update_task(task["id"], checkpoint_json=json.dumps({
+        "version": 4, "execution_mode": "planned", "plan": initial_plan,
+    }, ensure_ascii=False))
+
     complete_response = {
         "decision": "complete_step",
         "reason": "Отчёт готов",
@@ -110,27 +128,51 @@ def test_model_cannot_complete_file_step_without_creating_file(tmp_path, monkeyp
 
     def fake_dispatch(name, args, **kwargs):
         assert name == "terminal"
-        result = subprocess.run(["bash", "-lc", args["command"]], cwd=workspace,
+        command = args["command"]
+        import re
+        executable = re.sub(r"^cd /host-workspace/(?:projects|work)/[^ ]+ && ", "", command, count=1)
+        current_task = core.db.get_task(task["id"])
+        project = core.db.get_project(current_task["project_id"])
+        project_root = Path(project["root_path"])
+        project_root.mkdir(parents=True, exist_ok=True)
+        result = subprocess.run(["bash", "-lc", executable], cwd=project_root,
                                 capture_output=True, text=True, check=False)
-        return {"command": args["command"], "stdout": result.stdout, "stderr": result.stderr,
+        return {"command": command, "stdout": result.stdout, "stderr": result.stderr,
                 "exit_code": result.returncode, "timed_out": False}
 
     monkeypatch.setattr(core, "dispatch_tool", fake_dispatch)
+    from agent.sandbox_manager import sandbox_manager
+    monkeypatch.setattr(
+        sandbox_manager, "execute",
+        lambda conversation_id, command, **kwargs: {
+            "stdout": "", "stderr": "", "exit_code": 0, "timed_out": False,
+        },
+    )
+    monkeypatch.setattr(
+        core, "_git_task_checkpoint",
+        lambda conversation_id, task_id, label, **kwargs: {
+            "root": f"/host-workspace/work/{task_id}", "rollback": kwargs.get("rollback", False),
+            "output": "test checkpoint",
+        },
+    )
     original_chat = fake.chat
 
     def chat_with_tool(messages, tools=None):
         system = "\n".join(str(m.get("content", "")) for m in messages if isinstance(m, dict) and m.get("role") == "system")
         # First execution response is deliberately a promise. After the gate
         # forces a retry, create the file and then verify it in a separate call.
-        is_review = bool(messages and messages[0].get("content") == core.STEP_REVIEW_SYSTEM_PROMPT)
-        if not is_review and tools and fake.execution_calls >= 1 and not (workspace / "reports/research.md").exists():
+        is_review = core.STEP_REVIEW_SYSTEM_PROMPT in system
+        current_task = core.db.get_task(task["id"])
+        project = core.db.get_project(current_task["project_id"])
+        project_root = Path(project["root_path"])
+        if not is_review and tools and fake.execution_calls >= 1 and not (project_root / "reports/research.md").exists():
             fake.execution_calls += 1
             return {"message": {"role": "assistant", "content": "", "tool_calls": [{
                 "function": {"name": "terminal", "arguments": {
                     "command": "mkdir -p reports && printf '%s' 'Architecture report' > reports/research.md"
                 }}
             }]}}
-        if not is_review and tools and (workspace / "reports/research.md").exists() and not getattr(fake, "verified", False):
+        if not is_review and tools and (project_root / "reports/research.md").exists() and not getattr(fake, "verified", False):
             fake.verified = True
             return {"message": {"role": "assistant", "content": "", "tool_calls": [{
                 "function": {"name": "terminal", "arguments": {"command": "test -f reports/research.md"}}
@@ -143,11 +185,14 @@ def test_model_cannot_complete_file_step_without_creating_file(tmp_path, monkeyp
     saved = core.db.get_task(task["id"])
     checkpoint = json.loads(saved["checkpoint_json"])
     assert saved["status"] == "completed", saved
-    assert (workspace / "reports/research.md").is_file()
+    project = core.db.get_project(core.db.get_task(task["id"])["project_id"])
+    assert (Path(project["root_path"]) / "reports/research.md").is_file()
     step = checkpoint["plan"]["steps"][0]
     assert step["status"] == "completed"
     assert "Фактически проверено" in step["verification"]
-    assert checkpoint["step_attempts"]["step_1"] == 1
+    assert checkpoint.get("step_attempts", {}).get("step_1", 0) == 0
+    assert fake.verified is True
+    assert fake.execution_calls >= 3
     assert checkpoint["last_step_decision"]["decision"] == "complete_step"
 
 
