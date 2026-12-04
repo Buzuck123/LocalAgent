@@ -3480,6 +3480,29 @@ def _review_step(
         "executor_report": str(result_text or ""),
         "task_project_root": _task_project_root(task_id) if task_id else None,
         "planning_context": review_context,
+        # Keep only recent failures from the Executor interaction; successful
+        # output is already represented by the accepted evidence receipt.
+        "recent_interaction": [
+            {
+                "role": "tool_error",
+                "error": str(
+                    message.get("_localagent_internal", {}).get("_terminal_output")
+                    or message.get("content") or ""
+                )[:1600],
+            }
+            for message in (messages or [])[-20:]
+            if isinstance(message, dict)
+            and message.get("role") == "tool"
+            and (
+                message.get("_localagent_internal", {}).get("state") == "failed"
+                or (
+                    isinstance(message.get("content"), str)
+                    and (lambda parsed: isinstance(parsed, dict) and parsed.get("ok") is False)(
+                        _parse_json_object(message.get("content"))
+                    )
+                )
+            )
+        ][-6:],
         "revision_required": revision_required,
     }
     planner_messages = [
@@ -3573,6 +3596,9 @@ def _review_step(
                 f"Предыдущее решение не прошло проверку: {type(exc).__name__}: {exc}. "
                 "Верни полный корректный JSON решения."
             )
+            # Refresh the serialized user payload as well; otherwise the next
+            # attempt never sees the correction we just added.
+            planner_messages[1]["content"] = json.dumps(payload, ensure_ascii=False)
     raise ValueError(f"Не удалось получить корректное решение этапа за {max_attempts} попытки: {last_error}")
 
 
