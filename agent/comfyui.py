@@ -200,6 +200,7 @@ def generate_image(
     workflow_id: str = "flux2_klein_4b",
 ) -> dict:
     """Generate an image, store it as a managed attachment, and upload it to the sandbox."""
+    global _PENDING_PROMPT_ID
     if not conversation_id:
         raise ValueError("Image generation requires a conversation-scoped sandbox")
     if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 12000:
@@ -254,7 +255,6 @@ def generate_image(
         if not isinstance(prompt_id, str) or not prompt_id:
             errors = queued.get("node_errors") if isinstance(queued, dict) else None
             raise ComfyUIError(f"ComfyUI rejected the workflow: {str(errors or queued)[:2000]}")
-        global _PENDING_PROMPT_ID
         _PENDING_PROMPT_ID = prompt_id
         record = _wait_for_history(prompt_id, settings.comfyui_generation_timeout)
         _PENDING_PROMPT_ID = None
