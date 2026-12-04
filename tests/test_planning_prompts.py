@@ -262,3 +262,21 @@ def test_one_stage_planner_response_falls_back_instead_of_launching_a_plan(monke
     assert len(calls) == 3
     assert len(plan["steps"]) == 1
     assert plan.get("planner_fallback", {}).get("used") is True
+
+
+
+def test_plan_generation_uses_selected_planner_model(monkeypatch):
+    captured = {}
+
+    def fake_chat(messages, tools=None, reasoning=True, model=None, target_client=None):
+        captured["model"] = model
+        return {"message": {"content": json.dumps({"steps": [
+            {"id": "step_1", "description": "Исследовать требования", "expected_result": "Требования изучены"},
+            {"id": "step_2", "description": "Подготовить результат", "expected_result": "Результат готов"},
+        ]}, ensure_ascii=False)}}
+
+    monkeypatch.setattr(core, "_client_chat", fake_chat)
+    plan = core._create_plan_with_retries("Подготовить проект", model="selected-planner")
+
+    assert validate_plan(plan)
+    assert captured["model"] == "selected-planner"
