@@ -5049,7 +5049,12 @@ class Agent:
                     pinned_context = int(cp["model_num_ctx"])
                 else:
                     pinned_context = int(
-                        settings.llama_cpp_context if task_provider == "llama_cpp"
+                        getattr(
+                            settings,
+                            "llama_cpp_context",
+                            getattr(settings, "ollama_context_fallback", 4096),
+                        )
+                        if task_provider == "llama_cpp"
                         else getattr(settings, "ollama_context_fallback", 4096)
                     )
                     cp["model_num_ctx"] = pinned_context
