@@ -6517,7 +6517,7 @@ class Agent:
                         "tool_schema_tokens_included": True,
                         "response_reserve_included": True,
                     }
-                if context_stats["projected_ratio"] >= 0.58:
+                if context_stats["projected_ratio"] >= 0.80:
                     archive = state.setdefault("archived_messages", [])
                     prior_archive = list(archive) if isinstance(archive, list) else []
                     # Budget the compacted projection from the selected context,
