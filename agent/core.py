@@ -6155,7 +6155,14 @@ class Agent:
                         "tool_schema_tokens_included": True,
                         "response_reserve_included": True,
                     }
-                if context_stats["projected_ratio"] >= 0.58:
+                compaction_threshold = 0.80
+                try:
+                    stored_threshold = db.get_app_setting("context_compaction_threshold")
+                    if stored_threshold is not None:
+                        compaction_threshold = min(0.95, max(0.50, float(stored_threshold) / 100.0))
+                except (TypeError, ValueError):
+                    logger.warning("Invalid context compaction threshold; using 80%%")
+                if context_stats["projected_ratio"] >= compaction_threshold:
                     archive = state.setdefault("archived_messages", [])
                     prior_archive = list(archive) if isinstance(archive, list) else []
                     # Budget the compacted projection from the selected context,
