@@ -583,7 +583,7 @@ TOOL_DEFINITIONS.append({"type": "function", "function": {
         "prompt": {"type": "string", "minLength": 1, "maxLength": 12000},
         "width": {"type": "integer", "minimum": 256, "maximum": 1024, "default": 512},
         "height": {"type": "integer", "minimum": 256, "maximum": 1024, "default": 512},
-        "seed": {"type": "integer", "minimum": 0},
+        "seed": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615},
         "reference_image": {"type": "string"},
         "workflow_id": {"type": "string", "default": "flux2_klein_4b"}
     }, "required": ["prompt"], "additionalProperties": False}}
