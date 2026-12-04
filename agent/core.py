@@ -3863,22 +3863,18 @@ def _prepare_messages_for_next_model_turn(messages: list[dict], continuation_pro
         item = dict(original)
         if prepared and item.get("role") == "assistant" and prepared[-1].get("role") == "assistant":
             previous = prepared[-1]
-            # Some provider/recovery paths can split one assistant turn into
-            # adjacent fragments. Coalesce them before sending the history back:
-            # OpenAI-style tool_calls is an array, so combining the arrays keeps
-            # every call intact and lets the following tool receipts pair with
-            # the full assistant turn. Never drop calls or invent tool results.
+            previous_calls = previous.get("tool_calls")
+            item_calls = item.get("tool_calls")
+            # Only merge two fragments when their structure is compatible.
+            # A tool-call turn followed by plain assistant text is malformed:
+            # rewriting it would hide a missing tool receipt / broken checkpoint.
+            if isinstance(previous_calls, list) != isinstance(item_calls, list):
+                raise ValueError("Некорректная история: два сообщения assistant, одно содержит вызов инструмента, другое — нет")
             left = str(previous.get("content") or "").strip()
             right = str(item.get("content") or "").strip()
             previous["content"] = "\n\n".join(part for part in (left, right) if part)
-            previous_calls = previous.get("tool_calls")
-            item_calls = item.get("tool_calls")
             if isinstance(previous_calls, list) and isinstance(item_calls, list):
                 previous["tool_calls"] = previous_calls + item_calls
-            elif isinstance(item_calls, list):
-                previous["tool_calls"] = item_calls
-            elif isinstance(previous_calls, list):
-                previous["tool_calls"] = previous_calls
             continue
         prepared.append(item)
 
