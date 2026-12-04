@@ -2627,7 +2627,7 @@ def _git_task_checkpoint(conversation_id: str, task_id: str, label: str, *, roll
     return {"root": root, "rollback": rollback, "output": str(result.get("stdout") or "")[:1200]}
 
 
-def _build_executor_stage_messages(messages, step, task_id, attachments=None):
+def _build_executor_stage_messages(messages, step, task_id, attachments=None, *, preserve_tool_receipts=False):
     """Start an isolated Executor context containing only this stage, never the user goal."""
     root = _task_project_root(task_id)
     system = next(
@@ -2666,10 +2666,20 @@ def _build_executor_stage_messages(messages, step, task_id, attachments=None):
             "checks": "Tests or checks actually run and their outcomes",
         },
     }
-    return [
+    stage_messages = [
         {"role": "system", "content": system},
         {"role": "user", "content": json.dumps(prompt, ensure_ascii=False)},
     ]
+    # A legacy checkpoint may contain a durable tool receipt but no
+    # executor_stage_id. Preserve those receipts when reconstructing the
+    # current stage context; otherwise stage initialization would silently
+    # discard the result and could cause duplicate work.
+    if preserve_tool_receipts:
+        stage_messages.extend(
+            dict(item) for item in messages
+            if isinstance(item, dict) and item.get("role") == "tool"
+        )
+    return stage_messages
 
 
 def _snapshot_ask_model_file(conversation_id, tool_name, arguments):
@@ -5717,11 +5727,10 @@ class Agent:
                         save_checkpoint(state)
                         db.update_task(task_id, status="paused", result=reason, error=None)
                         return False
-                # Keep the plan's own lifecycle in sync when all declared stages
-                # have reached a successful terminal state. Do not mark an incomplete
-                # plan complete merely because a legacy task path reached finalization.
-                if _plan_steps_are_complete(plan):
-                    plan["status"] = "completed"
+                # Reaching this point means all applicable completion gates passed:
+                # review-mode plans have no unfinished stages, while Direct/simple
+                # plans have been deterministically closed above.
+                plan["status"] = "completed"
                 state["plan"] = plan
                 answer = answer.strip() if isinstance(answer, str) else ""
                 if not answer:
@@ -5884,6 +5893,44 @@ class Agent:
                         round_index += 1
                         continue
                     return
+
+                # In Planner-Executor mode every stage starts with a fresh Executor
+                # context. The original user goal and previous stages remain Planner-only.
+                active_stage_for_context = current_step(plan) if state.get("execution_mode") != "simple" else None
+                if active_stage_for_context is not None and state.get("executor_stage_id") != active_stage_for_context.get("id"):
+                    stage_id = active_stage_for_context["id"]
+                    try:
+                        git_receipt = _git_task_checkpoint(
+                            cid, task_id, f"Before stage {stage_id}: {active_stage_for_context.get('description', '')[:100]}"
+                        )
+                        state.setdefault("git_stage_checkpoints", {})[stage_id] = git_receipt
+                    except Exception as git_exc:
+                        state.setdefault("git_checkpoint_warnings", []).append(
+                            f"{stage_id}: {type(git_exc).__name__}: {str(git_exc)[:800]}"
+                        )
+                    if task.get("project_id"):
+                        try:
+                            knowledge_text = project_knowledge.collect_context_sources(_task_project_root(task_id))
+                            active_stage_for_context["context_package"] = build_context_package(
+                                lambda prompt_messages, prompt_tools=None: _client_chat(
+                                    prompt_messages, prompt_tools, reasoning=reasoning,
+                                    model=state.get("planner_model") or "bonsai2.5-27b",
+                                ),
+                                knowledge_text, active_stage_for_context, plan.get("goal", ""),
+                            )
+                        except Exception as context_exc:
+                            logger.warning("Context Package generation failed; Executor will receive stage-only context: %s", context_exc)
+                    messages = _build_executor_stage_messages(
+                        messages, active_stage_for_context, task_id, attachments,
+                        preserve_tool_receipts=bool(saved_checkpoint_messages and not state.get("executor_stage_id")),
+                    )
+                    state["executor_stage_id"] = stage_id
+                    state["messages"] = messages
+                    state["phase"] = "loop"
+                    state["pending_calls"] = []
+                    state["next_tool_index"] = 0
+                    state["activity"] = f"Исполнитель начинает этап: {active_stage_for_context.get('description', '')}"
+                    save_checkpoint(state)
 
                 if phase == "tools_pending":
                     if next_tool_index > len(pending_calls):
@@ -6386,43 +6433,6 @@ class Agent:
                     })
                     save_checkpoint(state)
                     continue
-
-                # In Planner-Executor mode every stage starts with a fresh Executor
-                # context. The original user goal and previous stages remain Planner-only.
-                active_stage_for_context = current_step(plan) if state.get("execution_mode") != "simple" else None
-                if active_stage_for_context is not None and state.get("executor_stage_id") != active_stage_for_context.get("id"):
-                    stage_id = active_stage_for_context["id"]
-                    try:
-                        git_receipt = _git_task_checkpoint(
-                            cid, task_id, f"Before stage {stage_id}: {active_stage_for_context.get('description', '')[:100]}"
-                        )
-                        state.setdefault("git_stage_checkpoints", {})[stage_id] = git_receipt
-                    except Exception as git_exc:
-                        state.setdefault("git_checkpoint_warnings", []).append(
-                            f"{stage_id}: {type(git_exc).__name__}: {str(git_exc)[:800]}"
-                        )
-                    if task.get("project_id"):
-                        try:
-                            knowledge_text = project_knowledge.collect_context_sources(_task_project_root(task_id))
-                            active_stage_for_context["context_package"] = build_context_package(
-                                lambda prompt_messages, prompt_tools=None: _client_chat(
-                                    prompt_messages, prompt_tools, reasoning=reasoning,
-                                    model=state.get("planner_model") or "bonsai2.5-27b",
-                                ),
-                                knowledge_text, active_stage_for_context, plan.get("goal", ""),
-                            )
-                        except Exception as context_exc:
-                            logger.warning("Context Package generation failed; Executor will receive stage-only context: %s", context_exc)
-                    messages = _build_executor_stage_messages(
-                        messages, active_stage_for_context, task_id, attachments
-                    )
-                    state["executor_stage_id"] = stage_id
-                    state["messages"] = messages
-                    state["phase"] = "loop"
-                    state["pending_calls"] = []
-                    state["next_tool_index"] = 0
-                    state["activity"] = f"Исполнитель начинает этап: {active_stage_for_context.get('description', '')}"
-                    save_checkpoint(state)
 
                 # Legacy checkpoints {"round", "messages"} remain supported.
                 # Compact only at a safe boundary (no unresolved tool call).
