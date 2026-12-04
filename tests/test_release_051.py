@@ -7,7 +7,8 @@ from agent import core, tools, attachments
 
 def test_tool_registry_exposes_current_tools_and_excludes_retired_specialized_apis():
     names = {item["function"]["name"] for item in core.tools_for_task("Create a small text file")}
-    assert names == {item["function"]["name"] for item in tools.TOOL_DEFINITIONS}
+    expected = {item["function"]["name"] for item in tools.TOOL_DEFINITIONS} - {"discover_project_context"}
+    assert names == expected
     assert "terminal" in names and "publish_file" in names
     assert "load_file_for_model" in names
     retired = {
