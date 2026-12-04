@@ -34,6 +34,11 @@ class MessageCreate(BaseModel):
 
 class ModelSelect(BaseModel):
     model: str = Field(min_length=1, max_length=200)
+
+class AgentModelsSelect(BaseModel):
+    planner_model: str = Field(min_length=1, max_length=200)
+    executor_model: str = Field(min_length=1, max_length=200)
+
 class ProviderSelect(BaseModel):
     provider: str = Field(min_length=1, max_length=20)
 
@@ -664,6 +669,67 @@ def ollama_models():
         return client.models()
     except Exception as exc:
         raise HTTPException(503, str(exc)) from exc
+
+@app.get("/api/settings/agent-models")
+def get_agent_model_settings():
+    from .core import client, active_llm_provider
+    try:
+        catalog = client.models()
+    except Exception as exc:
+        raise HTTPException(503, str(exc)) from exc
+    models = catalog.get("models", []) if isinstance(catalog, dict) else []
+    available = {
+        str(item.get("name")) for item in models
+        if isinstance(item, dict) and item.get("name")
+    }
+    active_model = str(catalog.get("selected_model") or "") if isinstance(catalog, dict) else ""
+    planner_default = "bonsai2.5-27b"
+    executor_default = "qwen3.5:9b"
+    if available:
+        if planner_default not in available:
+            planner_default = active_model if active_model in available else sorted(available)[0]
+        if executor_default not in available:
+            executor_default = active_model if active_model in available else sorted(available)[0]
+    planner_key = f"planner_model_{active_llm_provider}"
+    executor_key = f"executor_model_{active_llm_provider}"
+    planner_model = db.get_app_setting(planner_key, planner_default)
+    executor_model = db.get_app_setting(executor_key, executor_default)
+    if available and planner_model not in available:
+        planner_model = planner_default
+    if available and executor_model not in available:
+        executor_model = executor_default
+    return {
+        "provider": active_llm_provider,
+        "models": models,
+        "planner_model": planner_model,
+        "executor_model": executor_model,
+        "defaults": {"planner_model": planner_default, "executor_model": executor_default},
+    }
+
+
+@app.put("/api/settings/agent-models")
+def update_agent_model_settings(payload: AgentModelsSelect):
+    from .core import client, active_llm_provider
+    try:
+        catalog = client.models()
+    except Exception as exc:
+        raise HTTPException(503, str(exc)) from exc
+    available = {
+        str(item.get("name")) for item in catalog.get("models", [])
+        if isinstance(item, dict) and item.get("name")
+    } if isinstance(catalog, dict) else set()
+    if payload.planner_model not in available:
+        raise HTTPException(400, f"Модель планировщика {payload.planner_model!r} недоступна у текущего провайдера")
+    if payload.executor_model not in available:
+        raise HTTPException(400, f"Модель исполнителя {payload.executor_model!r} недоступна у текущего провайдера")
+    db.set_app_setting(f"planner_model_{active_llm_provider}", payload.planner_model)
+    db.set_app_setting(f"executor_model_{active_llm_provider}", payload.executor_model)
+    return {
+        "provider": active_llm_provider,
+        "planner_model": payload.planner_model,
+        "executor_model": payload.executor_model,
+    }
+
 
 @app.post("/api/ollama/model")
 def ollama_select_model(payload: ModelSelect):
