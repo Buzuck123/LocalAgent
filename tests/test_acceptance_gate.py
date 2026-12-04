@@ -89,13 +89,13 @@ def test_model_cannot_complete_file_step_without_creating_file(tmp_path, monkeyp
 
         def chat(self, messages, tools=None):
             system = "\n".join(str(m.get("content", "")) for m in messages if isinstance(m, dict) and m.get("role") == "system")
-            if "Create a concise execution plan" in system:
+            if core.PLAN_SYSTEM_PROMPT in system:
                 return {"message": {"content": json.dumps(plan_response, ensure_ascii=False)}}
-            if "Prepare a concrete execution instruction" in system:
+            if core.STEP_TASK_PROMPT_SYSTEM in system:
                 return {"message": {"content": json.dumps({
                     "task_prompt": "Создай отчёт командами Linux через terminal"
                 }, ensure_ascii=False)}}
-            if "Review the current LocalAgent plan step" in system:
+            if core.STEP_REVIEW_SYSTEM_PROMPT in system:
                 self.review_calls += 1
                 return {"message": {"content": json.dumps(complete_response, ensure_ascii=False)}}
 
@@ -122,14 +122,15 @@ def test_model_cannot_complete_file_step_without_creating_file(tmp_path, monkeyp
         system = "\n".join(str(m.get("content", "")) for m in messages if isinstance(m, dict) and m.get("role") == "system")
         # First execution response is deliberately a promise. After the gate
         # forces a retry, create the file and then verify it in a separate call.
-        if tools and fake.execution_calls >= 1 and not (workspace / "reports/research.md").exists():
+        is_review = bool(messages and messages[0].get("content") == core.STEP_REVIEW_SYSTEM_PROMPT)
+        if not is_review and tools and fake.execution_calls >= 1 and not (workspace / "reports/research.md").exists():
             fake.execution_calls += 1
             return {"message": {"role": "assistant", "content": "", "tool_calls": [{
                 "function": {"name": "terminal", "arguments": {
                     "command": "mkdir -p reports && printf '%s' 'Architecture report' > reports/research.md"
                 }}
             }]}}
-        if tools and (workspace / "reports/research.md").exists() and not getattr(fake, "verified", False):
+        if not is_review and tools and (workspace / "reports/research.md").exists() and not getattr(fake, "verified", False):
             fake.verified = True
             return {"message": {"role": "assistant", "content": "", "tool_calls": [{
                 "function": {"name": "terminal", "arguments": {"command": "test -f reports/research.md"}}
