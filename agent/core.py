@@ -6802,7 +6802,7 @@ class Agent:
                     and current_step(plan) is not None
                     and not _assistant_response_has_usable_output(assistant_message)
                 ):
-                    generation_stats = getattr(task_client, "last_generation_stats", {}) or {}
+                    generation_stats = getattr(_task_client(), "last_generation_stats", {}) or {}
                     empty_response = {
                         "model": response.get("model") if isinstance(response, dict) else None,
                         "finish_reason": (
