@@ -4996,17 +4996,31 @@ class Agent:
 
             pinned = cp.get("model")
             if not pinned:
-                pinned = (
-                    task_client.models().get("selected_model")
+                # Model discovery is advisory. Recovery must remain possible
+                # with lightweight provider clients and older integrations
+                # that do not expose models() or model_profile().
+                discovered_model = None
+                if task_provider == "llama_cpp":
+                    try:
+                        model_catalog = task_client.models()
+                        if isinstance(model_catalog, dict):
+                            discovered_model = model_catalog.get("selected_model")
+                    except Exception:
+                        discovered_model = None
+                else:
+                    try:
+                        discovered_model = db.get_app_setting(
+                            "selected_ollama_model",
+                            getattr(settings, "model", "qwen3.5:9b"),
+                        )
+                    except Exception:
+                        discovered_model = None
+                configured_model = (
+                    getattr(settings, "llama_cpp_model", None)
                     if task_provider == "llama_cpp"
-                    else db.get_app_setting(
-                        "selected_ollama_model",
-                        getattr(settings, "model", "qwen3.5:9b"),
-                    )
-                ) or (
-                    settings.llama_cpp_model if task_provider == "llama_cpp"
-                    else settings.model
+                    else getattr(settings, "model", None)
                 )
+                pinned = discovered_model or configured_model or "qwen3.5:9b"
                 cp["model"] = pinned
 
             _CURRENT_MODEL_OVERRIDE.set(pinned)
