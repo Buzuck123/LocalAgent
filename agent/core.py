@@ -2677,7 +2677,10 @@ def _build_executor_stage_messages(messages, step, task_id, attachments=None, *,
     if preserve_tool_receipts:
         stage_messages.extend(
             dict(item) for item in messages
-            if isinstance(item, dict) and item.get("role") == "tool"
+            if isinstance(item, dict) and (
+                item.get("role") == "tool"
+                or (item.get("role") == "assistant" and item.get("tool_calls"))
+            )
         )
     return stage_messages
 
@@ -5553,11 +5556,21 @@ class Agent:
                 "prepare_step_prompts", False
             )
             fast_python_workflow = _is_bounded_python_script_workflow(task.get("user_message", ""))
+            # A saved Planner plan must still be reviewed after recovery.
+            # Legacy checkpoints without a plan retain their historical behavior;
+            # they must not unexpectedly invoke a new Planner during journal replay.
+            has_saved_plan = validate_plan(checkpoint.get("plan"))
             review_step_results = checkpoint.get(
                 "review_step_results",
-                bool(not saved_checkpoint_messages and (
-                    default_planned or (_goal_requires_action(task.get("user_message", "")) and not fast_python_workflow)
-                ))
+                bool(
+                    (default_planned and has_saved_plan)
+                    or (not saved_checkpoint_messages and (
+                        default_planned or (
+                            _goal_requires_action(task.get("user_message", ""))
+                            and not fast_python_workflow
+                        )
+                    ))
+                ),
             )
             if checkpoint.get("execution_mode", "planned") != "simple":
                 checkpoint.setdefault("planner_model", "bonsai2.5-27b")
