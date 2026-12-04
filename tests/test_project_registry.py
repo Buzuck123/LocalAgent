@@ -5,7 +5,7 @@ from agent import db
 
 def test_project_registry_and_task_linkage(tmp_path, monkeypatch):
     database = tmp_path / "localagent.sqlite"
-    monkeypatch.setattr(db, "DB_PATH", database)
+    monkeypatch.setattr(db, "settings", type("TestSettings", (), {"database_path": database})())
     db.init_db()
     cid = db.create_conversation()
     project = db.create_project("Demo", str(tmp_path / "project-root"), container_root="/host-workspace/projects/demo")
@@ -18,7 +18,7 @@ def test_project_registry_and_task_linkage(tmp_path, monkeypatch):
 
 def test_task_creation_rejects_unknown_project(tmp_path, monkeypatch):
     database = tmp_path / "localagent.sqlite"
-    monkeypatch.setattr(db, "DB_PATH", database)
+    monkeypatch.setattr(db, "settings", type("TestSettings", (), {"database_path": database})())
     db.init_db()
     cid = db.create_conversation()
     with pytest.raises(ValueError, match="Unknown or inactive project"):
