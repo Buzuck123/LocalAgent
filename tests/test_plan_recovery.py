@@ -114,13 +114,27 @@ def test_resume_continues_from_saved_in_progress_step(tmp_path, monkeypatch):
 
     class FakeClient:
         def __init__(self):
-            self.calls = 0
+            self.executor_calls = 0
+            self.review_calls = 0
 
         def chat(self, messages, tools=None):
-            self.calls += 1
+            # A saved Planner plan must still receive its stage acceptance review.
+            if messages and messages[0].get("content") == core.STEP_REVIEW_SYSTEM_PROMPT:
+                self.review_calls += 1
+                return {
+                    "message": {
+                        "role": "assistant",
+                        "content": json.dumps({
+                            "decision": "complete_step",
+                            "reason": "Второй файл создан и проверен.",
+                            "verification": "Проверено: second.txt содержит SECOND.",
+                        }, ensure_ascii=False),
+                    }
+                }
 
+            self.executor_calls += 1
             # При восстановлении планирование не должно запускаться заново.
-            if self.calls == 1:
+            if self.executor_calls == 1:
                 names = {item["function"]["name"] for item in (tools or [])}
                 assert "terminal" in names
                 assert "web_search" not in names  # search is handled inside terminal
@@ -139,11 +153,11 @@ def test_resume_continues_from_saved_in_progress_step(tmp_path, monkeypatch):
                     }
                 }
 
-            if self.calls == 2:
+            if self.executor_calls == 2:
                 return {"message": {"role": "assistant", "content": "", "tool_calls": [{
                     "function": {"name": "terminal", "arguments": {"command": "grep -F -- SECOND second.txt"}}
                 }]}}
-            assert self.calls == 3
+            assert self.executor_calls == 3
             return {"message": {"role": "assistant", "content": "Второй файл создан и проверен."}}
 
     fake_client = FakeClient()
@@ -199,4 +213,5 @@ def test_resume_continues_from_saved_in_progress_step(tmp_path, monkeypatch):
     )
 
     # Продолжение, терминальная проверка и финальный ответ; план заново не создавался.
-    assert fake_client.calls == 3
+    assert fake_client.executor_calls == 3
+    assert fake_client.review_calls == 1
