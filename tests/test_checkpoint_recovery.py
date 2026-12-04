@@ -89,7 +89,7 @@ def test_pending_tool_resumes_and_continues(monkeypatch):
         "next_tool_index": 0,
     }
     task = {
-        "id": "task-pending",
+        "id": "11111111-1111-4111-8111-111111111111",
         "conversation_id": "conversation-1",
         "user_message": "Создай файл",
         "checkpoint_json": json.dumps(checkpoint),
@@ -251,7 +251,7 @@ def test_legacy_checkpoint_without_tool_calls_resumes(monkeypatch):
         ],
     }
     task = {
-        "id": "task-legacy-safe",
+        "id": "22222222-2222-4222-8222-222222222222",
         "conversation_id": "conversation-1",
         "user_message": "Продолжи",
         "checkpoint_json": json.dumps(checkpoint),
@@ -314,7 +314,7 @@ def test_checkpoint_resume_does_not_duplicate_user_message(monkeypatch):
         "next_tool_index": 0,
     }
     task = {
-        "id": "task-no-duplicate",
+        "id": "33333333-3333-4333-8333-333333333333",
         "conversation_id": "conversation-1",
         "user_message": "Продолжи",
         "checkpoint_json": json.dumps(checkpoint),
@@ -512,7 +512,7 @@ def test_completed_journal_operation_resumes_without_dispatch(monkeypatch):
         },
     }
     task = {
-        "id": "task-journal-completed",
+        "id": "44444444-4444-4444-8444-444444444444",
         "conversation_id": "conversation-1",
         "user_message": "Создай файл",
         "checkpoint_json": json.dumps(checkpoint),
@@ -609,7 +609,7 @@ def test_receipt_failure_does_not_advance_checkpoint_or_repeat_tool(monkeypatch)
         "next_tool_index": 0,
     }
     task = {
-        "id": "task-receipt-failure",
+        "id": "55555555-5555-4555-8555-555555555555",
         "conversation_id": "conversation-1",
         "user_message": "Создай файл",
         "checkpoint_json": json.dumps(checkpoint),
