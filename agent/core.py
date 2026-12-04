@@ -6208,6 +6208,8 @@ class Agent:
                                         _model_visible_tool_result(name, result),
                                         ensure_ascii=False, default=str
                                     )[:1600],
+                                    "exit_code": result.get("exit_code") if isinstance(result, dict) else None,
+                                    "timed_out": result.get("timed_out") if isinstance(result, dict) else None,
                                 })
                                 evidence[step_id_at_tool_start] = receipts[-20:]
 
@@ -6619,7 +6621,8 @@ class Agent:
                         deterministic_ok = bool(
                             deterministic_check is not None and step_evidence
                             and verify_acceptance_check_state(
-                                deterministic_check, settings.workspace_path, messages, task_id
+                                deterministic_check, settings.workspace_path, messages, task_id,
+                                state.get("step_tool_evidence", {}).get(active_step["id"], []),
                             )
                         )
                         if deterministic_ok and state.get("execution_mode") == "simple":
@@ -6654,7 +6657,8 @@ class Agent:
                             choice in {"complete_step", "continue_step"}
                             and acceptance_check is not None
                             and not verify_acceptance_check_state(
-                                acceptance_check, settings.workspace_path, messages, task_id
+                                acceptance_check, settings.workspace_path, messages, task_id,
+                                state.get("step_tool_evidence", {}).get(active_step["id"], []),
                             )
                             and state.get("step_tool_evidence", {}).get(active_step["id"])
                         ):
@@ -6723,7 +6727,8 @@ class Agent:
                             acceptance_proof = None
                             if acceptance_check is not None:
                                 acceptance_proof = verify_acceptance_check_state(
-                                    acceptance_check, settings.workspace_path, messages, task_id
+                                    acceptance_check, settings.workspace_path, messages, task_id,
+                                    state.get("step_tool_evidence", {}).get(active_step["id"], []),
                                 )
                             tool_evidence = state.get("step_tool_evidence", {}).get(
                                 active_step["id"], []
@@ -6892,16 +6897,58 @@ class Agent:
                                 choice = decision["decision"]
                                 state["last_step_decision"] = decision
                             except Exception as review_exc:
-                                decision = {
-                                    "decision": "revise_step",
-                                    "reason": f"Три продолжения исчерпаны; ревью не удалось: {review_exc}",
-                                    "task_prompt": (
-                                        "Пересмотри подход к текущему этапу с нуля. Сначала изучи фактическое "
-                                        "состояние проекта и используй уже созданные полезные результаты; не повторяй "
-                                        "последнюю неудачную последовательность действий."
-                                    ),
-                                }
-                                choice = "revise_step"
+                                # A reviewer that cannot produce the required route
+                                # change must not silently trigger up to three more
+                                # stage revisions. Ask the independent fallback planner
+                                # for a genuinely different remaining route instead.
+                                try:
+                                    revision_number = int(state.get("plan_revision_count", 0) or 0) + 1
+                                    alternative_steps = _create_alternative_remaining_steps(
+                                        plan, active_step, str(review_exc), model_result, messages,
+                                        state.get("step_tool_evidence", {}).get(active_step["id"], []),
+                                        revision_number, reasoning=reasoning,
+                                        planning_context=_planning_context_snapshot(plan, state, messages),
+                                    )
+                                    decision = {
+                                        "decision": "revise_plan",
+                                        "reason": (
+                                            "Резервный планировщик построил альтернативный маршрут "
+                                            "после трёх безрезультатных продолжений. "
+                                            f"Причина отказа ревьюера: {review_exc}"
+                                        ),
+                                        "plan_update": {"steps": alternative_steps},
+                                    }
+                                    choice = "revise_plan"
+                                except Exception as fallback_exc:
+                                    active_step["status"] = "question"
+                                    plan["status"] = "paused"
+                                    state["plan"] = plan
+                                    state["phase"] = "paused"
+                                    state["blocked_reason"] = (
+                                        "Превышено число безрезультатных попыток/продолжений "
+                                        f"для этапа {active_step['id']}; не удалось получить "
+                                        f"альтернативный план ни через ревьюер ({review_exc}), "
+                                        f"ни через резервный планировщик ({fallback_exc})"
+                                    )
+                                    state["pending_question"] = (
+                                        "Какой альтернативный путь или дополнительную информацию ты можешь предоставить?"
+                                    )
+                                    state["pause_reason"] = "needs_user_input"
+                                    state["clarification"] = {
+                                        "question": state["pending_question"],
+                                        "reason": state["blocked_reason"],
+                                        "answer": None,
+                                        "resolved": False,
+                                    }
+                                    save_checkpoint(state)
+                                    db.update_task(
+                                        task_id,
+                                        status="paused",
+                                        result=state["blocked_reason"] + "\n\nВопрос: " + state["pending_question"],
+                                        error=None,
+                                    )
+                                    return
+                                state["last_step_decision"] = decision
 
                         if choice == "revise_step":
                             revisions = state.setdefault("stage_revision_counts", {})
