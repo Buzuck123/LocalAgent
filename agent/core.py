@@ -6650,8 +6650,7 @@ class Agent:
                         # continue/complete with an exact, actionable retry.
                         acceptance_check = active_step.get("acceptance_check")
                         if (
-                            state.get("execution_mode") == "simple"
-                            and choice in {"complete_step", "continue_step"}
+                            choice in {"complete_step", "continue_step"}
                             and acceptance_check is not None
                             and not verify_acceptance_check_state(
                                 acceptance_check, settings.workspace_path, messages, task_id
@@ -6728,9 +6727,8 @@ class Agent:
                             tool_evidence = state.get("step_tool_evidence", {}).get(
                                 active_step["id"], []
                             )
-                            evidence_problem = (
-                                _completion_evidence_problem(active_step, tool_evidence, acceptance_proof)
-                                if state.get("execution_mode") == "simple" else None
+                            evidence_problem = _completion_evidence_problem(
+                                active_step, tool_evidence, acceptance_proof
                             )
 
                             if evidence_problem:
