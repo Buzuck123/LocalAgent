@@ -187,3 +187,44 @@ def test_generate_image_rejects_parallel_generation(monkeypatch):
             comfyui.generate_image("conversation", "prompt")
     finally:
         comfyui._GENERATION_LOCK.release()
+
+
+def test_pending_timed_out_generation_blocks_new_jobs_until_history_finishes(monkeypatch):
+    comfyui._PENDING_PROMPT_ID = "previous-job"
+    monkeypatch.setattr(
+        comfyui, "_request",
+        lambda *args, **kwargs: FakeResponse(payload={
+            "previous-job": {"status": {"completed": False, "status_str": "running"}}
+        }),
+    )
+    with pytest.raises(comfyui.ComfyUIError, match="still running"):
+        comfyui._ensure_no_previous_generation()
+    assert comfyui._PENDING_PROMPT_ID == "previous-job"
+
+    monkeypatch.setattr(
+        comfyui, "_request",
+        lambda *args, **kwargs: FakeResponse(payload={
+            "previous-job": {"status": {"completed": True, "status_str": "success"}}
+        }),
+    )
+    comfyui._ensure_no_previous_generation()
+    assert comfyui._PENDING_PROMPT_ID is None
+
+
+def test_image_tool_result_is_forwarded_as_a_model_attachment():
+    import json
+    from agent.core import _build_tool_messages
+
+    result = {
+        "ok": True,
+        "filename": "generated.png",
+        "_model_attachment": {
+            "kind": "image", "name": "generated.png",
+            "path": "/tmp/generated.png", "source": "managed_attachment",
+        },
+    }
+    messages = _build_tool_messages("generate_image", json.dumps({"result": result}))
+    assert messages[0]["role"] == "tool"
+    assert messages[1]["role"] == "user"
+    assert messages[1]["attachments"][0]["kind"] == "image"
+    assert messages[1]["attachments"][0]["path"] == "/tmp/generated.png"
