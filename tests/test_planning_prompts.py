@@ -254,7 +254,7 @@ def test_one_stage_planner_response_falls_back_instead_of_launching_a_plan(monke
         "expected_result": "The request is complete",
     }]})}}
     calls = []
-    def fake_chat(messages, tools=None, reasoning=True):
+    def fake_chat(messages, tools=None, reasoning=True, model=None, target_client=None):
         calls.append(messages)
         return response
     monkeypatch.setattr(core, "_client_chat", fake_chat)
