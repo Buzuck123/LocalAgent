@@ -7011,8 +7011,8 @@ class Agent:
                                             int(state.get("plan_revision_count", 0) or 0) + 1,
                                             reasoning=reasoning,
                                             planning_context=_planning_context_snapshot(plan, state, messages),
-                                            planner_model=state.get("planner_model") or "bonsai2.5-27b",
-                                        )
+                                         planner_model=state.get("planner_model") or "bonsai2.5-27b",
+                                     )
                                         decision = {
                                             "decision": "revise_plan",
                                             "reason": "Три пересмотра этапа не привели к результату; построен альтернативный маршрут для оставшейся задачи.",
