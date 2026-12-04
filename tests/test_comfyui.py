@@ -95,6 +95,10 @@ def test_text_to_image_switches_conditioning_and_does_not_mutate_source(
     monkeypatch.setattr(sandbox_module, "sandbox_manager", FakeSandbox())
 
     def fake_request(method, path, *, payload=None, params=None, **kwargs):
+        if method == "GET" and path == "/queue":
+            return FakeResponse(payload={"queue_running": [], "queue_pending": []})
+        if method == "GET" and path == "/queue":
+            return FakeResponse(payload={"queue_running": [], "queue_pending": []})
         if method == "POST" and path == "/prompt":
             uploaded["graph"] = payload["prompt"]
             return FakeResponse(payload={"prompt_id": "job-1"})
@@ -228,3 +232,14 @@ def test_image_tool_result_is_forwarded_as_a_model_attachment():
     assert messages[1]["role"] == "user"
     assert messages[1]["attachments"][0]["kind"] == "image"
     assert messages[1]["attachments"][0]["path"] == "/tmp/generated.png"
+
+
+def test_comfyui_busy_queue_blocks_new_generation(monkeypatch):
+    monkeypatch.setattr(
+        comfyui, "_request",
+        lambda *args, **kwargs: FakeResponse(payload={
+            "queue_running": [["job", "prompt"]], "queue_pending": []
+        }),
+    )
+    with pytest.raises(comfyui.ComfyUIError, match="ComfyUI is busy"):
+        comfyui._ensure_comfyui_idle()
