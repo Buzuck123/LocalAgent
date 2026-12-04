@@ -1,0 +1,32 @@
+{
+  "id": "flux2_klein_4b",
+  "name": "Flux 2 Klein 4B",
+  "description": "Flux 2 Klein 4B GGUF; text-to-image and optional reference-image conditioning.",
+  "workflow_file": "workflow.json",
+  "supports_reference": true,
+  "nodes": {
+    "prompt": "11",
+    "seed": "10",
+    "scheduler": "2",
+    "latent": "6",
+    "guider": "3",
+    "reference_image": "15",
+    "reference_encode": "16",
+    "reference_latent": "17",
+    "output": "13"
+  },
+  "defaults": {
+    "width": 512,
+    "height": 512
+  },
+  "constraints": {
+    "min_dimension": 256,
+    "max_dimension": 1024,
+    "multiple_of": 16,
+    "max_pixels": 500000
+  },
+  "output": {
+    "node": "13",
+    "format": "png"
+  }
+}
