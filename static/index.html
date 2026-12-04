@@ -223,6 +223,7 @@ form#send>button[type=submit]{background:#6688d8;color:#fff;font-weight:650;padd
 <label class="small" style="display:flex;gap:7px;align-items:center;margin:8px 0"><input id="debug-trace" type="checkbox"> Debug Trace</label>
 <label class="small" style="display:flex;gap:7px;align-items:center;margin:8px 0"><input id="debug-thinking" type="checkbox"> Сохранять thinking</label>
 <button id="trace-view" type="button">Просмотр трассировки задачи</button><button id="trace-export" type="button">Экспорт трассировки задачи</button>
+<label class="small" style="display:flex;gap:7px;align-items:center;margin:10px 0">Компактизация контекста: <input id="context-compaction-threshold" type="range" min="50" max="95" step="5" value="80" style="width:120px"><span id="context-compaction-value">80%</span></label>
 <div class="small">Трассировка выключена по умолчанию; секреты фильтруются перед записью.</div><div class="small">По умолчанию доступен только на этом компьютере.</div></aside>
 <section class="main"><header><strong id="title">Выберите диалог</strong><div style="display:flex;align-items:center;gap:12px;min-width:0"><button id="task-sidebar-toggle" type="button" style="display:none">Задачи</button><span id="proxy-status" title="Состояние общего Xray/Privoxy">Интернет: —</span><div id="model-control"><span>Сервер</span><select id="provider-select" title="Основной LLM-сервер"><option value="ollama">Ollama</option><option value="llama_cpp">llama.cpp</option></select><span>Модель</span><select id="model-select" title="Модели активного LLM-провайдера"><option>Загрузка…</option></select><button id="model-refresh" type="button" title="Обновить список моделей">↻</button></div><span id="status"></span></div></header>
 <div id="conversation-feed"><div id="messages"></div>
@@ -251,6 +252,17 @@ async function saveDebugTraceSettings(){
 }
 $('debug-trace').addEventListener('change',saveDebugTraceSettings);
 $('debug-thinking').addEventListener('change',saveDebugTraceSettings);
+async function loadContextCompactionSettings(){
+    try{const d=await api("/api/settings/context-compaction");$("context-compaction-threshold").value=d.threshold_percent;$("context-compaction-value").textContent=d.threshold_percent+"%";}
+    catch(e){$("status").textContent="Настройка компактизации недоступна: "+e.message;}
+}
+async function saveContextCompactionSettings(){
+    const value=Number($("context-compaction-threshold").value);$("context-compaction-value").textContent=value+"%";
+    try{await api("/api/settings/context-compaction",{method:"PUT",body:JSON.stringify({threshold_percent:value})});}
+    catch(e){alert("Не удалось сохранить порог компактизации: "+e.message);await loadContextCompactionSettings();}
+}
+$("context-compaction-threshold").addEventListener("change",saveContextCompactionSettings);
+loadContextCompactionSettings();
 async function getSelectedTaskTrace(){const ts=await api('/api/tasks'+(current?'?conversation_id='+encodeURIComponent(current):''));const task=ts.find(t=>['running','queued','paused','interrupted','cancelling','completed','failed'].includes(t.status));if(!task)throw Error('В этом диалоге нет задачи');return {task,data:await api('/api/tasks/'+encodeURIComponent(task.id)+'/trace')}}
 $('trace-view').addEventListener('click',async()=>{try{const {data}=await getSelectedTaskTrace();$('trace-content').textContent=JSON.stringify(data,null,2);$('trace-dialog').showModal()}catch(e){alert('Не удалось открыть трассировку: '+e.message)}});
 $('trace-close').addEventListener('click',()=>$('trace-dialog').close());
