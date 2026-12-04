@@ -373,10 +373,6 @@ class LlamaCppClient:
             self._recover_after_timeout()
             selected = model or db.get_app_setting("selected_llama_cpp_model", self.model)
             model_messages = self._safe_messages(messages, selected)
-            if tools:
-                payload["tools"] = tools
-                payload["tool_choice"] = "auto"
-
             task_id = _current_task_id()
             from .core import _CURRENT_MODEL_CONTEXT
             context_limit = _CURRENT_MODEL_CONTEXT.get() or settings.llama_cpp_context
@@ -401,6 +397,10 @@ class LlamaCppClient:
                 "max_tokens": max_output_tokens,
                 "stream_options": {"include_usage": True},
             }
+            if tools:
+                payload["tools"] = tools
+                payload["tool_choice"] = "auto"
+
             db.record_debug_trace(task_id, "llm_request", {
                 "model": selected,
                 "reasoning_requested": bool(reasoning),
