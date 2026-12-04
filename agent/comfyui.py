@@ -122,8 +122,10 @@ def _ensure_comfyui_idle() -> None:
         raise ComfyUIError("Cannot verify the ComfyUI queue state") from exc
     if not isinstance(queue, dict):
         raise ComfyUIError("ComfyUI returned an invalid queue status")
-    running = queue.get("queue_running") if isinstance(queue.get("queue_running"), list) else []
-    pending = queue.get("queue_pending") if isinstance(queue.get("queue_pending"), list) else []
+    running = queue.get("queue_running")
+    pending = queue.get("queue_pending")
+    if not isinstance(running, list) or not isinstance(pending, list):
+        raise ComfyUIError("ComfyUI returned an incomplete queue status")
     if running or pending:
         raise ComfyUIError(
             f"ComfyUI is busy (running={len(running)}, pending={len(pending)}); "
@@ -167,8 +169,13 @@ def _extract_output(record: dict, output_node: str) -> tuple[bytes, str]:
     filename = image_info.get("filename")
     subfolder = image_info.get("subfolder", "")
     image_type = image_info.get("type", "output")
-    if not isinstance(filename, str) or Path(filename).name != filename:
+    if not isinstance(filename, str) or Path(filename).name != filename or "/" in filename or "\\\\" in filename:
         raise ComfyUIError("ComfyUI returned an unsafe output filename")
+    if (not isinstance(subfolder, str) or Path(subfolder).is_absolute()
+            or ".." in Path(subfolder).parts or "\\\\" in subfolder):
+        raise ComfyUIError("ComfyUI returned an unsafe output subfolder")
+    if image_type != "output":
+        raise ComfyUIError("The configured workflow must return an output image")
     response = _request(
         "GET", "/view",
         params={"filename": filename, "subfolder": subfolder, "type": image_type},
@@ -237,13 +244,10 @@ def generate_image(
             )
             uploaded_name = _upload_reference(reference_copy)
             graph[str(nodes["reference_image"])]["inputs"]["image"] = uploaded_name
-        else:
-            if not manifest.get("supports_reference"):
-                pass
-            else:
-                graph[str(nodes["guider"])]["inputs"]["positive"] = [str(nodes["prompt"]), 0]
-                for optional_key in ("reference_image", "reference_encode", "reference_latent"):
-                    graph.pop(str(nodes[optional_key]), None)
+        elif manifest.get("supports_reference"):
+            graph[str(nodes["guider"])]["inputs"]["positive"] = [str(nodes["prompt"]), 0]
+            for optional_key in ("reference_image", "reference_encode", "reference_latent"):
+                graph.pop(str(nodes[optional_key]), None)
 
         queued = _request("POST", "/prompt", payload={"prompt": graph}, timeout=60).json()
         prompt_id = queued.get("prompt_id") if isinstance(queued, dict) else None
