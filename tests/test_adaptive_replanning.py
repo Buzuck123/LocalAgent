@@ -164,7 +164,7 @@ def test_agent_replans_after_four_unsuccessful_step_reviews(tmp_path, monkeypatc
                 return {"message": {"content": json.dumps({
                     "task_prompt": "Попробуй выполнить текущий подход и сообщи фактический результат."
                 }, ensure_ascii=False)}}
-            if "Review the current LocalAgent plan step" in system:
+            if "You are the PROJECT PLANNER and REVIEWER" in system:
                 self.reviews += 1
                 payload = json.loads(messages[1]["content"])
                 if payload.get("revision_required"):
@@ -195,7 +195,7 @@ def test_agent_replans_after_four_unsuccessful_step_reviews(tmp_path, monkeypatc
             for item in messages
             if isinstance(item, dict) and item.get("role") == "system"
         )
-        if "Review the current LocalAgent plan step" in system:
+        if "You are the PROJECT PLANNER and REVIEWER" in system:
             return fake.chat(messages, tools=tools)
         return original_client_chat(messages, tools, reasoning=reasoning, model=model)
 
@@ -429,7 +429,7 @@ def test_agent_replans_after_three_tool_errors(tmp_path, monkeypatch):
                     }, ensure_ascii=False)
                 }}
 
-            if "Review the current LocalAgent plan step" in system:
+            if "You are the PROJECT PLANNER and REVIEWER" in system:
                 payload = json.loads(messages[1]["content"])
 
                 if payload.get("revision_required"):
