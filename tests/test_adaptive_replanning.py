@@ -420,6 +420,12 @@ def test_agent_replans_after_three_tool_errors(tmp_path, monkeypatch):
         def chat(self, messages, tools=None):
             system = "\n".join(str(m.get("content", "")) for m in messages if isinstance(m, dict) and m.get("role") == "system")
 
+            if "You are Context Builder for LocalAgent" in system:
+                return {"message": {
+                    "role": "assistant",
+                    "content": "Контекст проекта для текущего этапа отсутствует; используй критерии этапа и проверь рабочие файлы.",
+                }}
+
             if "Create a concise execution plan" in system:
                 return {"message": {
                     "content": json.dumps(initial_plan, ensure_ascii=False)
