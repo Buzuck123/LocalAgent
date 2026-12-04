@@ -6941,7 +6941,7 @@ class Agent:
                                         revision_number, reasoning=reasoning,
                                         planning_context=_planning_context_snapshot(plan, state, messages),
                                         planner_model=state.get("planner_model") or "bonsai2.5-27b",
-                                        )
+                                    )
                                     decision = {
                                         "decision": "revise_plan",
                                         "reason": (
@@ -7012,7 +7012,7 @@ class Agent:
                                             reasoning=reasoning,
                                             planning_context=_planning_context_snapshot(plan, state, messages),
                                             planner_model=state.get("planner_model") or "bonsai2.5-27b",
-                                     )
+                                        )
                                         decision = {
                                             "decision": "revise_plan",
                                             "reason": "Три пересмотра этапа не привели к результату; построен альтернативный маршрут для оставшейся задачи.",
@@ -7254,7 +7254,7 @@ class Agent:
                                         revision_count + 1, reasoning=reasoning,
                                         planning_context=_planning_context_snapshot(plan, state, messages),
                                         planner_model=state.get("planner_model") or "bonsai2.5-27b",
-                                        )
+                                    )
                                     decision = dict(decision)
                                     decision["plan_update"] = {"steps": alternative_steps}
                                     decision["reason"] = (
