@@ -62,7 +62,9 @@ def test_resume_continues_from_saved_in_progress_step(tmp_path, monkeypatch):
         ],
     )
 
-    first_file = workspace / "first.txt"
+    project_root = workspace / "work" / task["id"]
+    project_root.mkdir(parents=True)
+    first_file = project_root / "first.txt"
     first_file.write_text("FIRST", encoding="utf-8")
 
     set_step_status(
@@ -152,7 +154,10 @@ def test_resume_continues_from_saved_in_progress_step(tmp_path, monkeypatch):
     def fake_dispatch(name, args, **kwargs):
         dispatched.append((name, dict(args)))
         assert name == "terminal"
-        result = subprocess.run(["bash", "-lc", args["command"]], cwd=workspace,
+        # The real sandbox maps /host-workspace/work/<task-id> to this
+        # task-scoped directory. Execute the command body there in the test.
+        command = args["command"].rsplit(" && ", 1)[-1]
+        result = subprocess.run(["bash", "-lc", command], cwd=project_root,
                                 capture_output=True, text=True, check=False)
         return {"command": args["command"], "stdout": result.stdout, "stderr": result.stderr,
                 "exit_code": result.returncode, "timed_out": False}
@@ -176,7 +181,7 @@ def test_resume_continues_from_saved_in_progress_step(tmp_path, monkeypatch):
 
     # Содержимое обоих файлов соответствует ожидаемому результату.
     assert first_file.read_text(encoding="utf-8") == "FIRST"
-    assert (workspace / "second.txt").read_text(encoding="utf-8") == "SECOND"
+    assert (project_root / "second.txt").read_text(encoding="utf-8") == "SECOND"
 
     # План и задача завершены, подтверждения сохранены.
     assert recovered_task["status"] == "completed"
