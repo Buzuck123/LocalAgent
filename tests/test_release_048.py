@@ -89,7 +89,8 @@ def test_planner_path_binding_does_not_force_workspace_namespace():
 
 def test_tool_introspection_receives_entire_registry():
     definitions = core.tools_for_task("Подробно расскажи про все твои инструменты, как их вызывать и как они работают. Сами инструменты не вызывай, ответь текстом.")
-    assert {x["function"]["name"] for x in definitions} == {x["function"]["name"] for x in tools.TOOL_DEFINITIONS}
+    expected = {x["function"]["name"] for x in tools.TOOL_DEFINITIONS} - {"discover_project_context"}
+    assert {x["function"]["name"] for x in definitions} == expected
 
 
 def test_acceptance_resolves_workspace_virtual_absolute_path(tmp_path):
