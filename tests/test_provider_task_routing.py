@@ -182,3 +182,50 @@ def test_update_agent_model_settings_rejects_models_outside_active_provider(monk
         ))
 
     assert exc.value.status_code == 400
+
+
+
+def test_new_task_pins_selected_planner_and_executor_models(monkeypatch):
+    class FakeClient:
+        def models(self):
+            return {
+                "selected_model": "direct-model",
+                "models": [
+                    {"name": "direct-model"},
+                    {"name": "planner-model"},
+                    {"name": "executor-model"},
+                ],
+            }
+
+        def model_profile(self, model):
+            return {"num_ctx": 32768, "runtime_context_limit": 32768, "num_predict": None}
+
+    class FakeThread:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def start(self):
+            pass
+
+    saved = {}
+    values = {
+        "selected_ollama_model": "direct-model",
+        "planner_model_ollama": "planner-model",
+        "executor_model_ollama": "executor-model",
+    }
+    monkeypatch.setattr(core, "active_llm_provider", "ollama")
+    monkeypatch.setattr(core, "client", FakeClient())
+    monkeypatch.setattr(core.db, "get_conversation", lambda cid: {"id": cid})
+    monkeypatch.setattr(core.db, "list_tasks", lambda cid: [])
+    monkeypatch.setattr(core.db, "create_task", lambda *args, **kwargs: {"id": "new-task"})
+    monkeypatch.setattr(core.db, "get_app_setting", lambda key, default=None: values.get(key, default))
+    monkeypatch.setattr(core.db, "update_task", lambda task_id, **kwargs: saved.update(kwargs))
+    monkeypatch.setattr(core.threading, "Thread", FakeThread)
+
+    result = core.Agent().submit("conversation", "Сделай многоэтапный проект")
+
+    checkpoint = json.loads(saved["checkpoint_json"])
+    assert result["id"] == "new-task"
+    assert checkpoint["model"] == "direct-model"
+    assert checkpoint["planner_model"] == "planner-model"
+    assert checkpoint["executor_model"] == "executor-model"
