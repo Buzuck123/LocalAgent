@@ -435,6 +435,7 @@ class LlamaCppClient:
                 "eval_count": 0, "prompt_eval_count": 0,
                 "current_prompt_tokens": estimated_prompt_tokens,
                 "context_used_tokens": estimated_prompt_tokens, "num_ctx": int(context_limit),
+                "num_predict": max_output_tokens,
                 "model": selected, "started_at": time.time(),
                 "request_id": request_id,
             }
