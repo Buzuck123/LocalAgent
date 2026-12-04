@@ -657,7 +657,7 @@ async function loadTasks(){
     // formats on every polling cycle.
     await loadActivity(active||null);
     const signature=JSON.stringify(ts.map(t=>({
-        id:t.id,status:t.status,activity:t.activity,error:t.error,result:t.result,
+        id:t.id,status:t.status,project_name:t.project_name,activity:t.activity,error:t.error,result:t.result,
         pause_report:t.pause_report,updated_at:t.updated_at
     })));
     if(signature===taskListSignature)return;
@@ -668,6 +668,7 @@ async function loadTasks(){
     for(const t of manageableTasks){
         let d=document.createElement('div');d.className='task '+t.status;
         let title=document.createElement('div');title.className='task-title';title.textContent=({running:'Выполняется',queued:'В очереди',paused:'Приостановлена',failed:'Ошибка',interrupted:'Прервана',cancelling:'Отменяется'})[t.status]||t.status;d.append(title);
+        if(t.project_name){let project=document.createElement('div');project.className='task-activity';project.style.fontWeight='600';project.style.color='#526078';project.textContent='Проект: '+t.project_name;d.append(project)}
         let activity=document.createElement('div');activity.className='task-activity';activity.textContent=t.activity||'Задача без описания';d.append(activity);
         const taskActions = t.status==='interrupted'
             ? [['resume','Возобновить'],['cancel','Отмена']]
