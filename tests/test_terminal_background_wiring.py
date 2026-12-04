@@ -204,7 +204,7 @@ def test_background_terminal_disables_interactive_git_pager():
     assert runtime.command.endswith("git log --oneline")
 
 
-def test_internal_terminal_execution_disables_interactive_git_pager():
+def test_internal_terminal_execution_disables_interactive_git_pager(monkeypatch):
     from agent.sandbox_manager import SandboxManager
 
     class Runtime:
@@ -219,6 +219,8 @@ def test_internal_terminal_execution_disables_interactive_git_pager():
     manager.get_runtime = lambda conversation_id: runtime
     manager.ensure_session_idle = lambda conversation_id: None
     manager._ensure_network_proxy = lambda runtime, command: None
+    monkeypatch.setattr("agent.sandbox_manager.db.update_sandbox_status", lambda *args, **kwargs: None)
+    monkeypatch.setattr("agent.sandbox_manager.db.get_sandbox", lambda *args, **kwargs: {})
 
     result = manager.execute("conversation", "git log --oneline")
 
