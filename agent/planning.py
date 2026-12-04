@@ -96,6 +96,14 @@ def verify_acceptance_check(
             command = result.get("command")
         if not isinstance(command, str):
             return None
+        # LocalAgent prefixes task-scoped terminal commands with a controller-owned
+        # directory change. Strip only that exact prefix before matching the
+        # deterministic acceptance command; otherwise valid receipts from /work
+        # are mistaken for an unrelated "cd" command.
+        if task_id:
+            task_prefix = f"cd /host-workspace/work/{task_id} && "
+            if command.startswith(task_prefix):
+                command = command[len(task_prefix):]
         try:
             parts = shlex.split(command)
         except ValueError:
