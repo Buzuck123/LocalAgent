@@ -34,7 +34,10 @@ def load_workflow(workflow_id: str = "flux2_klein_4b") -> tuple[dict, dict]:
     safe_root = root.resolve()
     if WORKFLOW_ROOT.resolve() not in safe_root.parents:
         raise WorkflowError("Workflow directory escapes the registry")
-    manifest = _read_json(safe_root / "manifest.json")
+    manifest_path = safe_root / "manifest.json"
+    if manifest_path.is_symlink() or not manifest_path.is_file():
+        raise WorkflowError("Workflow manifest is missing or unsafe")
+    manifest = _read_json(manifest_path)
     workflow_name = manifest.get("workflow_file", "workflow.json")
     if not isinstance(workflow_name, str) or Path(workflow_name).name != workflow_name:
         raise WorkflowError("Invalid workflow_file in manifest")
@@ -45,9 +48,12 @@ def load_workflow(workflow_id: str = "flux2_klein_4b") -> tuple[dict, dict]:
     required_nodes = manifest.get("nodes")
     if not isinstance(required_nodes, dict):
         raise WorkflowError("Workflow manifest must define node mappings")
-    for key in ("prompt", "seed", "scheduler", "latent", "guider", "output"):
+    required_keys = ["prompt", "seed", "scheduler", "latent", "guider", "output"]
+    if manifest.get("supports_reference"):
+        required_keys.extend(["reference_image", "reference_encode", "reference_latent"])
+    for key in required_keys:
         node_id = str(required_nodes.get(key, ""))
-        if node_id not in graph or not isinstance(graph[node_id].get("inputs"), dict):
+        if node_id not in graph or not isinstance(graph[node_id], dict) or not isinstance(graph[node_id].get("inputs"), dict):
             raise WorkflowError(f"Workflow is missing mapped node: {key}")
     if not isinstance(manifest.get("constraints"), dict):
         raise WorkflowError("Workflow manifest has no constraints")
