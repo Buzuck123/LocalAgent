@@ -186,8 +186,11 @@ def test_sqlite_resume_uses_saved_tool_result_without_reexecution(
         def chat(self, messages, tools):
             chat_inputs.append(messages)
             assert any(
-                message.get("role") == "tool"
-                and json.loads(message["content"]) == tool_result
+                message.get("role") == "assistant"
+                and message.get("content", "").startswith(
+                    "Earlier checkpoint result from a retired internal tool interface:\\n"
+                )
+                and json.loads(message["content"].split("\\n", 1)[1]) == tool_result
                 for message in messages
             )
             return {
@@ -444,14 +447,15 @@ def test_tool_running_recovers_completed_write_from_journal(
             chat_inputs.append(messages)
 
             recovered_messages = [
-                message
-                for message in messages
-                if message.get("role") == "tool"
-                and message.get("tool_name") == "write_file"
+                message for message in messages
+                if message.get("role") == "assistant"
+                and message.get("content", "").startswith(
+                    "Earlier checkpoint result from a retired internal tool interface:\\n"
+                )
             ]
             assert len(recovered_messages) == 1
 
-            content = json.loads(recovered_messages[0]["content"])
+            content = json.loads(recovered_messages[0]["content"].split("\\n", 1)[1])
             assert content == {"ok": True, "result": actual_result}
 
             return {
