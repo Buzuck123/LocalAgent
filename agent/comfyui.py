@@ -48,6 +48,17 @@ def _request(method: str, path: str, *, payload=None, params=None, files=None, t
         raise ComfyUIError(f"ComfyUI request failed ({path}): {exc} {detail}".strip()) from exc
 
 
+def _managed_attachment_root() -> Path:
+    from .attachments import ATTACHMENT_ROOT
+
+    if ATTACHMENT_ROOT.is_symlink():
+        raise ComfyUIError("Attachment root cannot be a symbolic link")
+    ATTACHMENT_ROOT.mkdir(parents=True, exist_ok=True)
+    root = ATTACHMENT_ROOT.resolve()
+    root.relative_to(settings.database_path.parent.resolve())
+    return root
+
+
 def _upload_reference(path: Path) -> str:
     if path.stat().st_size <= 0 or path.stat().st_size > MAX_REFERENCE_BYTES:
         raise ValueError("Reference image must be non-empty and no larger than 12 MB")
@@ -190,14 +201,15 @@ def generate_image(
         if reference_image:
             if not manifest.get("supports_reference"):
                 raise ValueError(f"Workflow {workflow_id} does not support reference images")
-            from .attachments import ATTACHMENT_ROOT
             from .sandbox_manager import sandbox_manager
-            import mimetypes
 
+            attachment_root = _managed_attachment_root()
             suffix = Path(reference_image).suffix.lower()
             if suffix not in {".png", ".jpg", ".jpeg", ".webp", ".gif"}:
                 raise ValueError("reference_image must point to a PNG, JPEG, WEBP, or GIF in the conversation container")
-            temp_root = ATTACHMENT_ROOT / "comfyui_reference"
+            temp_root = attachment_root / "comfyui_reference"
+            if temp_root.is_symlink():
+                raise ComfyUIError("Reference staging directory cannot be a symbolic link")
             temp_root.mkdir(parents=True, exist_ok=True)
             reference_copy = temp_root / (uuid.uuid4().hex + suffix)
             sandbox_manager.download_file(
@@ -225,13 +237,8 @@ def generate_image(
         _PENDING_PROMPT_ID = None
         raw, _ = _extract_output(record, str(nodes["output"]))
 
-        from .attachments import ATTACHMENT_ROOT
         from .sandbox_manager import sandbox_manager
-        if ATTACHMENT_ROOT.is_symlink():
-            raise ComfyUIError("Attachment root cannot be a symbolic link")
-        ATTACHMENT_ROOT.mkdir(parents=True, exist_ok=True)
-        safe_root = ATTACHMENT_ROOT.resolve()
-        safe_root.relative_to(settings.database_path.parent.resolve())
+        safe_root = _managed_attachment_root()
         output_root = safe_root / "generated_images"
         if output_root.is_symlink():
             raise ComfyUIError("Generated-image directory cannot be a symbolic link")
