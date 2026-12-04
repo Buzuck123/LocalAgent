@@ -280,7 +280,7 @@ def _sanitize_messages_for_ollama(messages: list[dict], tool_definitions=None) -
                     message["content"] = "Legacy terminal control result omitted; continue with the current terminal interface."
             if name not in active_names:
                 legacy_content = (
-                    "Earlier checkpoint result from a retired internal tool interface:\\n"
+                    "Earlier checkpoint result from a retired internal tool interface:\n"
                     + str(message.get("content") or "")
                 )
                 # A retired tool receipt can immediately follow an assistant
@@ -294,7 +294,7 @@ def _sanitize_messages_for_ollama(messages: list[dict], tool_definitions=None) -
                     and isinstance(sanitized[-1].get("tool_calls"), list)
                 ):
                     previous_content = str(sanitized[-1].get("content") or "").strip()
-                    sanitized[-1]["content"] = "\\n\\n".join(
+                    sanitized[-1]["content"] = "\n\n".join(
                         part for part in (previous_content, legacy_content) if part
                     )
                     continue
