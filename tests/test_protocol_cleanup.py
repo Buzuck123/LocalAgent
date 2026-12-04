@@ -11,6 +11,7 @@ def test_model_tool_catalog_contains_no_legacy_or_self_test_tools():
     assert names == {
         "get_tool_result", "terminal",
         "publish_file", "load_file_for_model", "ask_model",
+        "discover_project_context",
     }
     assert not names.intersection({"read_output_file", "run_python", "self_test_tools"})
 
