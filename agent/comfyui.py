@@ -17,6 +17,7 @@ from .config import settings
 from .workflow_registry import load_workflow, validate_dimensions
 
 _GENERATION_LOCK = threading.Lock()
+_PENDING_PROMPT_ID: str | None = None
 _HTTP = requests.Session()
 _HTTP.trust_env = False
 MAX_REFERENCE_BYTES = 12 * 1024 * 1024
@@ -70,6 +71,35 @@ def _upload_reference(path: Path) -> str:
     if not isinstance(name, str) or not name:
         raise ComfyUIError("ComfyUI did not return the uploaded reference filename")
     return name
+
+
+def _ensure_no_previous_generation() -> None:
+    """Do not submit another job while a timed-out ComfyUI job may still run."""
+    global _PENDING_PROMPT_ID
+    if not _PENDING_PROMPT_ID:
+        return
+    response = _request(
+        "GET", "/history/" + quote(_PENDING_PROMPT_ID, safe=""), timeout=15,
+    )
+    try:
+        history = response.json()
+    except ValueError as exc:
+        raise ComfyUIError("Cannot verify the previous ComfyUI generation state") from exc
+    record = history.get(_PENDING_PROMPT_ID) if isinstance(history, dict) else None
+    if not isinstance(record, dict):
+        raise ComfyUIError(
+            f"Previous ComfyUI generation {_PENDING_PROMPT_ID} has no final history record; "
+            "refusing to start a concurrent generation."
+        )
+    status = record.get("status") if isinstance(record.get("status"), dict) else {}
+    status_text = str(status.get("status_str", "")).lower()
+    if status.get("completed") is True or status_text in {"success", "completed", "error", "failed"}:
+        _PENDING_PROMPT_ID = None
+        return
+    raise ComfyUIError(
+        f"Previous ComfyUI generation {_PENDING_PROMPT_ID} is still running; "
+        "wait for it to finish before starting another."
+    )
 
 
 def _wait_for_history(prompt_id: str, timeout: int) -> dict:
@@ -144,6 +174,7 @@ def generate_image(
         raise ComfyUIError("Another image generation is already running; wait for it to finish.")
     reference_copy = None
     try:
+        _ensure_no_previous_generation()
         graph, manifest = load_workflow(workflow_id)
         width, height = validate_dimensions(width, height, manifest)
         nodes = manifest["nodes"]
@@ -188,7 +219,10 @@ def generate_image(
         if not isinstance(prompt_id, str) or not prompt_id:
             errors = queued.get("node_errors") if isinstance(queued, dict) else None
             raise ComfyUIError(f"ComfyUI rejected the workflow: {str(errors or queued)[:2000]}")
+        global _PENDING_PROMPT_ID
+        _PENDING_PROMPT_ID = prompt_id
         record = _wait_for_history(prompt_id, settings.comfyui_generation_timeout)
+        _PENDING_PROMPT_ID = None
         raw, _ = _extract_output(record, str(nodes["output"]))
 
         from .attachments import ATTACHMENT_ROOT
