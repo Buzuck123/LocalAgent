@@ -5926,9 +5926,8 @@ class Agent:
                     )
                     state["executor_stage_id"] = stage_id
                     state["messages"] = messages
-                    state["phase"] = "loop"
-                    state["pending_calls"] = []
-                    state["next_tool_index"] = 0
+                    # Keep the saved phase and pending-call cursor intact: this
+                    # initialization can run before replaying a checkpointed tool.
                     state["activity"] = f"Исполнитель начинает этап: {active_stage_for_context.get('description', '')}"
                     save_checkpoint(state)
 
