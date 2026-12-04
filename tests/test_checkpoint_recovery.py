@@ -167,7 +167,7 @@ def test_pending_tool_resumes_and_continues(monkeypatch):
     agent = make_agent()
     agent._run_task(task["id"], core.TaskControl())
 
-    assert len(dispatched) == 1
+    assert len(dispatched) == 1, updates
     assert dispatched[0][0] == "terminal"
     assert dispatched[0][1] == {"command": "printf test > result.txt"}
     assert len(chat_calls) == 1
@@ -293,7 +293,7 @@ def test_legacy_checkpoint_without_tool_calls_resumes(monkeypatch):
     agent = make_agent()
     agent._run_task(task["id"], core.TaskControl())
 
-    assert any(u.get("status") == "completed" for u in updates)
+    assert any(u.get("status") == "completed" for u in updates), updates
     assert sum(m["role"] == "user" for m in history) == 1
     assert any(
         u.get("result") == "Продолжено без повторного запроса."
@@ -357,7 +357,7 @@ def test_checkpoint_resume_does_not_duplicate_user_message(monkeypatch):
     agent._run_task(task["id"], core.TaskControl())
 
     assert sum(m["role"] == "user" for m in history) == 1
-    assert any(u.get("status") == "completed" for u in updates)
+    assert any(u.get("status") == "completed" for u in updates), updates
 
 
 def test_journal_running_operation_is_not_repeated(monkeypatch):
@@ -579,7 +579,7 @@ def test_completed_journal_operation_resumes_without_dispatch(monkeypatch):
     make_agent()._run_task(task["id"], core.TaskControl())
 
     assert dispatched == []
-    assert chat_messages, "Агент должен продолжить работу после восстановления"
+    assert chat_messages, f"Агент должен продолжить работу после восстановления; updates={updates}"
     tool_messages = [
         message for message in chat_messages[0]
         if message.get("role") == "tool"
