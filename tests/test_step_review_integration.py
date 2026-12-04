@@ -55,7 +55,7 @@ def test_model_reviews_step_result_before_task_completes(tmp_path, monkeypatch):
             if len(self.calls) == 1:
                 assert tools is None
                 return {"message": {"content": json.dumps(plan_response, ensure_ascii=False)}}
-            if tools is None:
+            if messages and messages[0].get("content") == core.STEP_REVIEW_SYSTEM_PROMPT:
                 return {"message": {"content": json.dumps(review_response, ensure_ascii=False)}}
             return {"message": {"role": "assistant", "content": "Вывод: задача решается таким способом."}}
 
@@ -80,7 +80,7 @@ def test_model_reviews_step_result_before_task_completes(tmp_path, monkeypatch):
         index for index, (messages, _tools) in enumerate(fake_client.calls)
         if any(
             message.get("role") == "system"
-            and "Review the current LocalAgent plan step" in str(message.get("content", ""))
+            and core.STEP_REVIEW_SYSTEM_PROMPT in str(message.get("content", ""))
             for message in messages
         )
     ]
@@ -136,7 +136,7 @@ def test_plan_revision_preserves_completed_progress(tmp_path, monkeypatch):
                 return {"message": {"content": json.dumps({
                     "task_prompt": "Выполни текущий этап и оцени результат."
                 }, ensure_ascii=False)}}
-            if "Review the current LocalAgent plan step" in system:
+            if core.STEP_REVIEW_SYSTEM_PROMPT in system:
                 self.review_index += 1
                 if self.review_index == 1:
                     decision = {
