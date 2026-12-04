@@ -5717,6 +5717,10 @@ class Agent:
                         save_checkpoint(state)
                         db.update_task(task_id, status="paused", result=reason, error=None)
                         return False
+                # Keep the plan's own lifecycle in sync with the task lifecycle.
+                # A completed task must not retain an in_progress plan in its checkpoint.
+                plan["status"] = "completed"
+                state["plan"] = plan
                 answer = answer.strip() if isinstance(answer, str) else ""
                 if not answer:
                     retry_count = int(state.get("final_answer_retry_count", 0) or 0)
