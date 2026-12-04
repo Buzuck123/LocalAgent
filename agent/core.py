@@ -71,7 +71,7 @@ COMPUTER
 - The shell state and container filesystem persist between calls in this conversation. The working directory starts at `/workspace`.
 - The container is already prepared. You run as root INSIDE the container: install additional OS/Python packages with `apt`/`pip` when genuinely needed. This is not host root access; do not try to control Podman or inspect the host.
 - `/workspace` is the container's writable working area. `/host-workspace` is a read-write mount of the host's shared workspace; changes there persist outside the container. Do not assume the whole host filesystem is mounted.
-- For a software/programming project, all project source, tests, build files, and project documentation must live under the task's dedicated `/host-workspace/work/<task-id>/` project root. Initialize/use Git only inside that exact project root; never run `git init`, `git add`, `git clean`, or reset at `/workspace`, `/host-workspace`, the user's home, or a parent/shared directory. Keep unrelated user files and other projects outside this repo. Use the same project root for all stages of that task.
+- For a software/programming project, use only the PROJECT ROOT explicitly supplied by the controller for this task. In Planner–Executor mode it is normally a persistent project directory under `/host-workspace/projects/<project-id>/`; legacy tasks may use `/host-workspace/work/<task-id>/`. Never infer the root from this generic prompt and never switch between roots. Keep source, tests, build files, documentation, and Git metadata inside the supplied root. Never run `git init`, `git add`, `git clean`, or reset at `/workspace`, `/host-workspace`, the user's home, or a parent/shared directory.
 - Network access is routed through the configured container proxy. Proxy environment variables are already set; do not spend calls discovering or configuring the proxy.
 
 WEB SEARCH AND BROWSER
@@ -2511,6 +2511,30 @@ Rules:
 - question means reasonable alternatives and a meaningfully revised route have been exhausted. Explain the obstacle and ask the user one specific question. The controller pauses the task in the `question` step state.
 - Never claim an action occurred unless evidence shows it.
 """
+
+
+def _project_display_name(plan: dict | None, user_message: str) -> str:
+    """Create a concise, readable label from the Planner's normalized project goal."""
+    source = ""
+    if isinstance(plan, dict):
+        source = str(plan.get("goal") or plan.get("title") or "").strip()
+    if not source:
+        source = str(user_message or "").strip()
+    source = re.sub(r"\\s+", " ", source)
+    source = re.sub(r"^[\\s:;,.—–-]+", "", source)
+    source = re.sub(r"[.!?;:]+$", "", source).strip()
+    if not source:
+        return "Новый проект"
+    # Avoid labels that begin with conversational boilerplate.
+    source = re.sub(
+        r"^(?:пожалуйста,?\\s+)?(?:создай|создать|разработай|разработать|сделай|сделать|напиши|написать|построй|построить)\\s+",
+        "", source, flags=re.IGNORECASE,
+    )
+    source = source[:1].upper() + source[1:]
+    if len(source) > 68:
+        shortened = source[:68].rsplit(" ", 1)[0].rstrip(" ,;:-")
+        source = (shortened or source[:68]).rstrip() + "…"
+    return source or "Новый проект"
 
 
 def _task_project_root(task_id: str) -> str:
@@ -5540,7 +5564,7 @@ class Agent:
                             project_id = str(uuid.uuid4())
                             project_root = f"/host-workspace/projects/{project_id}"
                             db.create_project(
-                                name=str(task.get("user_message") or "LocalAgent Project")[:100],
+                                name=_project_display_name(plan, task.get("user_message") or ""),
                                 root_path=str(Path(settings.workspace_path) / "work" / "projects" / project_id),
                                 container_root=project_root, project_id=project_id,
                             )
