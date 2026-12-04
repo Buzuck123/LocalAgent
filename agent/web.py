@@ -51,6 +51,10 @@ class DebugTraceSettings(BaseModel):
 class ContextCompactionSettings(BaseModel):
     threshold_percent: int = Field(ge=50, le=95)
 
+class ProjectCleanupRequest(BaseModel):
+    confirm: bool = False
+    older_than_days: int = Field(default=30, ge=30, le=3650)
+
 @app.on_event("startup")
 def startup():
     initialize()
@@ -424,6 +428,23 @@ def task_operation_detail(tid: str, operation_id: str):
     }
 
 
+@app.get("/api/projects")
+def projects():
+    return db.list_projects()
+
+
+@app.post("/api/projects/cleanup")
+def cleanup_projects(payload: ProjectCleanupRequest):
+    # First call is always a dry run. Deletion requires explicit confirm=true.
+    try:
+        return db.cleanup_orphaned_project_directories(
+            older_than_days=payload.older_than_days,
+            dry_run=not payload.confirm,
+        )
+    except (OSError, ValueError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 @app.get("/api/tasks")
 def tasks(conversation_id: str | None = None):
     result = []
@@ -436,6 +457,8 @@ def tasks(conversation_id: str | None = None):
         if not isinstance(checkpoint, dict):
             checkpoint = {}
         item["activity"] = checkpoint.get("activity") or _fallback_activity(item)
+        project = db.get_project(str(item.get("project_id"))) if item.get("project_id") else None
+        item["project_name"] = project.get("name") if project else None
         item["reasoning"] = bool(checkpoint.get("reasoning", True))
         clarification = checkpoint.get("clarification")
         item["awaiting_clarification"] = bool(
