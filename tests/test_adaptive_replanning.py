@@ -167,9 +167,6 @@ def test_agent_replans_after_four_unsuccessful_step_reviews(tmp_path, monkeypatc
             if "You are the PROJECT PLANNER and REVIEWER" in system:
                 self.reviews += 1
                 payload = json.loads(messages[1]["content"])
-                if payload.get("revision_required"):
-                    self.saw_forced_revision = True
-                    return {"message": {"content": json.dumps(revised_plan, ensure_ascii=False)}}
                 if str(payload.get("current_step", {}).get("id", "")).startswith("adaptive_1_step_"):
                     return {"message": {"content": json.dumps({
                         "decision": "complete_step",
@@ -177,6 +174,9 @@ def test_agent_replans_after_four_unsuccessful_step_reviews(tmp_path, monkeypatc
                         "verification": "Альтернативный результат подтверждён",
                         "final_answer": "Задача завершена после перепланирования.",
                     }, ensure_ascii=False)}}
+                if payload.get("revision_required"):
+                    self.saw_forced_revision = True
+                    return {"message": {"content": json.dumps(revised_plan, ensure_ascii=False)}}
                 return {"message": {"content": json.dumps({
                     "decision": "continue_step",
                     "reason": "Первоначальный подход не дал результата",
