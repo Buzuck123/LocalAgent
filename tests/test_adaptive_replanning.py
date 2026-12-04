@@ -187,13 +187,23 @@ def test_agent_replans_after_four_unsuccessful_step_reviews(tmp_path, monkeypatc
 
     fake = FakeClient()
     monkeypatch.setattr(core, "client", fake)
+    original_client_chat = core._client_chat
+
+    def fake_planner_chat(messages, tools=None, reasoning=True, model=None):
+        system = "\\n".join(
+            str(item.get("content", ""))
+            for item in messages
+            if isinstance(item, dict) and item.get("role") == "system"
+        )
+        if "Review the current LocalAgent plan step" in system:
+            return fake.chat(messages, tools=tools)
+        return original_client_chat(messages, tools, reasoning=reasoning, model=model)
+
+    monkeypatch.setattr(core, "_client_chat", fake_planner_chat)
     core.Agent()._run_task(task["id"], core.TaskControl())
 
     saved = core.db.get_task(task["id"])
     checkpoint = json.loads(saved["checkpoint_json"])
-    print("TASK ERROR:", saved.get("error"))
-    print("CHECKPOINT PHASE:", checkpoint.get("phase"))
-    print("PLAN:", json.dumps(checkpoint.get("plan"), ensure_ascii=False, indent=2))
     assert saved["status"] == "completed", saved
     assert fake.saw_forced_revision is True
     assert checkpoint["plan_revision_count"] == 1
