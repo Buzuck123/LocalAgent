@@ -570,6 +570,25 @@ TOOL_DEFINITIONS.insert(1, {"type": "function", "function": {
                     "description": "Optional timeout value forwarded to the runtime and stored in operation metadata. The controller does not impose a separate maximum command lifetime."}},
         "additionalProperties": False}}})
 
+TOOL_DEFINITIONS.append({"type": "function", "function": {
+    "name": "generate_image",
+    "description": (
+        "Generate one image through the configured ComfyUI workflow. The prompt describes the image; width and height are exact pixel dimensions (both multiples of 16, maximum area 500,000 pixels). "
+        "An optional reference_image is an absolute path to an image in this conversation's Linux container; it is used for reference conditioning, not merely described. "
+        "The generated PNG is saved into the project container and attached to the next model turn so you can inspect it. "
+        "Only one generation runs at a time. This call waits synchronously for completion; do not start a second generation while it is running. "
+        "Use seed to reproduce a result; omit it for a random seed. workflow_id defaults to flux2_klein_4b."
+    ),
+    "parameters": {"type": "object", "properties": {
+        "prompt": {"type": "string", "minLength": 1, "maxLength": 12000},
+        "width": {"type": "integer", "minimum": 256, "maximum": 1024, "default": 512},
+        "height": {"type": "integer", "minimum": 256, "maximum": 1024, "default": 512},
+        "seed": {"type": "integer", "minimum": 0},
+        "reference_image": {"type": "string"},
+        "workflow_id": {"type": "string", "default": "flux2_klein_4b"}
+    }, "required": ["prompt"], "additionalProperties": False}}
+})
+
 TOOL_DEFINITIONS.insert(3, {"type": "function", "function": {
     "name": "publish_file",
     "description": ("Publish a regular file from the Linux computer to the downloadable files area. "
@@ -663,6 +682,14 @@ def _dispatch_tool_impl(name: str, arguments: dict[str, Any], *, task_id: str | 
         if not conversation_id:
             raise ValueError("Publishing requires a conversation-scoped sandbox")
         return publish_file_from_sandbox(conversation_id, arguments.get("source_path"))
+    if name == "generate_image":
+        from .comfyui import generate_image
+        return generate_image(
+            conversation_id, arguments.get("prompt"),
+            width=arguments.get("width", 512), height=arguments.get("height", 512),
+            seed=arguments.get("seed"), reference_image=arguments.get("reference_image"),
+            workflow_id=arguments.get("workflow_id", "flux2_klein_4b"),
+        )
     if name == "load_file_for_model":
         return load_file_for_model(
             arguments.get("path"), arguments.get("start", 0), arguments.get("length", 80000),
