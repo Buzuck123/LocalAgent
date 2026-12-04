@@ -143,8 +143,8 @@ def test_streaming_response_preserves_length_finish_reason(monkeypatch):
         },
     ]
     response = FakeResponse(
-        [("data: " + json.dumps(item) + "\\n\\n").encode() for item in chunks]
-        + [b"data: [DONE]\\n\\n"]
+        [("data: " + json.dumps(item) + "\n\n").encode() for item in chunks]
+        + [b"data: [DONE]\n\n"]
     )
     client = LlamaCppClient()
     client.opener = FakeOpener(response)
