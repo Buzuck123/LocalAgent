@@ -5717,9 +5717,11 @@ class Agent:
                         save_checkpoint(state)
                         db.update_task(task_id, status="paused", result=reason, error=None)
                         return False
-                # Keep the plan's own lifecycle in sync with the task lifecycle.
-                # A completed task must not retain an in_progress plan in its checkpoint.
-                plan["status"] = "completed"
+                # Keep the plan's own lifecycle in sync when all declared stages
+                # have reached a successful terminal state. Do not mark an incomplete
+                # plan complete merely because a legacy task path reached finalization.
+                if _plan_steps_are_complete(plan):
+                    plan["status"] = "completed"
                 state["plan"] = plan
                 answer = answer.strip() if isinstance(answer, str) else ""
                 if not answer:
