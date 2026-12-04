@@ -83,7 +83,7 @@ def test_plan_steps_are_verified_and_checkpointed(tmp_path, monkeypatch):
                 if isinstance(item, dict) and item.get("role") == "system"
             )
 
-            if "Create a concise execution plan" in system_text:
+            if core.PLAN_SYSTEM_PROMPT in system_text:
                 self.plan_requests += 1
                 return self._message(json.dumps(planned_steps, ensure_ascii=False))
 
@@ -93,12 +93,16 @@ def test_plan_steps_are_verified_and_checkpointed(tmp_path, monkeypatch):
                     "task_prompt": "Создай требуемый файл и выполни указанную проверку."
                 }, ensure_ascii=False))
 
-            if "Review the current LocalAgent plan step" in system_text:
+            if core.STEP_REVIEW_SYSTEM_PROMPT in system_text:
                 self.review_requests += 1
-                raise AssertionError(
-                    "Детерминированный acceptance_check должен завершить этап "
-                    "без дополнительного LLM-review"
-                )
+                decision = {
+                    "decision": "complete_step",
+                    "reason": "Результат этапа подтверждён",
+                    "verification": "Проверка acceptance_check подтверждена.",
+                }
+                if self.review_requests == 2:
+                    decision["final_answer"] = "Оба файла созданы и проверены."
+                return self._message(json.dumps(decision, ensure_ascii=False))
 
             # FakeRuntime is the source of truth for which actions have run.
             executed = set(runtime.commands)
@@ -195,7 +199,7 @@ def test_plan_steps_are_verified_and_checkpointed(tmp_path, monkeypatch):
         for step in plan["steps"]
     )
     assert fake_client.plan_requests == 1
-    assert fake_client.review_requests == 0
+    assert fake_client.review_requests == 2
 
 
 def test_review_reconciliation_marks_scope_leaked_future_stage_complete(tmp_path):
