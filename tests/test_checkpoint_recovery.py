@@ -169,7 +169,9 @@ def test_pending_tool_resumes_and_continues(monkeypatch):
 
     assert len(dispatched) == 1, updates
     assert dispatched[0][0] == "terminal"
-    assert dispatched[0][1] == {"command": "printf test > result.txt"}
+    assert dispatched[0][1]["command"] == (
+        f"cd /host-workspace/work/{task['id']} && printf test > result.txt"
+    )
     assert len(chat_calls) == 1
     assert any(u.get("status") == "completed" for u in updates)
     assert any(
@@ -580,12 +582,13 @@ def test_completed_journal_operation_resumes_without_dispatch(monkeypatch):
 
     assert dispatched == []
     assert chat_messages, f"Агент должен продолжить работу после восстановления; updates={updates}"
-    tool_messages = [
+    restored_messages = [
         message for message in chat_messages[0]
         if message.get("role") == "tool"
+        and message.get("tool_name") == "write_file"
     ]
-    assert len(tool_messages) == 1
-    restored_content = json.loads(tool_messages[0]["content"])
+    assert len(restored_messages) == 1
+    restored_content = json.loads(restored_messages[0]["content"])
     assert restored_content == {"ok": True, "result": expected_result}
     assert not any(
         update.get("status") == "interrupted"
@@ -664,7 +667,9 @@ def test_receipt_failure_does_not_advance_checkpoint_or_repeat_tool(monkeypatch)
 
     assert len(dispatched) == 1
     assert dispatched[0][0] == "terminal"
-    assert dispatched[0][1] == {"command": "printf test > result.txt"}
+    assert dispatched[0][1]["command"] == (
+        f"cd /host-workspace/work/{task['id']} && printf test > result.txt"
+    )
     assert any(
         update.get("status") == "interrupted"
         and "simulated receipt write failure" in update.get("error", "")
