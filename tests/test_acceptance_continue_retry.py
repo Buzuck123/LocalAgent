@@ -49,11 +49,11 @@ def test_failed_acceptance_check_forces_retry_even_if_reviewer_says_continue(tmp
 
         def chat(self, messages, tools=None):
             system = messages[0].get("content", "") if messages else ""
-            if "Create a concise execution plan" in system:
+            if core.PLAN_SYSTEM_PROMPT in system:
                 return {"message": {"content": json.dumps(plan_response, ensure_ascii=False)}}
-            if "Prepare a concrete execution instruction" in system:
+            if core.STEP_TASK_PROMPT_SYSTEM in system:
                 return {"message": {"content": json.dumps({"task_prompt": "Создай task.txt"}, ensure_ascii=False)}}
-            if "Review the current LocalAgent plan step" in system:
+            if core.STEP_REVIEW_SYSTEM_PROMPT in system:
                 self.review_calls += 1
                 decision = continue_response if self.review_calls == 1 else complete_response
                 return {"message": {"content": json.dumps(decision, ensure_ascii=False)}}
