@@ -921,3 +921,64 @@ def get_terminal_diagnostic(diagnostic_id: str) -> dict | None:
         except (TypeError, json.JSONDecodeError):
             item[key.removesuffix("_json")] = []
     return item
+
+
+def cleanup_orphaned_project_directories(*, older_than_days: int = 30, dry_run: bool = True) -> dict:
+    """Remove only old UUID project folders that have no project registry entry.
+
+    Registered projects are retained even when they currently have no tasks.
+    The operation is deliberately scoped to workspace/work/projects.
+    """
+    import os
+    import shutil
+    from datetime import timedelta
+
+    age_days = max(30, min(int(older_than_days), 3650))
+    root = (Path(settings.workspace_path) / "work" / "projects").resolve()
+    if not root.exists():
+        return {"root": str(root), "dry_run": bool(dry_run), "removed": [], "candidates": [], "skipped": []}
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError("Project workspace root is not a regular directory")
+
+    with connect() as con:
+        registered = {str(row["id"]) for row in con.execute("SELECT id FROM projects").fetchall()}
+
+    cutoff = time.time() - timedelta(days=age_days).total_seconds()
+    candidates, removed, skipped = [], [], []
+    for entry in root.iterdir():
+        if entry.is_symlink() or not entry.is_dir():
+            continue
+        try:
+            project_id = str(uuid.UUID(entry.name))
+        except (ValueError, AttributeError):
+            continue
+        if project_id in registered:
+            continue
+        try:
+            resolved = entry.resolve(strict=True)
+            if resolved.parent != root:
+                skipped.append({"id": project_id, "reason": "outside_project_root"})
+                continue
+            newest_mtime = entry.stat().st_mtime
+            for current, dirs, files in os.walk(entry, followlinks=False):
+                dirs[:] = [name for name in dirs if not (Path(current) / name).is_symlink()]
+                for name in files:
+                    item = Path(current) / name
+                    if item.is_symlink():
+                        continue
+                    try:
+                        newest_mtime = max(newest_mtime, item.stat().st_mtime)
+                    except OSError:
+                        pass
+            if newest_mtime > cutoff:
+                continue
+            candidates.append(project_id)
+            if not dry_run:
+                shutil.rmtree(entry)
+                removed.append(project_id)
+        except OSError as exc:
+            skipped.append({"id": project_id, "reason": f"{type(exc).__name__}: {exc}"[:300]})
+    return {
+        "root": str(root), "dry_run": bool(dry_run), "older_than_days": age_days,
+        "candidates": candidates, "removed": removed, "skipped": skipped,
+    }
