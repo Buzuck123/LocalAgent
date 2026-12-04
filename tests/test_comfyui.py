@@ -243,3 +243,22 @@ def test_comfyui_busy_queue_blocks_new_generation(monkeypatch):
     )
     with pytest.raises(comfyui.ComfyUIError, match="ComfyUI is busy"):
         comfyui._ensure_comfyui_idle()
+
+
+def test_generate_image_tool_contract_and_failure_policy():
+    from agent.tools import TOOL_DEFINITIONS
+    from agent.orchestration import classify_failure, validate_tool_call
+
+    definition = next(
+        item["function"] for item in TOOL_DEFINITIONS
+        if item["function"]["name"] == "generate_image"
+    )
+    assert definition["parameters"]["required"] == ["prompt"]
+    validated = validate_tool_call(
+        "generate_image", {"prompt": "A test image", "width": 512, "height": 512},
+        TOOL_DEFINITIONS,
+    )
+    assert validated["schema_validated"] is True
+    failure = classify_failure("generate_image", {"prompt": "A test image"}, "ComfyUI timeout")
+    assert failure["tool_effect"] == "mutating"
+    assert failure["retry_safe_without_state_check"] is False
