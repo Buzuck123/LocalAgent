@@ -66,3 +66,18 @@ def test_orphan_project_cleanup_is_scoped_old_and_registry_aware(tmp_path, monke
     assert not stale_dir.exists()
     assert registered_dir.exists()
     assert recent_dir.exists()
+
+
+
+def test_project_display_name_uses_planner_goal_and_is_concise():
+    from agent.core import _project_display_name
+
+    assert _project_display_name(
+        {"goal": "Создай веб-приложение для учёта семейного бюджета"},
+        "Сделай что-нибудь",
+    ) == "Веб-приложение для учёта семейного бюджета"
+    long_name = _project_display_name(
+        {"goal": "Разработай " + "очень большой проект " * 10},
+        "",
+    )
+    assert len(long_name) <= 69
