@@ -934,10 +934,13 @@ def cleanup_orphaned_project_directories(*, older_than_days: int = 30, dry_run: 
     from datetime import timedelta
 
     age_days = max(30, min(int(older_than_days), 3650))
-    root = (Path(settings.workspace_path) / "work" / "projects").resolve()
+    raw_root = Path(settings.workspace_path) / "work" / "projects"
+    if raw_root.is_symlink():
+        raise ValueError("Project workspace root must not be a symlink")
+    root = raw_root.resolve()
     if not root.exists():
         return {"root": str(root), "dry_run": bool(dry_run), "removed": [], "candidates": [], "skipped": []}
-    if root.is_symlink() or not root.is_dir():
+    if not root.is_dir():
         raise ValueError("Project workspace root is not a regular directory")
 
     with connect() as con:
