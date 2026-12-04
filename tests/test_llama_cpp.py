@@ -60,6 +60,8 @@ def test_trace_redacts_multimodal_payloads():
 
 
 def test_streaming_openai_tool_call_is_normalized(monkeypatch):
+    monkeypatch.setattr("agent.core.estimate_tokens", lambda *args, **kwargs: 1000)
+    monkeypatch.setattr(settings, "llama_cpp_context", 65536)
     class FakeResponse:
         def __init__(self, lines):
             self.lines = lines
@@ -113,6 +115,8 @@ def test_streaming_openai_tool_call_is_normalized(monkeypatch):
     assert opener.request.full_url.endswith("/chat/completions")
     sent_payload = json.loads(opener.request.data.decode("utf-8"))
     assert sent_payload["stream_options"] == {"include_usage": True}
+    assert sent_payload["max_tokens"] == 32768
+    assert client.last_generation_stats["num_predict"] == 32768
     assert client.last_generation_stats["current_prompt_tokens"] == 120
 
 
