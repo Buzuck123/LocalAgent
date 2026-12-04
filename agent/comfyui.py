@@ -98,10 +98,11 @@ def _ensure_no_previous_generation() -> None:
         raise ComfyUIError("Cannot verify the previous ComfyUI generation state") from exc
     record = history.get(_PENDING_PROMPT_ID) if isinstance(history, dict) else None
     if not isinstance(record, dict):
-        raise ComfyUIError(
-            f"Previous ComfyUI generation {_PENDING_PROMPT_ID} has no final history record; "
-            "refusing to start a concurrent generation."
-        )
+        # ComfyUI may prune old history entries. An empty queue is sufficient
+        # evidence that the timed-out job is no longer executing.
+        _ensure_comfyui_idle()
+        _PENDING_PROMPT_ID = None
+        return
     status = record.get("status") if isinstance(record.get("status"), dict) else {}
     status_text = str(status.get("status_str", "")).lower()
     if status.get("completed") is True or status_text in {"success", "completed", "error", "failed"}:
