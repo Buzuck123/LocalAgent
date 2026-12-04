@@ -3869,6 +3869,32 @@ def _prepare_messages_for_next_model_turn(messages: list[dict], continuation_pro
             # A tool-call turn followed by plain assistant text is malformed:
             # rewriting it would hide a missing tool receipt / broken checkpoint.
             if isinstance(previous_calls, list) != isinstance(item_calls, list):
+                previous_index = len(prepared) - 1
+                task_id = _CURRENT_MODEL_TASK_ID.get()
+                diagnostic = {
+                    "previous_message_index": previous_index,
+                    "current_message_index": len(prepared),
+                    "previous_role": previous.get("role"),
+                    "current_role": item.get("role"),
+                    "previous_tool_calls_type": type(previous_calls).__name__ if "tool_calls" in previous else "missing",
+                    "current_tool_calls_type": type(item_calls).__name__ if "tool_calls" in item else "missing",
+                    "previous_tool_calls_count": len(previous_calls) if isinstance(previous_calls, list) else None,
+                    "current_tool_calls_count": len(item_calls) if isinstance(item_calls, list) else None,
+                    "previous_content_preview": str(previous.get("content") or "")[:500],
+                    "current_content_preview": str(item.get("content") or "")[:500],
+                    "previous_keys": sorted(str(key) for key in previous.keys()),
+                    "current_keys": sorted(str(key) for key in item.keys()),
+                }
+                logger.error(
+                    "Invalid adjacent assistant message history for task %s: %s",
+                    task_id or "unknown",
+                    json.dumps(diagnostic, ensure_ascii=False, default=str),
+                )
+                if task_id:
+                    try:
+                        db.record_debug_trace(task_id, "message_history_validation_error", diagnostic)
+                    except Exception:
+                        logger.exception("Could not persist message history validation diagnostic")
                 raise ValueError("Некорректная история: два сообщения assistant, одно содержит вызов инструмента, другое — нет")
             left = str(previous.get("content") or "").strip()
             right = str(item.get("content") or "").strip()
