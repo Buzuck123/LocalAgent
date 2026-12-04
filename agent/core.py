@@ -3452,6 +3452,7 @@ def _planning_context_snapshot(plan, state=None, messages=None):
         "steps": steps,
         "revision_count": int(state.get("plan_revision_count", 0) or 0),
         "stage_revision_history": state.get("stage_revision_history", {}).get((current_step(plan) or {}).get("id"), [])[-6:],
+        "revision_history": state.get("plan_revision_history", [])[-10:] if isinstance(state.get("plan_revision_history"), list) else [],
         "recent_dialogue": recent,
     }
 
