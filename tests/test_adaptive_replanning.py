@@ -191,6 +191,9 @@ def test_agent_replans_after_four_unsuccessful_step_reviews(tmp_path, monkeypatc
 
     saved = core.db.get_task(task["id"])
     checkpoint = json.loads(saved["checkpoint_json"])
+    print("TASK ERROR:", saved.get("error"))
+    print("CHECKPOINT PHASE:", checkpoint.get("phase"))
+    print("PLAN:", json.dumps(checkpoint.get("plan"), ensure_ascii=False, indent=2))
     assert saved["status"] == "completed", saved
     assert fake.saw_forced_revision is True
     assert checkpoint["plan_revision_count"] == 1
