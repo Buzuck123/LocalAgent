@@ -1,6 +1,7 @@
 """Agent loop, task worker and Ollama API client."""
 import json
 import logging
+import os
 import http.client
 import socket
 import ssl
@@ -3378,6 +3379,70 @@ def _build_tool_messages(tool_name: str, content: str) -> list[dict]:
     return [message]
 
 
+_SOFTWARE_SOURCE_SUFFIXES = {
+    ".c", ".cc", ".cpp", ".cs", ".css", ".gd", ".go", ".h", ".hpp",
+    ".html", ".java", ".js", ".jsx", ".lua", ".php", ".py", ".rb",
+    ".rs", ".sh", ".swift", ".ts", ".tsx", ".vue", ".svelte",
+}
+
+
+def _assistant_response_has_usable_output(message):
+    """A reasoning-only/empty assistant turn is not an Executor report."""
+    if not isinstance(message, dict):
+        return False
+    if str(message.get("content") or "").strip():
+        return True
+    return bool(message.get("tool_calls"))
+
+
+def _software_stage_requires_source_artifacts(goal, step):
+    """Identify implementation stages where accepting zero source files is unsafe."""
+    goal_text = str(goal or "").lower()
+    step_text = " ".join(
+        str(step.get(key) or "") for key in ("description", "expected_result", "task_prompt")
+    ).lower() if isinstance(step, dict) else ""
+    software_goal = re.search(
+        r"\b(game|games|software|application|app|website|web site|program|"
+        r"игр\w*|приложен\w*|сайт\w*|программ\w*)\b",
+        goal_text,
+    )
+    implementation_stage = re.search(
+        r"\b(scaffold\w*|core engine|engine|implement\w*|develop\w*|"
+        r"build\w*|реализац\w*|разработ\w*|каркас\w*|движок|ядро)\b",
+        step_text,
+    )
+    return bool(software_goal and implementation_stage)
+
+
+def _project_has_source_artifacts(project_root):
+    """Find real source files while ignoring VCS, agent metadata and generated trees."""
+    root = Path(project_root)
+    if not root.is_dir() or root.is_symlink():
+        return False
+    excluded = {
+        ".git", ".localagent", ".venv", "venv", "__pycache__", "node_modules",
+        "dist", "build", "coverage", ".next", ".svelte-kit",
+    }
+    try:
+        for current, directories, filenames in os.walk(root, followlinks=False):
+            directories[:] = [
+                name for name in directories
+                if name not in excluded and not name.startswith(".")
+                and not (Path(current) / name).is_symlink()
+            ]
+            for filename in filenames:
+                candidate = Path(current) / filename
+                if (
+                    candidate.suffix.lower() in _SOFTWARE_SOURCE_SUFFIXES
+                    and not candidate.is_symlink()
+                    and candidate.is_file()
+                ):
+                    return True
+    except OSError:
+        return False
+    return False
+
+
 def _completion_evidence_problem(step, tool_evidence, acceptance_proof=None):
     """Only explicit machine-checkable criteria are hard gates; ordinary steps use review."""
     check = step.get("acceptance_check")
@@ -6725,8 +6790,52 @@ class Agent:
                         round_index += 1
                         continue
                     raise
-                assistant_message = response["message"]
+                assistant_message = response.get("message", {}) if isinstance(response, dict) else {}
                 tool_calls = assistant_message.get("tool_calls") or []
+
+                # A reasoning-only response is not a stage report. Preserve the
+                # checkpoint and pause instead of sending an empty report to Planner,
+                # which could otherwise accept or repeatedly revise a stage blindly.
+                if (
+                    state.get("execution_mode") != "simple"
+                    and current_step(plan) is not None
+                    and not _assistant_response_has_usable_output(assistant_message)
+                ):
+                    generation_stats = getattr(task_client, "last_generation_stats", {}) or {}
+                    empty_response = {
+                        "model": response.get("model") if isinstance(response, dict) else None,
+                        "finish_reason": (
+                            response.get("finish_reason") if isinstance(response, dict)
+                            else generation_stats.get("finish_reason")
+                        ),
+                        "eval_count": (
+                            response.get("eval_count") if isinstance(response, dict)
+                            else generation_stats.get("eval_count")
+                        ),
+                        "elapsed_seconds": generation_stats.get("elapsed_seconds"),
+                        "thinking_chars": len(str(assistant_message.get("thinking") or "")),
+                        "request_id": generation_stats.get("request_id"),
+                        "step_id": current_step(plan).get("id"),
+                    }
+                    reason = (
+                        "Этап приостановлен: модель завершила генерацию без текста отчёта "
+                        "и без вызовов инструментов. Контрольная точка сохранена; "
+                        "перед продолжением проверь finish_reason/лимит генерации "
+                        "или выбери другую модель."
+                    )
+                    try:
+                        db.record_debug_trace(task_id, "empty_executor_response", empty_response)
+                    except Exception:
+                        logger.debug("Could not record empty Executor response trace", exc_info=True)
+                    state["messages"] = messages
+                    state["pause_reason"] = "empty_executor_response"
+                    state["blocked_reason"] = reason
+                    state["activity"] = "Приостановлено: Executor не вернул отчёт или действие"
+                    state["empty_executor_response"] = empty_response
+                    save_checkpoint(state)
+                    db.update_task(task_id, status="paused", result=reason, error=None)
+                    return
+
 
                 # Execute one tool call at a time. The next model decision must
                 # see the actual result before another tool is dispatched.
@@ -6773,6 +6882,39 @@ class Agent:
                             )
                         choice = decision["decision"]
                         state["last_step_decision"] = decision
+
+                        # For implementation stages in software projects, a Planner
+                        # vote alone cannot accept an empty project directory. Require
+                        # at least one real source artifact before creating a checkpoint.
+                        if (
+                            choice == "complete_step"
+                            and state.get("execution_mode") != "simple"
+                            and _software_stage_requires_source_artifacts(
+                                task.get("user_message", ""), active_step
+                            )
+                        ):
+                            project_record = db.get_project(task.get("project_id")) if task.get("project_id") else None
+                            project_root = project_record.get("root_path") if isinstance(project_record, dict) else None
+                            if project_root and not _project_has_source_artifacts(project_root):
+                                decision = dict(decision)
+                                decision.update({
+                                    "decision": "retry_step",
+                                    "reason": (
+                                        "Приёмка отклонена: этап разработки ПО/игры требует исходные файлы, "
+                                        "но в корне проекта и его рабочих подкаталогах не найдено ни одного "
+                                        "файла исходного кода."
+                                    ),
+                                    "task_prompt": (
+                                        "Создай фактические исходные файлы текущего этапа внутри переданного "
+                                        "корня проекта. Не ограничивайся планом, документацией, каталогами "
+                                        "или обещанием реализации. После создания перечисли файлы и проверь "
+                                        "их содержимое; для проекта с package.json также выполни подходящую "
+                                        "проверку сборки или тестов, если скрипты уже существуют."
+                                    ),
+                                    "verification": None,
+                                })
+                                state["last_step_decision"] = decision
+                                choice = "retry_step"
 
                         # A failed deterministic acceptance check must lead to a
                         # concrete correction, not another free-form continue loop.
