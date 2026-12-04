@@ -2535,7 +2535,9 @@ def _task_knowledge_host_root(task_id: str) -> str:
     return str(Path(settings.workspace_path) / "work" / str(task_id))
 
 
-def _update_project_knowledge_after_stage(task_id, stage, executor_report, plan, reasoning=True):
+def _update_project_knowledge_after_stage(
+    task_id, stage, executor_report, plan, reasoning=True, planner_model="bonsai2.5-27b"
+):
     """Planner validates Executor handoff and updates only affected Markdown knowledge."""
     task = db.get_task(task_id) or {}
     if not task.get("project_id"):
@@ -2555,7 +2557,7 @@ def _update_project_knowledge_after_stage(task_id, stage, executor_report, plan,
             "executor_report": str(executor_report or ""),
             "current_project_knowledge": current,
         }, ensure_ascii=False, default=str)},
-    ], None, reasoning=reasoning, model="bonsai2.5-27b")
+    ], None, reasoning=reasoning, model=planner_model)
     handoff = str((handoff_response.get("message") or {}).get("content") or "").strip()
     if not handoff:
         raise ValueError("Planner produced an empty stage handoff")
@@ -2577,7 +2579,7 @@ def _update_project_knowledge_after_stage(task_id, stage, executor_report, plan,
                 for item in plan.get("steps", []) if item.get("status") != "completed"
             ],
         }, ensure_ascii=False, default=str)},
-    ], None, reasoning=reasoning, model="bonsai2.5-27b")
+    ], None, reasoning=reasoning, model=planner_model)
     update_text = str((writer_response.get("message") or {}).get("content") or "")
     updates = {}
     for match in re.finditer(r"<knowledge file=\"([a-z_]+\\.md)\">(.*?)</knowledge>", update_text, re.DOTALL):
@@ -3618,7 +3620,8 @@ def _review_step(
 
 def _create_alternative_remaining_steps(plan, failed_step, failure_reason, model_result,
                                        messages, step_tool_evidence, revision_number,
-                                       reasoning=True, planning_context=None):
+                                       reasoning=True, planning_context=None,
+                                       planner_model="bonsai2.5-27b"):
     """Build a fresh remaining-work plan without asking the reviewer to choose a decision."""
     completed = [
         {
@@ -3640,7 +3643,7 @@ def _create_alternative_remaining_steps(plan, failed_step, failure_reason, model
         f"Full planning context: {json.dumps(planning_context or {}, ensure_ascii=False, default=str)[:9000]}\n"
         "Requirements: reconsider the ENTIRE remaining route to the original goal, not only the last failed action. Keep verified completed work, remove obsolete work, add missing work, and split an oversized stage when useful. Change the approach when the old one is not making progress. Return a concise numbered or bulleted list of remaining stages; plain text is preferred. Do not repeat completed work. Do not invent filenames or marker files."
     )
-    fresh_plan = _create_plan_with_retries(prompt, reasoning=reasoning)
+    fresh_plan = _create_plan_with_retries(prompt, reasoning=reasoning, model=planner_model)
     if fresh_plan.get("planner_fallback"):
         raise ValueError("Не удалось построить содержательный мног этапный план оставшейся работы")
     raw_steps = fresh_plan.get("steps", [])
@@ -4844,7 +4847,30 @@ class Agent:
         with _provider_lock:
             task_provider = active_llm_provider
             task_client = client
-        selected_model = (task_client.models().get("selected_model") if task_provider == "llama_cpp" else db.get_app_setting("selected_ollama_model", getattr(settings, "model", "qwen3.5:9b"))) or (settings.llama_cpp_model if task_provider == "llama_cpp" else settings.model)
+        try:
+            model_catalog = task_client.models()
+        except Exception:
+            model_catalog = {}
+        selected_model = (
+            (model_catalog.get("selected_model") if isinstance(model_catalog, dict) else None)
+            if task_provider == "llama_cpp"
+            else db.get_app_setting("selected_ollama_model", getattr(settings, "model", "qwen3.5:9b"))
+        ) or (settings.llama_cpp_model if task_provider == "llama_cpp" else settings.model)
+        available_models = {
+            str(item.get("name")) for item in (model_catalog.get("models", []) if isinstance(model_catalog, dict) else [])
+            if isinstance(item, dict) and item.get("name")
+        }
+        planner_default = "bonsai2.5-27b"
+        executor_default = "qwen3.5:9b"
+        planner_model = db.get_app_setting(f"planner_model_{task_provider}", planner_default)
+        executor_model = db.get_app_setting(f"executor_model_{task_provider}", executor_default)
+        if available_models:
+            if planner_model not in available_models:
+                planner_model = planner_default if planner_default in available_models else selected_model
+            if executor_model not in available_models:
+                executor_model = executor_default if executor_default in available_models else selected_model
+        planner_model = str(planner_model or planner_default)
+        executor_model = str(executor_model or executor_default)
         try:
             selected_profile = task_client.model_profile(selected_model)
         except Exception:
@@ -4859,6 +4885,8 @@ class Agent:
             "reasoning": bool(reasoning),
             "provider": task_provider,
             "model": selected_model,
+            "planner_model": planner_model,
+            "executor_model": executor_model,
             "model_num_ctx": int(selected_profile.get("runtime_context_limit") or selected_profile["num_ctx"]),
             "model_context_length": selected_profile.get("model_context_length"),
             "model_context_source": selected_profile.get("source"),
@@ -5473,7 +5501,9 @@ class Agent:
                     else:
                         set_activity("Составляю план задачи")
                         plan = _create_plan_with_retries(
-                            task["user_message"], reasoning=reasoning, attachments=task.get("attachments", [])
+                            task["user_message"], reasoning=reasoning,
+                            attachments=task.get("attachments", []),
+                            model=checkpoint.get("planner_model") or "bonsai2.5-27b",
                         )
                         if not plan.get("planner_fallback") and not task.get("project_id"):
                             project_id = str(uuid.uuid4())
@@ -6385,6 +6415,7 @@ class Agent:
                                 plan = _create_plan_with_retries(
                                     task.get("user_message", ""), reasoning=reasoning,
                                     attachments=task.get("attachments", []),
+                                    model=state.get("planner_model") or "bonsai2.5-27b",
                                 )
                                 if plan.get("planner_fallback"):
                                     raise ValueError("A valid multi-stage plan could not be prepared; remain in Direct")
@@ -6811,7 +6842,8 @@ class Agent:
                                 try:
                                     if state.get("execution_mode") != "simple" and task.get("project_id"):
                                         knowledge_receipt = _update_project_knowledge_after_stage(
-                                            task_id, active_step, model_result, plan, reasoning=reasoning
+                                            task_id, active_step, model_result, plan, reasoning=reasoning,
+                                            planner_model=state.get("planner_model") or "bonsai2.5-27b",
                                         )
                                         state.setdefault("project_knowledge_updates", []).append(knowledge_receipt)
                                     git_receipt = _git_task_checkpoint(
@@ -6908,7 +6940,8 @@ class Agent:
                                         state.get("step_tool_evidence", {}).get(active_step["id"], []),
                                         revision_number, reasoning=reasoning,
                                         planning_context=_planning_context_snapshot(plan, state, messages),
-                                    )
+                                            planner_model=state.get("planner_model") or "bonsai2.5-27b",
+                                        )
                                     decision = {
                                         "decision": "revise_plan",
                                         "reason": (
@@ -6978,6 +7011,7 @@ class Agent:
                                             int(state.get("plan_revision_count", 0) or 0) + 1,
                                             reasoning=reasoning,
                                             planning_context=_planning_context_snapshot(plan, state, messages),
+                                            planner_model=state.get("planner_model") or "bonsai2.5-27b",
                                         )
                                         decision = {
                                             "decision": "revise_plan",
@@ -7120,6 +7154,7 @@ class Agent:
                                             state.get("step_tool_evidence", {}).get(active_step["id"], []),
                                             revision_number, reasoning=reasoning,
                                             planning_context=_planning_context_snapshot(plan, state, messages),
+                                            planner_model=state.get("planner_model") or "bonsai2.5-27b",
                                         )
                                         decision = {
                                             "decision": "revise_plan",
@@ -7218,7 +7253,8 @@ class Agent:
                                         state.get("step_tool_evidence", {}).get(active_step["id"], []),
                                         revision_count + 1, reasoning=reasoning,
                                         planning_context=_planning_context_snapshot(plan, state, messages),
-                                    )
+                                            planner_model=state.get("planner_model") or "bonsai2.5-27b",
+                                        )
                                     decision = dict(decision)
                                     decision["plan_update"] = {"steps": alternative_steps}
                                     decision["reason"] = (
