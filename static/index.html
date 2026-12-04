@@ -233,7 +233,7 @@ form#send>button[type=submit]{background:#6688d8;color:#fff;font-weight:650;padd
 <details id="activity-inline" aria-live="polite"><summary><span id="activity-current">Нет активной задачи</span><span id="generation-speed">Генерация: — tok/s</span></summary><div id="activity-details"><div id="activity-report"></div><div id="activity-plan"></div><details id="activity-history-details"><summary id="activity-history-summary">История вызовов инструментов</summary><div id="activity-history"><div class="operation">Нет вызовов инструментов для отображения.</div></div></details></div></details></div>
 <form id="send"><label style="display:flex;align-items:center;gap:6px;white-space:nowrap;font-size:13px"><input id="reasoning" type="checkbox" checked> С рассуждением</label><textarea id="input" placeholder="Напиши сообщение..."></textarea><input id="attachment-input" type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/quicktime,video/x-matroska,video/x-msvideo,video/webm,audio/wav,audio/x-wav,audio/mpeg,audio/mp4,audio/aac,audio/ogg,audio/flac,.wav,.mp3,.m4a,.aac,.ogg,.opus,.flac,.wma,.mp4,.m4v,.mov,.mkv,.avi,.webm,.flv,.wmv,.pdf,.docx,.xlsx,.txt,.md,.csv,.json,.py,.html,.xml,.yaml,.yml,.log"><button id="attach-button" type="button">📎 Файлы</button><span id="attachment-list"></span><button type="submit">Отправить</button></form>
 </section>
-<aside id="task-sidebar"><div class="task-sidebar-head"><strong>Задачи</strong><button id="task-sidebar-close" type="button" aria-label="Закрыть задачи">×</button></div><div id="tasklist"></div></aside></div>
+<aside id="task-sidebar"><div class="task-sidebar-head"><strong>Задачи</strong><div style="display:flex;gap:6px;align-items:center"><button id="project-cleanup" type="button" title="Найти старые каталоги проектов без записи в реестре">Очистка</button><button id="task-sidebar-close" type="button" aria-label="Закрыть задачи">×</button></div></div><div id="tasklist"></div></aside></div>
 <dialog id="trace-dialog" style="width:min(900px,94vw);max-height:85vh;border:1px solid #ccd0d5;border-radius:12px;padding:18px">
   <h3 style="margin-top:0">Debug Trace</h3>
   <pre id="trace-content" style="white-space:pre-wrap;overflow:auto;max-height:65vh;font:12px/1.45 ui-monospace,monospace"></pre>
@@ -683,6 +683,19 @@ async function loadTasks(){
         $('tasklist').append(d)
     }
 }
+$('project-cleanup').onclick=async()=>{
+    const button=$('project-cleanup');button.disabled=true;
+    try{
+        const preview=await api('/api/projects/cleanup',{method:'POST',body:JSON.stringify({confirm:false,older_than_days:30})});
+        const ids=preview.candidates||[];
+        if(!ids.length){alert('Старых неиспользуемых каталогов проектов не найдено.');return}
+        const answer=confirm('Найдены старые каталоги без записи в реестре ('+ids.length+'):\n'+ids.join('\n')+'\n\nУдалить их? Зарегистрированные проекты не затрагиваются.');
+        if(!answer)return;
+        const result=await api('/api/projects/cleanup',{method:'POST',body:JSON.stringify({confirm:true,older_than_days:30})});
+        alert('Удалено каталогов: '+(result.removed||[]).length+(result.skipped?.length?'\nПропущено: '+result.skipped.length:''));
+    }catch(e){alert('Очистка не выполнена: '+e.message)}
+    finally{button.disabled=false}
+};
 $('task-sidebar-toggle').onclick=()=>$('layout-root').classList.toggle('tasks-open');
 $('task-sidebar-close').onclick=()=>$('layout-root').classList.remove('tasks-open');
 $('new').onclick=async()=>{try{let c=await api('/api/conversations',{method:'POST',body:JSON.stringify({title:'Новый диалог'})});await selectConversation(c.id)}catch(e){alert(e.message)}};
