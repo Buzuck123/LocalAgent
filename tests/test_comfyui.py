@@ -220,15 +220,20 @@ def test_llama_router_models_are_unloaded_and_restored_for_comfyui(monkeypatch):
         llm_provider="llama_cpp", llama_cpp_url="http://127.0.0.1:8081/v1",
     ))
     calls = []
+    unloaded = False
 
     def fake_request(method, path, *, payload=None, timeout=30):
+        nonlocal unloaded
         calls.append((method, path, payload))
         if method == "GET" and path == "/models":
             return FakeResponse(payload={"data": [
-                {"id": "qwen3.5:9b", "status": {"value": "loaded"}},
+                {"id": "qwen3.5:9b", "status": {"value": "unloaded" if unloaded else "loaded"}},
                 {"id": "gemma4:12b", "status": {"value": "unloaded"}},
             ]})
-        if method == "POST" and path in {"/models/unload", "/models/load"}:
+        if method == "POST" and path == "/models/unload":
+            unloaded = True
+            return FakeResponse(payload={"success": True})
+        if method == "POST" and path == "/models/load":
             return FakeResponse(payload={"success": True})
         raise AssertionError((method, path, payload))
 
