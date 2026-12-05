@@ -77,6 +77,7 @@ def test_text_to_image_switches_conditioning_and_does_not_mutate_source(
     manifest = _manifest()
     monkeypatch.setattr(comfyui, "load_workflow", lambda workflow_id: (graph, manifest))
     monkeypatch.setattr(comfyui, "validate_dimensions", workflow_registry.validate_dimensions)
+    monkeypatch.setattr(comfyui, "_free_comfyui_models_and_verify_vram", lambda: None)
     data_dir = tmp_path / "data"
     data_dir.mkdir()
     monkeypatch.setattr(comfyui, "settings", SimpleNamespace(
@@ -134,6 +135,7 @@ def test_reference_generation_keeps_reference_branch_and_uploads_image(
     graph = _graph()
     manifest = _manifest()
     monkeypatch.setattr(comfyui, "load_workflow", lambda workflow_id: (graph, manifest))
+    monkeypatch.setattr(comfyui, "_free_comfyui_models_and_verify_vram", lambda: None)
     from agent import attachments, sandbox_manager as sandbox_module
     data_dir = tmp_path / "data"
     data_dir.mkdir()
@@ -213,6 +215,40 @@ def test_pending_timed_out_generation_blocks_new_jobs_until_history_finishes(mon
     )
     comfyui._ensure_no_previous_generation()
     assert comfyui._PENDING_PROMPT_ID is None
+
+
+def test_comfyui_free_endpoint_and_vram_stats_are_checked(monkeypatch):
+    calls = []
+
+    def fake_request(method, path, *, payload=None, **kwargs):
+        calls.append((method, path, payload))
+        if method == "POST" and path == "/free":
+            return FakeResponse(payload={"status": "success"})
+        if method == "GET" and path == "/system_stats":
+            return FakeResponse(payload={"devices": [
+                {"name": "AMD GPU", "vram_total": 8 * 1024**3, "vram_free": 7.5 * 1024**3},
+            ]})
+        raise AssertionError((method, path, payload))
+
+    monkeypatch.setattr(comfyui, "_request", fake_request)
+    monkeypatch.setattr(comfyui.time, "sleep", lambda _: None)
+    comfyui._free_comfyui_models_and_verify_vram()
+    assert calls[0] == (
+        "POST", "/free", {"unload_models": True, "free_memory": True}
+    )
+    assert calls[1][0:2] == ("GET", "/system_stats")
+
+
+def test_comfyui_vram_not_released_blocks_llama_restore(monkeypatch):
+    monkeypatch.setattr(comfyui, "_request", lambda method, path, **kwargs:
+        FakeResponse(payload={"status": "success"}) if path == "/free" else
+        FakeResponse(payload={"devices": [
+            {"name": "AMD GPU", "vram_total": 8 * 1024**3, "vram_free": 2 * 1024**3},
+        ]}))
+    monkeypatch.setattr(comfyui.time, "sleep", lambda _: None)
+    monkeypatch.setattr(comfyui.time, "monotonic", iter([0, 0, 31]).__next__)
+    with pytest.raises(comfyui.ComfyUIError, match="VRAM release was not confirmed"):
+        comfyui._free_comfyui_models_and_verify_vram()
 
 
 def test_llama_router_models_are_unloaded_and_restored_for_comfyui(monkeypatch):
