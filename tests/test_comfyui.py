@@ -215,6 +215,49 @@ def test_pending_timed_out_generation_blocks_new_jobs_until_history_finishes(mon
     assert comfyui._PENDING_PROMPT_ID is None
 
 
+def test_llama_router_models_are_unloaded_and_restored_for_comfyui(monkeypatch):
+    monkeypatch.setattr(comfyui, "settings", SimpleNamespace(
+        llm_provider="llama_cpp", llama_cpp_url="http://127.0.0.1:8081/v1",
+    ))
+    calls = []
+
+    def fake_request(method, path, *, payload=None, timeout=30):
+        calls.append((method, path, payload))
+        if method == "GET" and path == "/models":
+            return FakeResponse(payload={"data": [
+                {"id": "qwen3.5:9b", "status": {"value": "loaded"}},
+                {"id": "gemma4:12b", "status": {"value": "unloaded"}},
+            ]})
+        if method == "POST" and path in {"/models/unload", "/models/load"}:
+            return FakeResponse(payload={"success": True})
+        raise AssertionError((method, path, payload))
+
+    monkeypatch.setattr(comfyui, "_llama_router_request", fake_request)
+    loaded = comfyui._unload_llama_models_for_image_generation()
+    assert loaded == ["qwen3.5:9b"]
+    assert calls == [
+        ("GET", "/models", None),
+        ("POST", "/models/unload", {"model": "qwen3.5:9b"}),
+        ("GET", "/models", None),
+    ]
+    comfyui._restore_llama_models_after_image_generation(loaded)
+    assert calls[-1] == ("POST", "/models/load", {"model": "qwen3.5:9b"})
+
+
+def test_llama_router_unload_failure_blocks_generation(monkeypatch):
+    monkeypatch.setattr(comfyui, "settings", SimpleNamespace(
+        llm_provider="llama_cpp", llama_cpp_url="http://127.0.0.1:8081/v1",
+    ))
+    monkeypatch.setattr(
+        comfyui, "_llama_router_request",
+        lambda method, path, **kwargs: FakeResponse(payload={"data": [
+            {"id": "model-a", "status": {"value": "loaded"}},
+        ]}) if method == "GET" else FakeResponse(payload={"success": False}),
+    )
+    with pytest.raises(comfyui.ComfyUIError, match="did not confirm unloading"):
+        comfyui._unload_llama_models_for_image_generation()
+
+
 def test_image_tool_result_is_forwarded_as_a_model_attachment():
     import json
     from agent.core import _build_tool_messages
