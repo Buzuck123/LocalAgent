@@ -240,36 +240,49 @@ def _unload_llama_models_for_image_generation() -> list[str]:
                 raise ComfyUIError("llama.cpp router reports a loaded model without an ID")
             loaded.append(model_id)
 
-    for model_id in loaded:
-        response = _llama_router_request(
-            "POST", "/models/unload", payload={"model": model_id}, timeout=120,
-        )
-        try:
-            result = response.json()
-        except ValueError as exc:
-            raise ComfyUIError(f"llama.cpp router returned invalid unload response for {model_id}") from exc
-        if not isinstance(result, dict) or result.get("success") is not True:
-            raise ComfyUIError(f"llama.cpp router did not confirm unloading model {model_id}")
-
-    if loaded:
-        response = _llama_router_request("GET", "/models", timeout=30)
-        try:
-            state_payload = response.json()
-        except ValueError as exc:
-            raise ComfyUIError("Cannot verify llama.cpp models are unloaded; refusing GPU generation") from exc
-        state_models = state_payload.get("data") if isinstance(state_payload, dict) else None
-        if not isinstance(state_models, list):
-            raise ComfyUIError("Cannot verify llama.cpp models are unloaded; refusing GPU generation")
-        still_loaded = {
-            item.get("id") for item in state_models if isinstance(item, dict)
-            and isinstance(item.get("status"), dict)
-            and str(item["status"].get("value", "")).lower() == "loaded"
-        }
-        remaining = still_loaded.intersection(loaded)
-        if remaining:
-            raise ComfyUIError(
-                "llama.cpp model unload was not confirmed for: " + ", ".join(sorted(remaining))
+    unloaded = []
+    try:
+        for model_id in loaded:
+            response = _llama_router_request(
+                "POST", "/models/unload", payload={"model": model_id}, timeout=120,
             )
+            try:
+                result = response.json()
+            except ValueError as exc:
+                raise ComfyUIError(f"llama.cpp router returned invalid unload response for {model_id}") from exc
+            if not isinstance(result, dict) or result.get("success") is not True:
+                raise ComfyUIError(f"llama.cpp router did not confirm unloading model {model_id}")
+            unloaded.append(model_id)
+
+        if loaded:
+            response = _llama_router_request("GET", "/models", timeout=30)
+            try:
+                state_payload = response.json()
+            except ValueError as exc:
+                raise ComfyUIError("Cannot verify llama.cpp models are unloaded; refusing GPU generation") from exc
+            state_models = state_payload.get("data") if isinstance(state_payload, dict) else None
+            if not isinstance(state_models, list):
+                raise ComfyUIError("Cannot verify llama.cpp models are unloaded; refusing GPU generation")
+            still_loaded = {
+                item.get("id") for item in state_models if isinstance(item, dict)
+                and isinstance(item.get("status"), dict)
+                and str(item["status"].get("value", "")).lower() == "loaded"
+            }
+            remaining = still_loaded.intersection(loaded)
+            if remaining:
+                raise ComfyUIError(
+                    "llama.cpp model unload was not confirmed for: " + ", ".join(sorted(remaining))
+                )
+    except Exception:
+        # A partial unload must not leave the user's normal LLM server stranded.
+        try:
+            _restore_llama_models_after_image_generation(unloaded)
+        except Exception as restore_exc:
+            raise ComfyUIError(
+                "Failed to unload llama.cpp models safely, and rollback reload also failed: "
+                + str(restore_exc)
+            )
+        raise
     return loaded
 
 
