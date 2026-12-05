@@ -373,6 +373,7 @@ def generate_image(
         raise ComfyUIError("Another image generation is already running; wait for it to finish.")
     reference_copy = None
     unloaded_llama_models: list[str] = []
+    comfyui_job_submitted = False
     try:
         unloaded_llama_models = _unload_llama_models_for_image_generation()
         _ensure_no_previous_generation()
@@ -420,6 +421,7 @@ def generate_image(
             errors = queued.get("node_errors") if isinstance(queued, dict) else None
             raise ComfyUIError(f"ComfyUI rejected the workflow: {str(errors or queued)[:2000]}")
         _PENDING_PROMPT_ID = prompt_id
+        comfyui_job_submitted = True
         record = _wait_for_history(prompt_id, settings.comfyui_generation_timeout)
         _PENDING_PROMPT_ID = None
         raw, _ = _extract_output(record, str(nodes["output"]))
@@ -469,10 +471,11 @@ def generate_image(
         if reference_copy is not None:
             reference_copy.unlink(missing_ok=True)
         try:
-            # Even failed/timeout generations may have loaded ComfyUI models.
-            # Do not restore llama.cpp until ComfyUI has explicitly freed them
-            # and its system stats confirm that VRAM is mostly available.
-            _free_comfyui_models_and_verify_vram()
+            if comfyui_job_submitted:
+                # Even failed/timeout generations may have loaded ComfyUI models.
+                # Do not restore llama.cpp until ComfyUI has explicitly freed
+                # them and its stats confirm that VRAM is mostly available.
+                _free_comfyui_models_and_verify_vram()
             _restore_llama_models_after_image_generation(unloaded_llama_models)
         finally:
             _GENERATION_LOCK.release()
