@@ -190,6 +190,103 @@ def _extract_output(record: dict, output_node: str) -> tuple[bytes, str]:
     return raw, filename
 
 
+def _llama_router_request(method: str, path: str, *, payload=None, timeout=30):
+    """Call llama.cpp router management API (LLAMA_CPP_URL is the OpenAI /v1 URL)."""
+    base = settings.llama_cpp_url.rstrip("/")
+    if base.endswith("/v1"):
+        base = base[:-3]
+    try:
+        response = requests.request(
+            method, base + path, json=payload, timeout=timeout,
+            # Do not inherit system proxy settings for loopback model servers.
+            proxies={"http": None, "https": None},
+        )
+        response.raise_for_status()
+        return response
+    except requests.RequestException as exc:
+        detail = ""
+        if getattr(exc, "response", None) is not None:
+            detail = exc.response.text[:1000]
+        raise ComfyUIError(f"llama.cpp router request failed ({path}): {exc} {detail}".strip()) from exc
+
+
+def _unload_llama_models_for_image_generation() -> list[str]:
+    """Unload loaded llama.cpp router models before ComfyUI can allocate GPU memory.
+
+    Fail closed: if the router management API is unavailable or its state cannot
+    be verified, do not start image generation because that could cause VRAM OOM.
+    """
+    if getattr(settings, "llm_provider", "ollama") != "llama_cpp":
+        return []
+
+    response = _llama_router_request("GET", "/models", timeout=30)
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise ComfyUIError("llama.cpp router returned invalid /models JSON; refusing GPU generation") from exc
+    models = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(models, list):
+        raise ComfyUIError("llama.cpp router /models response has no data list; refusing GPU generation")
+
+    loaded = []
+    for item in models:
+        if not isinstance(item, dict):
+            continue
+        model_id = item.get("id")
+        status = item.get("status") if isinstance(item.get("status"), dict) else {}
+        state = str(status.get("value", "")).lower()
+        if state == "loaded":
+            if not isinstance(model_id, str) or not model_id:
+                raise ComfyUIError("llama.cpp router reports a loaded model without an ID")
+            loaded.append(model_id)
+
+    for model_id in loaded:
+        response = _llama_router_request(
+            "POST", "/models/unload", payload={"model": model_id}, timeout=120,
+        )
+        try:
+            result = response.json()
+        except ValueError as exc:
+            raise ComfyUIError(f"llama.cpp router returned invalid unload response for {model_id}") from exc
+        if not isinstance(result, dict) or result.get("success") is not True:
+            raise ComfyUIError(f"llama.cpp router did not confirm unloading model {model_id}")
+
+    if loaded:
+        response = _llama_router_request("GET", "/models", timeout=30)
+        try:
+            state_payload = response.json()
+        except ValueError as exc:
+            raise ComfyUIError("Cannot verify llama.cpp models are unloaded; refusing GPU generation") from exc
+        state_models = state_payload.get("data") if isinstance(state_payload, dict) else None
+        if not isinstance(state_models, list):
+            raise ComfyUIError("Cannot verify llama.cpp models are unloaded; refusing GPU generation")
+        still_loaded = {
+            item.get("id") for item in state_models if isinstance(item, dict)
+            and isinstance(item.get("status"), dict)
+            and str(item["status"].get("value", "")).lower() == "loaded"
+        }
+        remaining = still_loaded.intersection(loaded)
+        if remaining:
+            raise ComfyUIError(
+                "llama.cpp model unload was not confirmed for: " + ", ".join(sorted(remaining))
+            )
+    return loaded
+
+
+def _restore_llama_models_after_image_generation(model_ids: list[str]) -> None:
+    """Reload the exact models that were loaded before the ComfyUI call."""
+    for model_id in model_ids:
+        response = _llama_router_request(
+            "POST", "/models/load", payload={"model": model_id}, timeout=600,
+        )
+        try:
+            result = response.json()
+        except ValueError as exc:
+            raise ComfyUIError(f"llama.cpp router returned invalid load response for {model_id}") from exc
+        if not isinstance(result, dict) or result.get("success") is not True:
+            raise ComfyUIError(f"llama.cpp router did not confirm reloading model {model_id}")
+
+
 def generate_image(
     conversation_id: str,
     prompt: str,
@@ -211,7 +308,9 @@ def generate_image(
     if not _GENERATION_LOCK.acquire(blocking=False):
         raise ComfyUIError("Another image generation is already running; wait for it to finish.")
     reference_copy = None
+    unloaded_llama_models: list[str] = []
     try:
+        unloaded_llama_models = _unload_llama_models_for_image_generation()
         _ensure_no_previous_generation()
         _ensure_comfyui_idle()
         graph, manifest = load_workflow(workflow_id)
@@ -305,4 +404,7 @@ def generate_image(
     finally:
         if reference_copy is not None:
             reference_copy.unlink(missing_ok=True)
-        _GENERATION_LOCK.release()
+        try:
+            _restore_llama_models_after_image_generation(unloaded_llama_models)
+        finally:
+            _GENERATION_LOCK.release()
