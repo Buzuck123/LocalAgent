@@ -190,6 +190,57 @@ def _extract_output(record: dict, output_node: str) -> tuple[bytes, str]:
     return raw, filename
 
 
+def _free_comfyui_models_and_verify_vram() -> None:
+    """Unload ComfyUI models and verify its reported free VRAM before restoring llama.cpp."""
+    response = _request(
+        "POST", "/free", payload={"unload_models": True, "free_memory": True}, timeout=120,
+    )
+    try:
+        result = response.json()
+    except ValueError as exc:
+        raise ComfyUIError("ComfyUI /free returned invalid JSON; refusing to reload llama.cpp") from exc
+    if not isinstance(result, dict):
+        raise ComfyUIError("ComfyUI /free returned an invalid response; refusing to reload llama.cpp")
+
+    # ComfyUI reports device VRAM totals/free through /system_stats. Poll briefly
+    # because model unload and allocator cleanup may not be reflected immediately.
+    deadline = time.monotonic() + 30
+    last_seen = "unavailable"
+    while time.monotonic() < deadline:
+        stats_response = _request("GET", "/system_stats", timeout=30)
+        try:
+            stats = stats_response.json()
+        except ValueError as exc:
+            raise ComfyUIError("ComfyUI /system_stats returned invalid JSON; refusing to reload llama.cpp") from exc
+        devices = stats.get("devices") if isinstance(stats, dict) else None
+        if not isinstance(devices, list) or not devices:
+            raise ComfyUIError("ComfyUI cannot report GPU memory in /system_stats; refusing to reload llama.cpp")
+        gpu_devices = [
+            device for device in devices if isinstance(device, dict)
+            and "vram_total" in device and "vram_free" in device
+        ]
+        if not gpu_devices:
+            raise ComfyUIError("ComfyUI /system_stats has no VRAM totals/free fields; refusing to reload llama.cpp")
+        # Require at least 90% of the largest GPU's VRAM to be free. This confirms
+        # ComfyUI released its model allocations rather than merely finishing the job.
+        gpu = max(gpu_devices, key=lambda device: int(device.get("vram_total", 0) or 0))
+        try:
+            total = int(gpu["vram_total"])
+            free = int(gpu["vram_free"])
+        except (TypeError, ValueError):
+            raise ComfyUIError("ComfyUI reported invalid VRAM values; refusing to reload llama.cpp")
+        if total <= 0 or free < 0 or free > total:
+            raise ComfyUIError("ComfyUI reported impossible VRAM values; refusing to reload llama.cpp")
+        last_seen = f"{free / (1024**3):.2f} GiB free of {total / (1024**3):.2f} GiB"
+        if free >= total * 0.90:
+            return
+        time.sleep(2)
+    raise ComfyUIError(
+        "ComfyUI finished but VRAM release was not confirmed (" + last_seen
+        + "); llama.cpp models were not restored to avoid OOM."
+    )
+
+
 def _llama_router_request(method: str, path: str, *, payload=None, timeout=30):
     """Call llama.cpp router management API (LLAMA_CPP_URL is the OpenAI /v1 URL)."""
     base = settings.llama_cpp_url.rstrip("/")
@@ -418,6 +469,10 @@ def generate_image(
         if reference_copy is not None:
             reference_copy.unlink(missing_ok=True)
         try:
+            # Even failed/timeout generations may have loaded ComfyUI models.
+            # Do not restore llama.cpp until ComfyUI has explicitly freed them
+            # and its system stats confirm that VRAM is mostly available.
+            _free_comfyui_models_and_verify_vram()
             _restore_llama_models_after_image_generation(unloaded_llama_models)
         finally:
             _GENERATION_LOCK.release()
