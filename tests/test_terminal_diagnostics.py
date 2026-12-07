@@ -80,7 +80,7 @@ def test_unclosed_quote_is_sent_to_interactive_bash_for_ps2_detection(monkeypatc
     result = manager.start_operation("conversation-1", "echo 'unfinished")
 
     assert result["operation_id"] == "op-incomplete"
-    assert started["command"].startswith("export PS2='__LOCALAGENT_BASH_CONTINUATION__'\n")
+    assert started["command"].startswith("export GIT_PAGER=cat PAGER=cat GIT_TERMINAL_PROMPT=0\\nexport PS2='__LOCALAGENT_BASH_CONTINUATION__'\\n")
     assert "echo 'unfinished" in started["command"]
 
 
@@ -165,7 +165,7 @@ def test_valid_multiline_command_is_not_instrumented_with_ps2(monkeypatch):
 
     result = manager.start_operation("conversation-1", "cat <<'EOF'\nhello\nEOF", timeout=77)
 
-    assert started["command"] == "cat <<'EOF'\nhello\nEOF"
+    assert started["command"] == "export GIT_PAGER=cat PAGER=cat GIT_TERMINAL_PROMPT=0\\ncat <<'EOF'\\nhello\\nEOF"
     assert started["timeout"] == 77
     assert result["expects_continuation"] is False
     assert result["timeout"] == 77
