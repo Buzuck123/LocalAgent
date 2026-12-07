@@ -80,7 +80,7 @@ def test_unclosed_quote_is_sent_to_interactive_bash_for_ps2_detection(monkeypatc
     result = manager.start_operation("conversation-1", "echo 'unfinished")
 
     assert result["operation_id"] == "op-incomplete"
-    assert started["command"].startswith("export GIT_PAGER=cat PAGER=cat GIT_TERMINAL_PROMPT=0\\nexport PS2='__LOCALAGENT_BASH_CONTINUATION__'\\n")
+    assert started["command"].startswith("export GIT_PAGER=cat PAGER=cat GIT_TERMINAL_PROMPT=0\nexport PS2='__LOCALAGENT_BASH_CONTINUATION__'\n")
     assert "echo 'unfinished" in started["command"]
 
 
@@ -165,7 +165,7 @@ def test_valid_multiline_command_is_not_instrumented_with_ps2(monkeypatch):
 
     result = manager.start_operation("conversation-1", "cat <<'EOF'\nhello\nEOF", timeout=77)
 
-    assert started["command"] == "export GIT_PAGER=cat PAGER=cat GIT_TERMINAL_PROMPT=0\\ncat <<'EOF'\\nhello\\nEOF"
+    assert started["command"] == "export GIT_PAGER=cat PAGER=cat GIT_TERMINAL_PROMPT=0\ncat <<'EOF'\nhello\nEOF"
     assert started["timeout"] == 77
     assert result["expects_continuation"] is False
     assert result["timeout"] == 77
@@ -415,7 +415,7 @@ def test_ollama_message_sanitizer_uses_diagnostic_tool_catalog():
 
 def test_normal_long_terminal_result_exposes_only_terminal_output():
     result = {
-        "_terminal_text": "raw terminal output\\n[internal monitor notice]",
+        "_terminal_text": "raw terminal output\n[internal monitor notice]",
         "_terminal_output": "raw terminal output",
         "state": "failed",
         "exit_code": 1,
@@ -884,7 +884,7 @@ def test_diagnostic_summary_does_not_require_process_evidence():
     ("git clone https://example.invalid/repo.git", True),
     ("uv tool list", False),
     ("uv tool install ruff", True),
-    ("cat > package.json <<'EOF'\\n{\\n  \"script\": \"npm run build\"\\n}\\nEOF", False),
+    ("cat > package.json <<'EOF'\n{\n  \"script\": \"npm run build\"\n}\nEOF", False),
     ("echo 'curl https://example.invalid' > notes.txt", False),
     ("curl https://example.invalid", True),
 ])
@@ -969,7 +969,7 @@ def test_progressing_command_is_not_diagnosed_by_legacy_max_wait(monkeypatch):
         polls.append(kwargs)
         return {
             "state": "completed" if len(polls) == 4 else "running",
-            "stdout": f"progress-{len(polls)}\\n",
+            "stdout": f"progress-{len(polls)}\n",
             "next_cursor": len(polls),
             "exit_code": 0 if len(polls) == 4 else None,
         }
