@@ -310,10 +310,31 @@ def _sanitize_messages_for_ollama(messages: list[dict], tool_definitions=None) -
                     previous = sanitized[-1]
                     previous_calls = previous.pop("tool_calls")
                     previous_content = str(previous.get("content") or "").strip()
+                    # Keep only currently supported call names as compact intent
+                    # evidence; retired tool names must not cross the model boundary.
+                    supported_intent = []
+                    for call in previous_calls:
+                        function = call.get("function", {}) if isinstance(call, dict) else {}
+                        if not isinstance(function, dict):
+                            continue
+                        name = str(function.get("name") or "")
+                        if name not in active_names:
+                            continue
+                        arguments = function.get("arguments", {})
+                        if isinstance(arguments, str):
+                            try:
+                                arguments = json.loads(arguments)
+                            except json.JSONDecodeError:
+                                arguments = {}
+                        supported_intent.append(
+                            f"{name}({json.dumps(arguments, ensure_ascii=False, default=str)})"
+                        )
                     unresolved = (
                         f"{len(previous_calls)} earlier tool request(s) could not be matched "
                         "to this legacy receipt and were not replayed. "
-                        "Inspect the current environment before deciding whether to retry."
+                        + ("Supported intent: " + "; ".join(supported_intent[:4]) + ". "
+                           if supported_intent else "")
+                        + "Inspect the current environment before deciding whether to retry."
                     )
                     previous["content"] = "\n\n".join(
                         part for part in (previous_content, unresolved) if part
@@ -323,6 +344,21 @@ def _sanitize_messages_for_ollama(messages: list[dict], tool_definitions=None) -
                 message.pop("tool_call_id", None)
                 message.pop("name", None)
                 message["content"] = legacy_content
+        # Multiple retired receipts can become adjacent assistant notes after
+        # migration. Merge them to keep a valid provider message sequence.
+        if (
+            role == "assistant"
+            and sanitized
+            and sanitized[-1].get("role") == "assistant"
+            and "tool_calls" not in sanitized[-1]
+            and "tool_calls" not in message
+        ):
+            previous_content = str(sanitized[-1].get("content") or "").strip()
+            current_content = str(message.get("content") or "").strip()
+            sanitized[-1]["content"] = "\\n\\n".join(
+                part for part in (previous_content, current_content) if part
+            )
+            continue
         sanitized.append(message)
     return sanitized
 
