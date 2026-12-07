@@ -61,7 +61,8 @@ def test_trace_redacts_multimodal_payloads():
 
 def test_streaming_openai_tool_call_is_normalized(monkeypatch):
     monkeypatch.setattr("agent.core.estimate_tokens", lambda *args, **kwargs: 1000)
-    monkeypatch.setattr(settings, "llama_cpp_context", 65536)
+    from dataclasses import replace
+    monkeypatch.setattr("agent.llama_cpp.settings", replace(settings, llama_cpp_context=65536))
     class FakeResponse:
         def __init__(self, lines):
             self.lines = lines
