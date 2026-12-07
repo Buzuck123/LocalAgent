@@ -308,37 +308,26 @@ def _sanitize_messages_for_ollama(messages: list[dict], tool_definitions=None) -
                     and isinstance(sanitized[-1].get("tool_calls"), list)
                 ):
                     previous = sanitized[-1]
-                    previous_calls = previous.pop("tool_calls")
+                    previous_calls = previous["tool_calls"]
+                    supported_calls = [
+                        call for call in previous_calls
+                        if isinstance(call, dict)
+                        and isinstance(call.get("function"), dict)
+                        and str(call["function"].get("name") or "") in active_names
+                    ]
+                    previous["tool_calls"] = supported_calls
                     previous_content = str(previous.get("content") or "").strip()
-                    # Keep only currently supported call names as compact intent
-                    # evidence; retired tool names must not cross the model boundary.
-                    supported_intent = []
-                    for call in previous_calls:
-                        function = call.get("function", {}) if isinstance(call, dict) else {}
-                        if not isinstance(function, dict):
-                            continue
-                        name = str(function.get("name") or "")
-                        if name not in active_names:
-                            continue
-                        arguments = function.get("arguments", {})
-                        if isinstance(arguments, str):
-                            try:
-                                arguments = json.loads(arguments)
-                            except json.JSONDecodeError:
-                                arguments = {}
-                        supported_intent.append(
-                            f"{name}({json.dumps(arguments, ensure_ascii=False, default=str)})"
-                        )
                     unresolved = (
-                        f"{len(previous_calls)} earlier tool request(s) could not be matched "
-                        "to this legacy receipt and were not replayed. "
-                        + ("Supported intent: " + "; ".join(supported_intent[:4]) + ". "
-                           if supported_intent else "")
-                        + "Inspect the current environment before deciding whether to retry."
+                        f"{len(previous_calls) - len(supported_calls)} retired tool request(s) "
+                        "were removed from this legacy turn. Their receipt is preserved below; "
+                        "inspect the current environment before deciding whether to retry."
                     )
                     previous["content"] = "\n\n".join(
-                        part for part in (previous_content, unresolved) if part
+                        part for part in (previous_content, unresolved, legacy_content) if part
                     )
+                    # Attach the unmatched legacy receipt to its originating assistant
+                    # turn; emitting a second assistant message would break protocol order.
+                    continue
                 message["role"] = "assistant"
                 message.pop("tool_name", None)
                 message.pop("tool_call_id", None)
