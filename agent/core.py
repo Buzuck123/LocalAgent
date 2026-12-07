@@ -347,7 +347,7 @@ def _sanitize_messages_for_ollama(messages: list[dict], tool_definitions=None) -
         # Multiple retired receipts can become adjacent assistant notes after
         # migration. Merge them to keep a valid provider message sequence.
         if (
-            role == "assistant"
+            message.get("role") == "assistant"
             and sanitized
             and sanitized[-1].get("role") == "assistant"
             and "tool_calls" not in sanitized[-1]
