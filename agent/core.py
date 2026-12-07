@@ -142,6 +142,17 @@ def _parse_tool_arguments(value: Any) -> tuple[dict[str, Any], str | None]:
     return {}, f"Tool arguments must be an object or JSON string, got {type(value).__name__}"
 
 
+def _assistant_response_has_usable_output(message: Any) -> bool:
+    """Return whether an assistant response contains user-facing text or an action."""
+    if not isinstance(message, dict):
+        return False
+    content = message.get("content")
+    if isinstance(content, str) and content.strip():
+        return True
+    tool_calls = message.get("tool_calls")
+    return isinstance(tool_calls, list) and bool(tool_calls)
+
+
 def _normalize_terminal_text(value) -> str:
     """Normalize PTY line endings without adding shell/controller formatting."""
     return str(value or "").replace("\r\n", "\n")
