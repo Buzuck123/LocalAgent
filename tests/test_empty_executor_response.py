@@ -1,8 +1,4 @@
-from agent.core import (
-    _assistant_response_has_usable_output,
-    _project_has_source_artifacts,
-    _software_stage_requires_source_artifacts,
-)
+from agent.core import _assistant_response_has_usable_output
 
 
 def test_reasoning_only_response_is_not_usable_executor_output():
