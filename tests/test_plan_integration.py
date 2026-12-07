@@ -172,7 +172,7 @@ def test_plan_steps_are_verified_and_checkpointed(tmp_path, monkeypatch):
                 "export GIT_PAGER=cat PAGER=cat GIT_TERMINAL_PROMPT=0",
                 "export PS2='__LOCALAGENT_BASH_CONTINUATION__'",
             ):
-                marker = prefix + "\\n"
+                marker = prefix + "\n"
                 if original_command.startswith(marker):
                     original_command = original_command[len(marker):]
             import re
