@@ -309,21 +309,11 @@ def _sanitize_messages_for_ollama(messages: list[dict], tool_definitions=None) -
                 ):
                     previous = sanitized[-1]
                     previous_calls = previous.pop("tool_calls")
-                    call_notes = []
-                    for call in previous_calls:
-                        function = call.get("function", {}) if isinstance(call, dict) else {}
-                        if not isinstance(function, dict):
-                            continue
-                        name = str(function.get("name") or "unknown")
-                        arguments = function.get("arguments", {})
-                        call_notes.append(
-                            f"{name}({json.dumps(arguments, ensure_ascii=False, default=str)})"
-                        )
                     previous_content = str(previous.get("content") or "").strip()
                     unresolved = (
-                        "An earlier tool request could not be matched to this legacy receipt "
-                        "and was not replayed: " + "; ".join(call_notes[:8]) + ". "
-                        "Inspect the current environment before deciding whether to retry it."
+                        f"{len(previous_calls)} earlier tool request(s) could not be matched "
+                        "to this legacy receipt and were not replayed. "
+                        "Inspect the current environment before deciding whether to retry."
                     )
                     previous["content"] = "\n\n".join(
                         part for part in (previous_content, unresolved) if part
@@ -331,6 +321,7 @@ def _sanitize_messages_for_ollama(messages: list[dict], tool_definitions=None) -
                 message["role"] = "assistant"
                 message.pop("tool_name", None)
                 message.pop("tool_call_id", None)
+                message.pop("name", None)
                 message["content"] = legacy_content
         sanitized.append(message)
     return sanitized
