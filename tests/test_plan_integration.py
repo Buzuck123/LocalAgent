@@ -164,11 +164,17 @@ def test_plan_steps_are_verified_and_checkpointed(tmp_path, monkeypatch):
         def start_operation(self, command, *, session="main", timeout=None,
                             idempotency_key=None):
             operation_id = str(uuid.uuid4())
-            # SandboxManager prepends a PS2 marker and the controller prefixes
-            # task commands with the container project root. Keep the raw
-            # Executor command as the ledger, while mapping that root locally.
-            marker = "export PS2='__LOCALAGENT_BASH_CONTINUATION__'\\n"
-            original_command = command[len(marker):] if command.startswith(marker) else command
+            # SandboxManager prepends environment/diagnostic exports before
+            # the controller's project-root command. Remove those wrappers so
+            # the ledger records the raw Executor command used by FakeClient.
+            original_command = command
+            for prefix in (
+                "export GIT_PAGER=cat PAGER=cat GIT_TERMINAL_PROMPT=0",
+                "export PS2='__LOCALAGENT_BASH_CONTINUATION__'",
+            ):
+                marker = prefix + "\\n"
+                if original_command.startswith(marker):
+                    original_command = original_command[len(marker):]
             import re
             original_command = re.sub(
                 r"^cd /host-workspace/(?:projects|work)/[^ ]+ && ",
