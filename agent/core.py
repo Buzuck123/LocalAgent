@@ -322,9 +322,21 @@ def _sanitize_messages_for_ollama(messages: list[dict], tool_definitions=None) -
                         "were removed from this legacy turn. Their receipt is preserved below; "
                         "inspect the current environment before deciding whether to retry."
                     )
-                    previous["content"] = "\n\n".join(
-                        part for part in (previous_content, unresolved, legacy_content) if part
+                    receipt_text = "\n\n".join(
+                        part for part in (unresolved, legacy_content) if part
                     )
+                    if supported_calls:
+                        # Keep only the calls whose receipts can still be matched.
+                        # Retired receipt evidence is attached as text, but active
+                        # calls remain pending for their corresponding tool replies.
+                        previous["content"] = "\n\n".join(
+                            part for part in (previous_content, receipt_text) if part
+                        )
+                    else:
+                        previous.pop("tool_calls", None)
+                        previous["content"] = "\n\n".join(
+                            part for part in (previous_content, receipt_text) if part
+                        )
                     # Attach the unmatched legacy receipt to its originating assistant
                     # turn; emitting a second assistant message would break protocol order.
                     continue
