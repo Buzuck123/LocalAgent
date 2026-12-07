@@ -317,6 +317,26 @@ def _sanitize_messages_for_ollama(messages: list[dict], tool_definitions=None) -
                         and receipt_call_id
                         and str(call.get("id") or "") == str(receipt_call_id)
                     }
+                    matched_intents = []
+                    for call in previous_calls:
+                        if not isinstance(call, dict) or str(call.get("id") or "") not in matched_call_ids:
+                            continue
+                        function = call.get("function")
+                        if not isinstance(function, dict):
+                            continue
+                        name = str(function.get("name") or "")
+                        if name not in active_names:
+                            continue
+                        arguments = function.get("arguments", {})
+                        if isinstance(arguments, str):
+                            try:
+                                arguments = json.loads(arguments)
+                            except json.JSONDecodeError:
+                                arguments = {}
+                        if isinstance(arguments, dict):
+                            matched_intents.append(
+                                f"{name}({json.dumps(arguments, ensure_ascii=False, default=str)})"
+                            )
                     supported_calls = [
                         call for call in previous_calls
                         if isinstance(call, dict)
@@ -326,6 +346,14 @@ def _sanitize_messages_for_ollama(messages: list[dict], tool_definitions=None) -
                     ]
                     previous["tool_calls"] = supported_calls
                     previous_content = str(previous.get("content") or "").strip()
+                    if matched_intents:
+                        previous_content = "\\n\\n".join(
+                            part for part in (
+                                previous_content,
+                                "Supported intent from the old tool call (not replayed): "
+                                + "; ".join(matched_intents),
+                            ) if part
+                        )
                     unresolved = (
                         f"{len(previous_calls) - len(supported_calls)} retired tool request(s) "
                         "were removed from this legacy turn. Their receipt is preserved below; "
