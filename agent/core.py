@@ -309,11 +309,20 @@ def _sanitize_messages_for_ollama(messages: list[dict], tool_definitions=None) -
                 ):
                     previous = sanitized[-1]
                     previous_calls = previous["tool_calls"]
+                    receipt_call_id = message.get("tool_call_id")
+                    matched_call_ids = {
+                        str(call.get("id"))
+                        for call in previous_calls
+                        if isinstance(call, dict)
+                        and receipt_call_id
+                        and str(call.get("id") or "") == str(receipt_call_id)
+                    }
                     supported_calls = [
                         call for call in previous_calls
                         if isinstance(call, dict)
                         and isinstance(call.get("function"), dict)
                         and str(call["function"].get("name") or "") in active_names
+                        and str(call.get("id") or "") not in matched_call_ids
                     ]
                     previous["tool_calls"] = supported_calls
                     previous_content = str(previous.get("content") or "").strip()
