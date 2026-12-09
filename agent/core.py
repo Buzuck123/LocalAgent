@@ -2720,23 +2720,33 @@ def _update_project_knowledge_after_stage(
     return {"updated_documents": list(updates), "handoff_saved": True}
 
 
-def _git_task_checkpoint(conversation_id: str, task_id: str, label: str, *, rollback: bool = False) -> dict:
+def _git_task_checkpoint(
+    conversation_id: str, task_id: str, label: str, *,
+    rollback: bool = False, rollback_before_stage_id: str | None = None,
+) -> dict:
     """Create/restore a Git checkpoint strictly inside this task's project root."""
     import shlex
     from .sandbox_manager import sandbox_manager
 
     root = _task_project_root(task_id)
     qroot = shlex.quote(root)
-    if rollback:
-        # Refuse to touch a parent/shared repository if this task root is nested in one.
+    root_guard = f'test "$(git -C {qroot} rev-parse --show-toplevel 2>/dev/null)" = {qroot}'
+    if rollback_before_stage_id:
+        accepted_label = shlex.quote(f"Accepted stage {rollback_before_stage_id}:")
         command = (
-            f"test \"$(git -C {qroot} rev-parse --show-toplevel 2>/dev/null)\" = {qroot} "
-            f"&& git -C {qroot} reset --hard HEAD "
-            f"&& git -C {qroot} clean -fd -- ."
+            root_guard
+            + f" && accepted_commit=$(git -C {qroot} log --format=%H --grep={accepted_label} -n 1)"
+            + ' && test -n "$accepted_commit"'
+            + f' && git -C {qroot} reset --hard "$accepted_commit^"'
+            + f" && git -C {qroot} clean -fd -- ."
+        )
+    elif rollback:
+        command = (
+            root_guard
+            + f" && git -C {qroot} reset --hard HEAD"
+            + f" && git -C {qroot} clean -fd -- ."
         )
     else:
-        # A parent workspace may itself be a Git repository. Always create/verify
-        # a nested repository whose top-level is exactly this task's directory.
         command = (
             f"mkdir -p -- {qroot} "
             f"&& if [ \"$(git -C {qroot} rev-parse --show-toplevel 2>/dev/null)\" != {qroot} ]; "
@@ -3406,6 +3416,9 @@ def _review_completed_steps_on_resume(
             _git_task_checkpoint(
                 conversation_id, task_id,
                 f"Resume review rollback before {step.get('id')}", rollback=True,
+                rollback_before_stage_id=(
+                    step.get("id") if decision.get("decision") == "revise_step" else None
+                ),
             )
 
         if decision.get("decision") == "question":
