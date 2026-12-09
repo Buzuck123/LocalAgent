@@ -3043,124 +3043,80 @@ def _parse_step_task_json(content):
 
 
 def _parse_step_decision(content):
-    if not isinstance(content, str):
-        raise ValueError("Оценка этапа не вернула текст")
-    content = content.strip()
-    if content.startswith("```"):
-        lines = content.splitlines()
-        if lines and lines[0].startswith("```"):
-            lines = lines[1:]
-        if lines and lines[-1].strip() == "```":
-            lines = lines[:-1]
-        content = "\n".join(lines).strip()
-    start = content.find("{")
-    end = content.rfind("}")
-    if start < 0 or end < start:
-        raise ValueError("Оценка этапа не вернула JSON")
-    data = json.loads(content[start:end + 1])
+    """Parse Planner's decision-first response and optional branch-specific payload."""
+    data = _parse_json_object(content)
     if not isinstance(data, dict):
-        raise ValueError("Решение этапа должно быть JSON-объектом")
-    decision = data.get("decision")
-    allowed = {"complete_step", "retry_step", "continue_step", "revise_step", "revise_plan", "question"}
-    if decision not in allowed:
-        raise ValueError(f"Недопустимое решение этапа: {decision}")
-    if not isinstance(data.get("reason"), str) or not data["reason"].strip():
+        raise ValueError("Оценка этапа не вернула JSON-объект")
+    raw_decision = data.get("decision")
+    aliases = {
+        "accept": "complete_step",
+        "continue": "continue_step",
+        "revise_stage": "revise_step",
+        "revise_plan": "revise_plan",
+        "blocked": "question",
+        # Read older saved/model response formats during migration.
+        "complete_step": "complete_step",
+        "continue_step": "continue_step",
+        "retry_step": "retry_step",
+        "revise_step": "revise_step",
+        "question": "question",
+    }
+    decision = aliases.get(raw_decision)
+    if decision not in {"complete_step", "continue_step", "revise_step", "revise_plan", "question", "retry_step"}:
+        raise ValueError(f"Недопустимое решение этапа: {raw_decision}")
+    reason = data.get("reason")
+    if not isinstance(reason, str) or not reason.strip():
         raise ValueError("В решении этапа отсутствует reason")
-    # verification is a descriptive receipt, not a decision prerequisite.
-    # Some models correctly return the decision and reason but omit this
-    # optional field; the controller supplies a concise fallback below.
-    verification = data.get("verification")
-    data["verification"] = (
-        verification.strip()
-        if isinstance(verification, str) and verification.strip()
-        else None
-    )
-    if decision in {"retry_step", "continue_step", "revise_step"} and (
-        not isinstance(data.get("task_prompt"), str)
-        or not data["task_prompt"].strip()
-    ):
-        raise ValueError(f"Для {decision} требуется task_prompt")
-    if decision == "question" and (
-        not isinstance(data.get("question"), str) or not data["question"].strip()
-    ):
-        raise ValueError("Для question требуется конкретный вопрос пользователю")
-    reconciled_steps = data.get("reconciled_steps", [])
-    if not isinstance(reconciled_steps, list):
-        raise ValueError("reconciled_steps должен быть списком")
-    normalized_reconciled = []
-    for item in reconciled_steps:
-        if not isinstance(item, dict):
-            continue
-        step_id = item.get("step_id")
-        verification = item.get("verification")
-        if isinstance(step_id, str) and step_id.strip() and isinstance(verification, str) and verification.strip():
-            normalized_reconciled.append({"step_id": step_id.strip(), "verification": verification.strip()[:1200]})
-    data["reconciled_steps"] = normalized_reconciled
-    if decision == "revise_plan":
+    data["decision"] = decision
+    data["reason"] = reason.strip()
+    data["verification"] = None
+    if decision in {"retry_step", "continue_step", "revise_step"} and "task_prompt" in data:
+        if not isinstance(data.get("task_prompt"), str) or not data["task_prompt"].strip():
+            raise ValueError(f"Для {decision} требуется непустой task_prompt")
+    if decision == "question" and "question" in data:
+        if not isinstance(data.get("question"), str) or not data["question"].strip():
+            raise ValueError("Для blocked требуется конкретный вопрос пользователю")
+    if decision == "revise_plan" and "plan_update" in data:
         update = data.get("plan_update")
         if not isinstance(update, dict) or not isinstance(update.get("steps"), list) or not update["steps"]:
             raise ValueError("Для revise_plan требуется непустой plan_update.steps")
         normalized_steps = []
-        # The parser owns temporary step IDs. Remap dependencies that refer to
-        # model-supplied IDs at the same time, while preserving references to
-        # already-completed steps from the existing plan.
         source_id_map = {}
         for index, raw_step in enumerate(update["steps"], start=1):
             if isinstance(raw_step, dict):
                 source_id = raw_step.get("id")
                 if isinstance(source_id, str) and source_id.strip():
                     source_id_map[source_id.strip()] = f"revised_step_{index}"
-
         for index, raw_step in enumerate(update["steps"], start=1):
-            temporary_id = f"revised_step_{index}"
             if isinstance(raw_step, str) and raw_step.strip():
                 description = raw_step.strip()
                 expected_result = description
                 success_criteria = [description]
+                dependencies = []
+                extras = {}
             elif isinstance(raw_step, dict):
                 description = raw_step.get("description")
-                expected_result = raw_step.get("expected_result")
-                if not isinstance(expected_result, str) or not expected_result.strip():
-                    expected_result = description
-                success_criteria = raw_step.get("success_criteria")
-                if success_criteria is None:
-                    success_criteria = [expected_result] if isinstance(expected_result, str) else []
+                expected_result = raw_step.get("expected_result") or description
+                success_criteria = raw_step.get("success_criteria") or [expected_result]
+                dependencies = raw_step.get("dependencies", [])
+                extras = {key: raw_step[key] for key in ("task_prompt",) if key in raw_step}
             else:
-                raise ValueError(f"Новый этап {index} в plan_update должен быть строкой или объектом")
-
-            dependencies = raw_step.get("dependencies", []) if isinstance(raw_step, dict) else []
-            if not isinstance(dependencies, list):
-                raise ValueError(f"Зависимости этапа {index} должны быть списком")
-            if any(not isinstance(dep, str) or not dep.strip() for dep in dependencies):
-                raise ValueError(f"Зависимости этапа {index} должны содержать непустые ID")
-            if len(dependencies) != len(set(dependencies)):
-                raise ValueError(f"Этап {index} содержит повторяющиеся зависимости")
-
+                raise ValueError(f"Новый этап {index} должен быть строкой или объектом")
+            if not isinstance(dependencies, list) or any(not isinstance(dep, str) or not dep.strip() for dep in dependencies):
+                raise ValueError(f"Зависимости этапа {index} должны быть списком непустых ID")
             normalized = {
-                "id": temporary_id,
+                "id": f"revised_step_{index}",
                 "description": description,
                 "expected_result": expected_result,
                 "success_criteria": success_criteria,
-                "dependencies": [
-                    source_id_map.get(dep.strip(), dep.strip())
-                    for dep in dependencies
-                ],
+                "dependencies": [source_id_map.get(dep.strip(), dep.strip()) for dep in dependencies],
+                **extras,
             }
-            if isinstance(raw_step, dict):
-                for key in ("task_prompt", "acceptance_check"):
-                    if key in raw_step:
-                        normalized[key] = raw_step[key]
             normalized_steps.append(normalized)
-
-        validation_steps = []
-        for step in normalized_steps:
-            validation_step = dict(step)
-            validation_step.pop("dependencies", None)
-            validation_steps.append(validation_step)
+        validation_steps = [{k: v for k, v in step.items() if k != "dependencies"} for step in normalized_steps]
         create_plan("Проверка структуры пересмотренного плана", validation_steps)
         data["plan_update"] = {"steps": normalized_steps}
     return data
-
 
 
 def _validate_revision_size_for_plan(plan, decision):
