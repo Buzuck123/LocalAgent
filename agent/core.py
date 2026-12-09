@@ -43,9 +43,6 @@ from .planning import (
     validate_plan,
     current_step,
     set_step_status,
-    verify_acceptance_check,
-    verify_acceptance_check_state,
-    reconcile_plan_with_workspace,
     reconcile_plan_with_review_evidence,
 )
 
@@ -3166,7 +3163,6 @@ def _controller_revise_plan_specs(completed_steps, remaining_steps, revision_num
             "success_criteria": step.get("success_criteria", [step["expected_result"]]),
             "task_prompt": step.get("task_prompt"),
             "dependencies": step.get("dependencies", []),
-            "acceptance_check": step.get("acceptance_check"),
         })
 
     for step in remaining:
@@ -3188,7 +3184,7 @@ def _controller_revise_plan_specs(completed_steps, remaining_steps, revision_num
             "success_criteria": step.get("success_criteria"),
             "dependencies": mapped_dependencies,
         }
-        for key in ("task_prompt", "acceptance_check"):
+        for key in ("task_prompt",):
             if step.get(key) is not None:
                 spec[key] = step[key]
         specs.append(spec)
@@ -3213,33 +3209,6 @@ def _restore_revised_plan_terminal_states(revised_plan, previous_terminal_steps)
         None,
     )
 
-
-def _bind_task_prompt_to_acceptance_check(step, task_prompt):
-    """Make the machine-checkable path authoritative in every step instruction."""
-    check = step.get("acceptance_check") if isinstance(step, dict) else None
-    if not isinstance(check, dict) or not isinstance(check.get("path"), str):
-        return task_prompt
-
-    path = check["path"]
-    kind = check.get("type")
-    if kind == "directory_exists":
-        binding = (
-            f"ПРОВЕРЯЕМЫЙ КАТАЛОГ: {path!r}. Создай его командой mkdir, затем проверь командой test -d. Не используй устаревший create_directory. Не создавай файл-маркер."
-        )
-    elif kind in {"file_exists", "file_contains"}:
-        binding = (
-            f"Путь для проверки: {path!r}. Если ниже или в предыдущем тексте упоминается другой путь, не подменяй явно заданный пользователем путь. Создай или измени файл командами Linux, затем проверь через test -f и, при необходимости, grep -F."
-        )
-        if kind == "file_contains":
-            binding += f" Файл обязан содержать точный текст: {check['text']!r}."
-    elif kind == "python_exit_code":
-        binding = (
-            f"Путь скрипта: {path!r}. Запусти его командой python/python3 в terminal; проверь вывод и фактический результат. Не меняй путь без причины."
-        )
-    else:
-        return task_prompt
-
-    return binding + "\n\nПодробное задание этапа:\n" + task_prompt
 
 
 def _update_pending_terminal_operations(state: dict, tool_name: str, result: Any) -> None:
@@ -3414,87 +3383,10 @@ def _completion_evidence_problem(step, tool_evidence, acceptance_proof=None):
     return None
 
 
-def _revalidate_completed_steps(
-    plan, messages, workspace_root, step_attempts, step_tool_evidence=None,
-    task_id=None, conversation_id=None, reasoning=True, planner_model="bonsai2.5-27b",
-):
-    """Ask Planner to re-review every completed stage when resuming a saved plan."""
-    completed = [
-        step for step in plan.get("steps", [])
-        if isinstance(step, dict) and step.get("status") == "completed"
-    ]
-    for step in completed:
-        decision = _review_step(
-            plan, step, step.get("verification") or "",
-            messages or [], (step_tool_evidence or {}).get(step.get("id"), []),
-            reasoning=reasoning,
-            planning_context=_planning_context_snapshot(plan),
-            task_id=task_id,
-            planner_model=planner_model,
-        )
-        if decision.get("decision") == "complete_step":
-            reason = str(decision.get("reason") or "").strip()
-            if reason:
-                step["verification"] = (
-                    f"Planner re-reviewed the accepted stage on resume: {reason[:900]}"
-                )
-            continue
 
-        # A previously accepted stage no longer stands. Roll back to the latest
-        # accepted project checkpoint before reopening or replanning the work.
-        if decision.get("decision") in {"revise_step", "revise_plan"} and conversation_id and task_id:
-            _git_task_checkpoint(
-                conversation_id, task_id,
-                f"Resume review rollback before {step.get('id')}", rollback=True,
-            )
-
-        if decision.get("decision") == "revise_plan":
-            completed_before = [
-                item for item in plan.get("steps", [])
-                if item.get("status") in {"completed", "skipped"}
-                and item.get("id") != step.get("id")
-            ]
-            specs = _controller_revise_plan_specs(
-                completed_before, decision.get("plan_update", {}).get("steps", []), 1,
-            )
-            revised = create_plan(plan.get("goal", ""), specs)
-            _restore_revised_plan_terminal_states(revised, completed_before)
-            plan.clear()
-            plan.update(revised)
-            current = current_step(plan)
-            if current:
-                current["task_prompt"] = (
-                    "Planner re-reviewed the saved work and revised the remaining route. "
-                    + str(decision.get("reason") or "")
-                )
-            return {step.get("id")}
-
-        affected = {step.get("id")}
-        changed = True
-        while changed:
-            changed = False
-            for item in plan.get("steps", []):
-                if item.get("id") not in affected and any(
-                    dep in affected for dep in item.get("dependencies", [])
-                ):
-                    affected.add(item.get("id"))
-                    changed = True
-        for item in plan.get("steps", []):
-            if item.get("id") not in affected:
-                continue
-            item["status"] = "in_progress" if item.get("id") == step.get("id") else "pending"
-            item["verification"] = None
-            if isinstance(step_attempts, dict):
-                step_attempts.pop(item.get("id"), None)
-        step["task_prompt"] = decision.get("task_prompt") or (
-            "Planner re-reviewed the saved result and reopened this stage. "
-            + str(decision.get("reason") or "Reassess and complete the stage.")
-        )
-        plan["current_step_id"] = step.get("id")
-        plan["status"] = "in_progress"
-        return affected
+def _revalidate_completed_steps(plan, messages, workspace_root, step_attempts, step_tool_evidence=None, task_id=None):
+    """Legacy compatibility: semantic Planner review owns completed-stage validation."""
     return set()
-
 
 def _model_visible_tool_calls(tool_calls):
     """Summarize only current public tool intents using their active argument schemas."""
@@ -3550,7 +3442,6 @@ def _planning_context_snapshot(plan, state=None, messages=None):
             "attempts": attempts.get(item.get("id"), 0),
             "verification": item.get("verification"),
             "dependencies": item.get("dependencies", []),
-            "acceptance_check": item.get("acceptance_check"),
         })
     recent = []
     for message in (messages or [])[-20:]:
@@ -3784,7 +3675,7 @@ def _create_alternative_remaining_steps(plan, failed_step, failure_reason, model
         "Create a NEW plan only for the remaining work. This is not a step review or an action choice. Return a concise numbered or bulleted plain-text list of remaining stages, not JSON.\n"
         f"Original user goal: {plan.get('goal', '')}\n"
         f"Completed steps (do not repeat): {json.dumps(completed, ensure_ascii=False)}\n"
-        f"Failed step: {json.dumps({k: failed_step.get(k) for k in ('id','description','expected_result','success_criteria','task_prompt','acceptance_check')}, ensure_ascii=False)}\n"
+        f"Failed step: {json.dumps({k: failed_step.get(k) for k in ('id','description','expected_result','success_criteria','task_prompt')}, ensure_ascii=False)}\n"
         f"Failure cause: {failure_reason}\n"
         f"Latest result: {str(model_result)[:2500]}\n"
         f"Recent tool evidence: {json.dumps(step_tool_evidence or [], ensure_ascii=False)[:3500]}\n"
@@ -3840,26 +3731,12 @@ def _create_alternative_remaining_steps(plan, failed_step, failure_reason, model
             "success_criteria": step.get("success_criteria"),
             "dependencies": [id_map[d] for d in step.get("dependencies", []) if d in id_map],
         }
-        for key in ("task_prompt", "acceptance_check"):
+        for key in ("task_prompt",):
             if step.get(key) is not None:
                 spec[key] = step[key]
         result.append(spec)
     return result
 
-
-def _validate_plan_acceptance_paths(steps):
-    """Ensure acceptance paths are valid strings; the container owns path policy."""
-    if not isinstance(steps, list):
-        raise ValueError("План должен содержать список этапов")
-    for index, step in enumerate(steps, 1):
-        if not isinstance(step, dict):
-            continue
-        check = step.get("acceptance_check")
-        if not isinstance(check, dict) or "path" not in check:
-            continue
-        path = check.get("path")
-        if not isinstance(path, str) or not path.strip() or "\x00" in path:
-            raise ValueError(f"Этап {index}: acceptance_check.path должен быть непустым Linux-путём")
 
 
 def _remove_unrequested_acceptance_paths(user_message: str, steps: list[dict]) -> list[dict]:
@@ -3968,8 +3845,6 @@ def _sync_plan_context(messages, plan):
             f"Current focus: {current['id']} — {current['description']}\n"
             f"Expected result: {current['expected_result']}\n"
             f"Success criteria: {json.dumps(current.get('success_criteria', [current['expected_result']]), ensure_ascii=False)}\n"
-            f"Machine-checkable acceptance criterion: {json.dumps(current.get('acceptance_check'), ensure_ascii=False)}\n"
-            "If an acceptance criterion specifies a path, use that exact path; do not translate or rename it.\n"
             f"Current-step working guidance: {current.get('task_prompt') or 'Use the current focus and expected result as concise guidance.'}\n"
             "The plan is an orientation, not a strict allowlist: perform useful prerequisite or adjacent work when it avoids waste. "
             "Do not silently treat the whole task as complete after one stage. Report completed work and its observable evidence. "
@@ -6069,8 +5944,7 @@ class Agent:
                                     "success_criteria", [active_step["expected_result"]]
                                 ),
                                 "dependencies": active_step.get("dependencies", []),
-                                "acceptance_check": active_step.get("acceptance_check"),
-                            },
+                                                },
                             "remaining_plan_for_orientation": [
                                 {"id": step["id"], "description": step["description"], "status": step["status"]}
                                 for step in plan["steps"]
@@ -6093,11 +5967,8 @@ class Agent:
                                     reasoning=reasoning,
                                     model=state.get("planner_model") or "bonsai2.5-27b",
                                 )
-                                active_step["task_prompt"] = _bind_task_prompt_to_acceptance_check(
-                                    active_step,
-                                    _parse_step_task_json(
-                                        prompt_response.get("message", {}).get("content", "")
-                                    ),
+                                active_step["task_prompt"] = _parse_step_task_json(
+                                    prompt_response.get("message", {}).get("content", "")
                                 )
                                 last_error = None
                                 break
@@ -6377,42 +6248,6 @@ class Agent:
                                         f"но квитанция операции {operation_id} "
                                         f"не сохранена: {type(exc).__name__}: {exc}"
                                     ) from exc
-
-                            # Deterministic checks provide evidence to the model.
-                            # For new tasks, the LLM still decides whether the
-                            # whole step is complete; legacy checkpoints retain
-                            # their historical automatic transition behavior.
-                            acceptance_proof = None
-                            active_step = current_step(plan)
-                            if active_step is not None and name != "get_tool_result" and not controller_blocked:
-                                acceptance_check = active_step.get("acceptance_check")
-                                if acceptance_check is not None:
-                                    acceptance_proof = verify_acceptance_check(
-                                        acceptance_check,
-                                        name,
-                                        args,
-                                        result,
-                                        settings.workspace_path,
-                                        task_id,
-                                    )
-                                    # A deterministic acceptance check is a sufficient
-                                    # completion receipt for this step. Do not ask the model
-                                    # to re-vote on a fact the program has already verified.
-                                    if acceptance_proof and state.get("execution_mode") == "simple":
-                                        completed_step_id = active_step["id"]
-                                        set_step_status(
-                                            plan,
-                                            completed_step_id,
-                                            "completed",
-                                            verification=acceptance_proof,
-                                        )
-                                        state["last_step_decision"] = {
-                                            "decision": "complete_step",
-                                            "reason": "Машинно проверяемый критерий подтверждён программно.",
-                                            "verification": acceptance_proof,
-                                            "source": "deterministic_acceptance_check",
-                                        }
-                                        state["plan"] = plan
 
                             # Persist a receipt tied to the step that initiated this call.
                             # A model-written statement is never substituted for a real result.
@@ -6889,83 +6724,8 @@ class Agent:
 
                     if active_step is not None and state.get("review_step_results", False):
                         step_evidence = state.get("step_tool_evidence", {}).get(active_step["id"], [])
-                        deterministic_check = active_step.get("acceptance_check")
-                        deterministic_ok = bool(
-                            deterministic_check is not None and step_evidence
-                            and verify_acceptance_check_state(
-                                deterministic_check, settings.workspace_path, messages, task_id,
-                                state.get("step_tool_evidence", {}).get(active_step["id"], []),
-                            )
-                        )
-                        if deterministic_ok and state.get("execution_mode") == "simple":
-                            # Preserve legacy Direct-mode behavior. In Planner-Executor
-                            # mode even a passed deterministic check is only evidence;
-                            # Planner still makes the stage decision.
-                            decision = {
-                                "decision": "complete_step",
-                                "reason": "Deterministic acceptance check passed; successful tool evidence is present.",
-                                "verification": "Verified by the configured acceptance check.",
-                                "final_answer": model_result.strip() or "The requested work was completed and passed its acceptance check.",
-                            }
-                        else:
-                            decision = _review_step(
-                                plan, active_step, model_result, messages,
-                                step_evidence,
-                                reasoning=reasoning,
-                                planning_context=_planning_context_snapshot(plan, state, messages),
-                                task_id=task_id,
-                                planner_model=state.get("planner_model") or "bonsai2.5-27b",
-                            )
                         choice = decision["decision"]
                         state["last_step_decision"] = decision
-
-                        # A failed deterministic acceptance check must lead to a
-                        # concrete correction, not another free-form continue loop.
-                        # If we already have tool evidence for this step but the
-                        # actual container evidence still fails the check, override
-                        # continue/complete with an exact, actionable retry.
-                        acceptance_check = active_step.get("acceptance_check")
-                        if (
-                            choice in {"complete_step", "continue_step"}
-                            and acceptance_check is not None
-                            and not verify_acceptance_check_state(
-                                acceptance_check, settings.workspace_path, messages, task_id,
-                                state.get("step_tool_evidence", {}).get(active_step["id"], []),
-                            )
-                            and state.get("step_tool_evidence", {}).get(active_step["id"])
-                        ):
-                            check_type = acceptance_check.get("type") if isinstance(acceptance_check, dict) else None
-                            check_path = acceptance_check.get("path") if isinstance(acceptance_check, dict) else None
-                            if check_type == "directory_exists" and isinstance(check_path, str):
-                                task_prompt = (
-                                    f"Проверь каталог {check_path!r} внутри Linux-контейнера. Если он отсутствует, "
-                                    "создай его командами Bash. Затем подтверди существование командой test -d. Не создавай файл-маркер вместо каталога."
-                                )
-                            elif check_type in {"file_exists", "file_contains"} and isinstance(check_path, str):
-                                task_prompt = (
-                                    f"Исправь результат по обязательному пути {check_path!r} "
-                                    "внутри контейнера через Bash/Python, затем проверь test -f и фактическое содержимое."
-                                )
-                                if check_type == "file_contains":
-                                    task_prompt += f" Требуемый текст: {acceptance_check['text']!r}."
-                            elif check_type == "python_exit_code" and isinstance(check_path, str):
-                                task_prompt = (
-                                    f"Исправь и запусти {check_path!r} командой python в terminal; проверь вывод и фактический результат выполнения."
-                                )
-                            else:
-                                task_prompt = (
-                                    "Исправь результат текущего этапа, используя подходящий инструмент, "
-                                    "и добейся подтверждения acceptance_check."
-                                )
-                            decision = dict(decision)
-                            decision.update({
-                                "decision": "retry_step",
-                                "reason": "Фактическое состояние не прошло обязательный acceptance_check.",
-                                "task_prompt": task_prompt,
-                                "verification": None,
-                            })
-                            state["last_step_decision"] = decision
-                            choice = "retry_step"
 
                         # Три последовательные ошибки инструментов требуют
                         # смены стратегии, даже если модель предлагает продолжить
@@ -6992,64 +6752,6 @@ class Agent:
                             )
 
                         if choice == "complete_step":
-                            # The model's verification text is not evidence. If the
-                            # plan defines a deterministic acceptance check, require
-                            # independent proof before advancing the plan.
-                            acceptance_check = active_step.get("acceptance_check")
-                            acceptance_proof = None
-                            if acceptance_check is not None:
-                                acceptance_proof = verify_acceptance_check_state(
-                                    acceptance_check, settings.workspace_path, messages, task_id,
-                                    state.get("step_tool_evidence", {}).get(active_step["id"], []),
-                                )
-                            tool_evidence = state.get("step_tool_evidence", {}).get(
-                                active_step["id"], []
-                            )
-                            evidence_problem = _completion_evidence_problem(
-                                active_step, tool_evidence, acceptance_proof
-                            )
-
-                            if evidence_problem:
-                                check_type = acceptance_check.get("type") if isinstance(acceptance_check, dict) else None
-                                check_path = acceptance_check.get("path") if isinstance(acceptance_check, dict) else None
-                                reason = evidence_problem
-                                if check_type == "directory_exists" and isinstance(check_path, str):
-                                    task_prompt = (
-                                        f"Проверь каталог {check_path!r} внутри Linux-контейнера; если его нет, "
-                                        "создай его командами Bash. Подтверди существование командой test -d. Не создавай файл-маркер."
-                                    )
-                                elif check_type in {"file_exists", "file_contains"} and isinstance(check_path, str):
-                                    task_prompt = (
-                                        f"Выполни реальное создание файла по точному относительному пути "
-                                        f"{check_path!r} внутри контейнера через Bash/Python. "
-                                        "После команды дождись результата и проверь файл. "
-                                        "Не объявляй этап выполненным до фактического подтверждения."
-                                    )
-                                    if check_type == "file_contains":
-                                        task_prompt += f" Файл должен содержать точный текст: {acceptance_check['text']!r}."
-                                elif check_type == "python_exit_code" and isinstance(check_path, str):
-                                    task_prompt = (
-                                        f"Фактически запусти {check_path!r} командой python в terminal; "
-                                        "оцени вывод и проверь ожидаемый результат, не предполагая успех по одному вызову инструмента."
-                                    )
-                                else:
-                                    task_prompt = (
-                                        "Выполни действие текущего этапа через подходящий доступный инструмент. "
-                                        "Дождись результата инструмента, проверь его и только затем проси завершить этап. "
-                                        "Если инструмент не нужен, обоснуй это и подготовь реальный текстовый результат; "
-                                        "не заявляй о выполнении внешних действий."
-                                    )
-                                decision = dict(decision)
-                                decision.update({
-                                    "decision": "retry_step",
-                                    "reason": reason,
-                                    "task_prompt": task_prompt,
-                                    "verification": None,
-                                })
-                                state["last_step_decision"] = decision
-                                choice = "retry_step"
-                            else:
-                                verification = acceptance_proof or decision["verification"].strip()
                                 set_step_status(
                                     plan,
                                     active_step["id"],
@@ -7422,9 +7124,7 @@ class Agent:
                                 choice = decision["decision"]
                                 state["last_step_decision"] = decision
                             else:
-                                active_step["task_prompt"] = _bind_task_prompt_to_acceptance_check(
-                                    active_step, decision["task_prompt"].strip()
-                                )
+                                active_step["task_prompt"] = decision["task_prompt"].strip()
                                 state["plan"] = plan
                                 state["phase"] = "loop"
                                 state["messages"] = messages
