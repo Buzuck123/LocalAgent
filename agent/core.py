@@ -3411,10 +3411,7 @@ def _build_tool_messages(tool_name: str, content: str) -> list[dict]:
 
 
 def _completion_evidence_problem(step, tool_evidence, acceptance_proof=None):
-    """Only explicit machine-checkable criteria are hard gates; ordinary steps use review."""
-    check = step.get("acceptance_check")
-    if check is not None and not acceptance_proof:
-        return "Обязательный машинно проверяемый acceptance_check не подтверждён."
+    """Planner's semantic review decides stage acceptance; tool history is not a gate."""
     return None
 
 
@@ -5615,6 +5612,13 @@ class Agent:
             # Restore a saved plan without calling the model again.
             plan = checkpoint.get("plan")
             saved_checkpoint_messages = checkpoint.get("messages")
+            # Legacy checkpoints may carry deterministic acceptance checks.
+            # Current Planner review is the only semantic acceptance authority.
+            if isinstance(plan, dict):
+                for saved_step in plan.get("steps", []):
+                    if isinstance(saved_step, dict):
+                        saved_step.pop("acceptance_check", None)
+                        saved_step.pop("completion_mode", None)
 
             if not validate_plan(plan):
                 if saved_checkpoint_messages:
