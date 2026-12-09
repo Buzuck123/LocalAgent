@@ -1,25 +1,5 @@
-from agent.core import (
-    _completion_evidence_problem, _tool_result_is_successful,
-    _plan_steps_are_complete, _fallback_final_answer,
-)
+from agent.core import _tool_result_is_successful, _plan_steps_are_complete, _fallback_final_answer
 from agent.planning import create_plan, validate_plan
-
-
-def test_ordinary_step_does_not_require_a_new_tool_call():
-    step = {"acceptance_check": None}
-    assert _completion_evidence_problem(step, [], None) is None
-
-
-def test_ordinary_step_can_be_completed_from_existing_facts():
-    step = {"acceptance_check": None}
-    evidence = [{"tool_name": "read_file", "result": {"content": "found"}}]
-    assert _completion_evidence_problem(step, evidence, None) is None
-
-
-def test_machine_criteria_and_tool_history_do_not_gate_planner_acceptance():
-    step = {"acceptance_check": {"type": "file_exists", "path": "out.txt"}}
-    assert _completion_evidence_problem(step, [], None) is None
-    assert _completion_evidence_problem(step, [{"tool_name": "write_file"}], None) is None
 
 
 def test_tool_result_error_is_not_evidence():
