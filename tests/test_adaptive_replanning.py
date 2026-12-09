@@ -27,6 +27,17 @@ def test_review_requires_plan_revision_after_retry_budget(monkeypatch):
                 ]
             },
         },
+        {
+            "plan_update": {
+                "steps": [{
+                    "id": "alternative_step",
+                    "description": "Использовать альтернативный способ",
+                    "expected_result": "Результат получен",
+                    "success_criteria": ["Результат подтверждён инструментом"],
+                    "dependencies": [],
+                }]
+            }
+        },
     ]
 
     def fake_client_chat(messages, tools=None, reasoning=True, model=None):
@@ -57,7 +68,7 @@ def test_review_requires_plan_revision_after_retry_budget(monkeypatch):
     )
 
     assert decision["decision"] == "revise_plan"
-    assert len(calls) == 2
+    assert len(calls) == 3
     first_payload = json.loads(calls[0][1]["content"])
     assert "нужен другой подход" in first_payload["revision_required"]
     second_payload = json.loads(calls[1][1]["content"])
