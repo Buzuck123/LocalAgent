@@ -2605,14 +2605,13 @@ Do not implement the project, write or edit its source files, or perform the Exe
 
 When revising a stage or plan, use the whole task, actual project state, completed-stage results, and what failed before. Avoid repeating previous approaches. Never claim that a check ran unless you actually ran it or its result was supplied.
 
-Return one compact JSON object, without Markdown:
-{"decision":"complete_step | continue_step | revise_step | revise_plan | question","reason":"what was tried and why it cannot proceed","question":"specific question for the user, only for question","verification":"optional concise evidence note for complete_step","reconciled_steps":[{"step_id":"existing later step id","verification":"concrete observed result"}],"task_prompt":"next instruction, only for continue_step/revise_step","plan_update":{"steps":["remaining stage 1","remaining stage 2"]}}
-Rules:
-- `verification` is optional. Do not repeat or invalidate an otherwise sound decision because this descriptive note is absent; the controller creates a concise receipt from `reason` and the executor result.
+First return only the decision and a concise reason as JSON:
+{"decision":"accept | continue | revise_stage | revise_plan | blocked","reason":"brief explanation of the choice"}
+Do not include task_prompt, plan_update, or question in this first response. The controller will request only the branch-specific follow-up after validating the decision.
 - You may accept a stage when the Executor produced a useful, usable partial result even if it does not perfectly match every expectation. Explain the gap and update the next stage or remaining plan so the project moves forward from the actual state. Do not demand perfection when adapting the plan is more sensible.
 - Evaluate completion against the current stage only, not the whole project. Work performed for later stages does not by itself satisfy the current stage.
 - Detect scope leakage: if the executor performed work belonging to later stages, list each demonstrably completed later stage in `reconciled_steps` using its exact existing step_id and concrete observed evidence. Do not include work that was merely planned or attempted. Preserve results and do not demand that already completed work be repeated. Return an empty list when no later stage is demonstrably complete.
-- Assistant text alone is not proof of an external action. Respect any existing machine-checkable acceptance criterion.
+- Judge the stage semantically from the Executor report and relevant project state. Do not use a formal machine acceptance_check or tool-history gate.
 - Evidence marked `task_level_before_planning` records real successful actions from before this plan existed. Use it to understand what has already been done and avoid repeating it, but do not treat it alone as proof that the current stage is complete; inspect the actual outputs and compare them with the current stage criteria.
 - continue_step means continue the same stage in the same Executor context; task_prompt contains only the additional clarification/instruction and is required.
 - revise_step means replace the current stage approach. Provide a revised task_prompt. The controller restores the Git checkpoint from before this stage and starts a fresh Executor context. Consider previous stage instructions and attempts supplied in planning_context; do not repeat a failed approach.
