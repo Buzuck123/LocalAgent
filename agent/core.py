@@ -3376,8 +3376,8 @@ def _build_tool_messages(tool_name: str, content: str) -> list[dict]:
     return [message]
 
 
-def _revalidate_completed_steps(
-    plan, messages, workspace_root, step_attempts, step_tool_evidence=None,
+def _review_completed_steps_on_resume(
+    plan, messages, step_attempts, step_tool_evidence=None,
     task_id=None, conversation_id=None, reasoning=True, planner_model="bonsai2.5-27b",
 ):
     """Ask Planner to re-review every completed stage when resuming a saved plan."""
@@ -5622,9 +5622,8 @@ class Agent:
                 checkpoint.get("raw_tool_result_archive", {}),
             )
             reopened_steps = (
-                _revalidate_completed_steps(
-                    plan, messages, getattr(settings, "workspace_path", "."),
-                    step_attempts, step_tool_evidence, None if legacy_tool_compat else task_id,
+                _review_completed_steps_on_resume(
+                    plan, messages, step_attempts, step_tool_evidence, None if legacy_tool_compat else task_id,
                     conversation_id=cid,
                     reasoning=reasoning,
                     planner_model=checkpoint.get("planner_model") or "bonsai2.5-27b",
