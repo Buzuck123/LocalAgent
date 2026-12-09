@@ -29,8 +29,8 @@ def test_resume_rechecks_completed_stage_with_planner(monkeypatch):
         "task_prompt": "Уточни первый этап",
     })
 
-    affected = core._revalidate_completed_steps(
-        plan, [], ".", attempts, {}, "task-id",
+    affected = core._review_completed_steps_on_resume(
+        plan, [], attempts, {}, "task-id",
         conversation_id="conversation-id",
     )
 
