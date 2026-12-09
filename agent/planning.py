@@ -169,20 +169,9 @@ def validate_plan(plan: Any) -> bool:
 def reconcile_plan_with_review_evidence(
     plan: dict[str, Any],
     reviewed_steps: list[dict[str, Any]],
-    tool_evidence: list[dict[str, Any]],
-    workspace_root: str | Path,
-    messages: list[dict[str, Any]] | None = None,
-    task_id: str | None = None,
     after_step_id: str | None = None,
-    require_acceptance_check: bool = True,
 ) -> list[dict[str, str]]:
-    """Reconcile scope-leaked work identified by the step reviewer.
-
-    The reviewer may identify later stages already completed while working on the
-    current stage. Only existing future step IDs are considered. Successful tool
-    receipts are mandatory; stages with deterministic acceptance checks additionally
-    require those checks to pass locally. Dependencies are evaluated in plan order.
-    """
+    """Reconcile later stages explicitly accepted by the Planner's semantic review."""
     if not validate_plan(plan):
         raise ValueError("Некорректный план")
     if not isinstance(reviewed_steps, list) or not reviewed_steps:
@@ -220,7 +209,7 @@ def reconcile_plan_with_review_evidence(
         # The Planner's explicit review is the acceptance signal. Tool history
         # and machine-checkable file criteria do not veto semantic reconciliation.
         item["status"] = "completed"
-        item["verification"] = "Reconciled by step reviewer against successful tool evidence: " + verification
+        item["verification"] = "Reconciled by Planner review: " + verification
         completed_ids.add(step_id)
         reconciled.append({"step_id": step_id, "verification": item["verification"]})
 
