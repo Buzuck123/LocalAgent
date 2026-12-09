@@ -3378,12 +3378,6 @@ def _build_tool_messages(tool_name: str, content: str) -> list[dict]:
     return [message]
 
 
-def _completion_evidence_problem(step, tool_evidence, acceptance_proof=None):
-    """Planner's semantic review decides stage acceptance; tool history is not a gate."""
-    return None
-
-
-
 def _revalidate_completed_steps(
     plan, messages, workspace_root, step_attempts, step_tool_evidence=None,
     task_id=None, conversation_id=None, reasoning=True, planner_model="bonsai2.5-27b",
