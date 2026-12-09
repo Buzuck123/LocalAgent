@@ -1,4 +1,4 @@
-from agent.core import _completion_evidence_problem, _parse_step_decision, PLAN_SYSTEM_PROMPT
+from agent.core import _completion_evidence_problem, _parse_step_decision, STEP_REVIEW_SYSTEM_PROMPT
 from agent.planning import create_plan, validate_plan
 
 
@@ -29,4 +29,4 @@ def test_machine_criteria_and_tool_evidence_do_not_gate_acceptance():
 
 
 def test_planner_prompt_uses_semantic_review_not_machine_acceptance():
-    assert "Do not use a formal machine acceptance_check or tool-history gate." in PLAN_SYSTEM_PROMPT
+    assert "Do not use a formal machine acceptance_check or tool-history gate." in STEP_REVIEW_SYSTEM_PROMPT
