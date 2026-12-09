@@ -3454,6 +3454,8 @@ def _revalidate_completed_steps(
             item["verification"] = None
             if isinstance(step_attempts, dict):
                 step_attempts.pop(item.get("id"), None)
+            if isinstance(step_tool_evidence, dict):
+                step_tool_evidence.pop(item.get("id"), None)
         step["task_prompt"] = decision.get("task_prompt") or (
             "Planner re-reviewed the saved result and reopened this stage. "
             + str(decision.get("reason") or "Reassess and complete the stage.")
