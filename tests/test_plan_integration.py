@@ -253,9 +253,6 @@ def test_review_reconciliation_marks_scope_leaked_future_stage_complete(tmp_path
             {"step_id": "step_2", "verification": "report.xlsx создан и прочитан; в книге четыре листа"},
             {"step_id": "step_3", "verification": "summary.json создан и сверка значений прошла"},
         ],
-        [{"tool_name": "terminal", "result_summary": '{"exit_code": 0}'}],
-        workspace,
-        messages=[],
         after_step_id="step_1",
     )
 
