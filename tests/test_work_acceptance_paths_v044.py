@@ -1,24 +1,23 @@
-from agent.planning import verify_acceptance_check, verify_acceptance_check_state
-from agent.tools import _task_work_directory
+from agent.planning import create_plan, validate_plan
 
 
-def test_legacy_work_file_receipt_can_still_be_read_for_migration(tmp_path):
-    task_id = "task-test-legacy"
-    work_dir, _ = _task_work_directory(tmp_path, task_id)
-    output = work_dir / "result.csv"
-    output.write_text("name,value\nA,1\n", encoding="utf-8")
-    check = {"type": "file_contains", "path": "/work/result.csv", "text": "A,1"}
-    args = {"path": "/work/result.csv", "content": "name,value\nA,1\n"}
-    result = {"path": "/work/result.csv", "bytes_written": output.stat().st_size}
-    assert verify_acceptance_check(check, "write_file", args, result, tmp_path, task_id)
-    assert verify_acceptance_check_state(check, tmp_path, [], task_id)
+def test_legacy_work_path_check_is_not_part_of_current_plan_schema():
+    plan = create_plan("Создать файл в рабочей директории", [{
+        "id": "step_1",
+        "description": "Создать файл",
+        "expected_result": "Файл создан",
+        "acceptance_check": {"type": "file_exists", "path": "/work/result.csv"},
+    }])
+    assert validate_plan(plan)
+    assert "acceptance_check" not in plan["steps"][0]
 
 
-def test_legacy_work_python_receipt_is_not_used_for_new_stage_acceptance(tmp_path):
-    task_id = "task-test-python"
-    work_dir, _ = _task_work_directory(tmp_path, task_id)
-    script = work_dir / "script.py"
-    script.write_text("assert 1 + 1 == 2\n", encoding="utf-8")
-    check = {"type": "python_tests_passed", "path": "/work/script.py"}
-    result = {"script": "/work/script.py", "exit_code": 0, "timed_out": False}
-    assert verify_acceptance_check(check, "run_python", {"path": "/work/script.py"}, result, tmp_path, task_id)
+def test_legacy_python_acceptance_receipt_is_not_a_stage_gate():
+    plan = create_plan("Запустить скрипт", [{
+        "id": "step_1",
+        "description": "Запустить скрипт",
+        "expected_result": "Скрипт выполнил задачу",
+        "acceptance_check": {"type": "python_tests_passed", "path": "/work/script.py"},
+    }])
+    assert validate_plan(plan)
+    assert "acceptance_check" not in plan["steps"][0]
