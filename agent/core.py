@@ -3414,54 +3414,86 @@ def _completion_evidence_problem(step, tool_evidence, acceptance_proof=None):
     return None
 
 
-def _revalidate_completed_steps(plan, messages, workspace_root, step_attempts, step_tool_evidence=None, task_id=None):
-    """Reopen completed steps whose deterministic acceptance proof is missing.
-
-    This repairs older checkpoints where a model-generated promise was stored as
-    verification. Dependent steps are reset too, so resume does not skip work that
-    was incorrectly marked complete.
-    """
-    invalid = set()
-    step_tool_evidence = step_tool_evidence if isinstance(step_tool_evidence, dict) else {}
-    for step in plan.get("steps", []):
-        if step.get("status") != "completed":
+def _revalidate_completed_steps(
+    plan, messages, workspace_root, step_attempts, step_tool_evidence=None,
+    task_id=None, conversation_id=None, reasoning=True, planner_model="bonsai2.5-27b",
+):
+    """Ask Planner to re-review every completed stage when resuming a saved plan."""
+    completed = [
+        step for step in plan.get("steps", [])
+        if isinstance(step, dict) and step.get("status") == "completed"
+    ]
+    for step in completed:
+        decision = _review_step(
+            plan, step, step.get("verification") or "",
+            messages or [], (step_tool_evidence or {}).get(step.get("id"), []),
+            reasoning=reasoning,
+            planning_context=_planning_context_snapshot(plan),
+            task_id=task_id,
+            planner_model=planner_model,
+        )
+        if decision.get("decision") == "complete_step":
+            reason = str(decision.get("reason") or "").strip()
+            if reason:
+                step["verification"] = (
+                    f"Planner re-reviewed the accepted stage on resume: {reason[:900]}"
+                )
             continue
-        check = step.get("acceptance_check")
-        if check is not None:
-            proof = verify_acceptance_check_state(check, workspace_root, messages, task_id)
-            if not proof:
-                invalid.add(step.get("id"))
 
-    if not invalid:
-        return set()
+        # A previously accepted stage no longer stands. Roll back to the latest
+        # accepted project checkpoint before reopening or replanning the work.
+        if decision.get("decision") in {"revise_step", "revise_plan"} and conversation_id and task_id:
+            _git_task_checkpoint(
+                conversation_id, task_id,
+                f"Resume review rollback before {step.get('id')}", rollback=True,
+            )
 
-    affected = set(invalid)
-    changed = True
-    while changed:
-        changed = False
-        for step in plan.get("steps", []):
-            step_id = step.get("id")
-            dependencies = step.get("dependencies", [])
-            if step_id not in affected and any(dep in affected for dep in dependencies):
-                affected.add(step_id)
-                changed = True
+        if decision.get("decision") == "revise_plan":
+            completed_before = [
+                item for item in plan.get("steps", [])
+                if item.get("status") in {"completed", "skipped"}
+                and item.get("id") != step.get("id")
+            ]
+            specs = _controller_revise_plan_specs(
+                completed_before, decision.get("plan_update", {}).get("steps", []), 1,
+            )
+            revised = create_plan(plan.get("goal", ""), specs)
+            _restore_revised_plan_terminal_states(revised, completed_before)
+            plan.clear()
+            plan.update(revised)
+            current = current_step(plan)
+            if current:
+                current["task_prompt"] = (
+                    "Planner re-reviewed the saved work and revised the remaining route. "
+                    + str(decision.get("reason") or "")
+                )
+            return {step.get("id")}
 
-    first_invalid = next(
-        (step.get("id") for step in plan.get("steps", []) if step.get("id") in invalid),
-        None,
-    )
-    for step in plan.get("steps", []):
-        if step.get("id") not in affected:
-            continue
-        step["status"] = "in_progress" if step.get("id") == first_invalid else "pending"
-        step["verification"] = None
-        if isinstance(step_attempts, dict):
-            step_attempts.pop(step.get("id"), None)
-
-    plan["current_step_id"] = first_invalid
-    plan["status"] = "in_progress"
-    return affected
-
+        affected = {step.get("id")}
+        changed = True
+        while changed:
+            changed = False
+            for item in plan.get("steps", []):
+                if item.get("id") not in affected and any(
+                    dep in affected for dep in item.get("dependencies", [])
+                ):
+                    affected.add(item.get("id"))
+                    changed = True
+        for item in plan.get("steps", []):
+            if item.get("id") not in affected:
+                continue
+            item["status"] = "in_progress" if item.get("id") == step.get("id") else "pending"
+            item["verification"] = None
+            if isinstance(step_attempts, dict):
+                step_attempts.pop(item.get("id"), None)
+        step["task_prompt"] = decision.get("task_prompt") or (
+            "Planner re-reviewed the saved result and reopened this stage. "
+            + str(decision.get("reason") or "Reassess and complete the stage.")
+        )
+        plan["current_step_id"] = step.get("id")
+        plan["status"] = "in_progress"
+        return affected
+    return set()
 
 
 def _model_visible_tool_calls(tool_calls):
