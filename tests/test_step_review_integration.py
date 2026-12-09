@@ -148,6 +148,9 @@ def test_plan_revision_preserves_completed_progress(tmp_path, monkeypatch):
                     decision = {
                         "decision": "revise_plan",
                         "reason": "Первоначальный подход не подходит",
+                    }
+                elif self.review_index == 3:
+                    decision = {
                         "plan_update": {"steps": [{
                             "id": "step_3",
                             "description": "Применить альтернативный подход",
