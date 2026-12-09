@@ -278,7 +278,7 @@ def test_review_reconciliation_uses_planner_review_not_tool_evidence_or_machine_
     reviewed = [{"step_id": "step_2", "verification": "Модель утверждает, что файл создан"}]
 
     reconciled = reconcile_plan_with_review_evidence(
-        plan, reviewed, [], workspace, messages=[], after_step_id="step_1"
+        plan, reviewed, after_step_id="step_1"
     )
     assert [item["step_id"] for item in reconciled] == ["step_2"]
     assert plan["steps"][1]["status"] == "completed"
