@@ -738,3 +738,27 @@ def test_failed_task_can_resume_from_saved_checkpoint(monkeypatch):
     assert started[0].args[0] == task["id"]
     assert isinstance(started[0].args[1], core.TaskControl)
 
+
+
+def test_resume_stage_revision_rolls_back_before_its_accepted_commit(monkeypatch):
+    from agent.sandbox_manager import sandbox_manager
+
+    captured = []
+    monkeypatch.setattr(core, "_task_project_root", lambda task_id: "/task/project")
+    monkeypatch.setattr(
+        sandbox_manager,
+        "execute",
+        lambda conversation_id, command, **kwargs: captured.append(command) or {
+            "exit_code": 0, "stdout": "", "stderr": "",
+        },
+    )
+
+    core._git_task_checkpoint(
+        "conversation", "task", "Resume rollback before stage_2",
+        rollback=True, rollback_before_stage_id="stage_2",
+    )
+
+    command = captured[0]
+    assert "Accepted stage stage_2:" in command
+    assert "git reset --hard \"$accepted_commit^\"" in command
+    assert "git clean -fd -- ." in command
