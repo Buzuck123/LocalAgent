@@ -6839,6 +6839,15 @@ class Agent:
                                     "completed",
                                     verification=verification,
                                 )
+                                review_reconciled = reconcile_plan_with_review_evidence(
+                                    plan,
+                                    decision.get("reconciled_steps", []),
+                                    after_step_id=active_step["id"],
+                                )
+                                if review_reconciled:
+                                    history = state.setdefault("plan_reconciliation_history", [])
+                                    history.extend(review_reconciled)
+                                    state["plan_reconciliation_history"] = history[-30:]
                                 # Stage acceptance is deliberately local: Planner review accepts
                                 # this stage only. Tool-history and inferred later-stage
                                 # reconciliation cannot silently advance the plan.
