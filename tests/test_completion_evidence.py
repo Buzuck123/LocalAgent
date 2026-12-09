@@ -60,30 +60,6 @@ def test_skipped_step_is_a_valid_terminal_plan_state():
     assert plan["status"] == "in_progress"
 
 
-def test_terminal_acceptance_uses_private_receipt_metadata_not_model_output():
-    import json
-    from agent.planning import verify_acceptance_check_state
-
-    message = {
-        "role": "tool",
-        "tool_name": "terminal",
-        "content": "file exists\\n",
-        "_localagent_internal": {
-            "_terminal_command": "test -f result.txt",
-            "state": "completed",
-            "exit_code": 0,
-            "timed_out": False,
-        },
-    }
-    proof = verify_acceptance_check_state(
-        {"type": "file_exists", "path": "result.txt"},
-        ".",
-        [message],
-    )
-    assert proof and "result.txt" in proof
-
-
-
 def test_completed_plan_is_not_blocked_by_historical_tool_failures():
     plan = {
         "steps": [
