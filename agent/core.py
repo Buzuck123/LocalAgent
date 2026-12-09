@@ -6830,7 +6830,7 @@ class Agent:
                                 verification = (
                                     "Planner accepted the stage: "
                                     + str(decision.get("reason") or "no reason supplied")[:900]
-                                    + "\\nExecutor report: "
+                                    + "\nExecutor report: "
                                     + str(model_result or "").strip()[:1400]
                                 )
                                 set_step_status(
