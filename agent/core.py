@@ -3053,12 +3053,11 @@ def _parse_step_decision(content):
         # Read older saved/model response formats during migration.
         "complete_step": "complete_step",
         "continue_step": "continue_step",
-        "retry_step": "retry_step",
         "revise_step": "revise_step",
         "question": "question",
     }
     decision = aliases.get(raw_decision)
-    if decision not in {"complete_step", "continue_step", "revise_step", "revise_plan", "question", "retry_step"}:
+    if decision not in {"complete_step", "continue_step", "revise_step", "revise_plan", "question"}:
         raise ValueError(f"Недопустимое решение этапа: {raw_decision}")
     reason = data.get("reason")
     if not isinstance(reason, str) or not reason.strip():
@@ -3066,7 +3065,7 @@ def _parse_step_decision(content):
     data["decision"] = decision
     data["reason"] = reason.strip()
     data["verification"] = None
-    if decision in {"retry_step", "continue_step", "revise_step"} and "task_prompt" in data:
+    if decision in {"continue_step", "revise_step"} and "task_prompt" in data:
         if not isinstance(data.get("task_prompt"), str) or not data["task_prompt"].strip():
             raise ValueError(f"Для {decision} требуется непустой task_prompt")
     if decision == "question" and "question" in data:
@@ -3129,7 +3128,7 @@ def _validate_revision_size_for_plan(plan, decision):
     # remaining stage, a single alternative action is a legitimate revision.
     if remaining_count >= 2 and len(steps) < 2:
         raise ValueError(
-            "A one-stage plan is not launched. Choose retry_step/continue_step for one remaining action, "
+            "A one-stage plan is not launched. Choose continue_step for one remaining action, "
             "or provide at least two necessary stages."
         )
 
@@ -3667,8 +3666,7 @@ def _review_step(
             decision = _parse_step_decision(content)
             followup_key = {
                 "continue_step": "task_prompt",
-                "retry_step": "task_prompt",
-                "revise_step": "task_prompt",
+                        "revise_step": "task_prompt",
                 "revise_plan": "plan_update",
                 "question": "question",
             }.get(decision.get("decision"))
@@ -6802,7 +6800,7 @@ class Agent:
                                 f"Последнее решение ревьюера: {decision.get('reason', 'не указана причина')}"
                             )
                             state["last_step_decision"] = decision
-                            choice = "retry_step"
+                            choice = "continue_step"
 
                             # Следующая проверка существующего механизма должна
                             # немедленно запросить новый план, а не ещё одну попытку.
@@ -7091,7 +7089,7 @@ class Agent:
                                 round_index += 1
                                 continue
 
-                        if choice in {"retry_step", "continue_step"}:
+                        if choice == "continue_step":
                             # Both decisions mean the current model round did not
                             # complete the step. Bound them equally: otherwise a
                             # model that repeatedly says "continue_step" can keep
