@@ -280,3 +280,34 @@ def test_plan_generation_uses_selected_planner_model(monkeypatch):
 
     assert validate_plan(plan)
     assert captured["model"] == "selected-planner"
+
+
+def test_planner_decision_is_parsed_without_branch_payload():
+    decision = core._parse_step_decision(json.dumps({
+        "decision": "revise_stage",
+        "reason": "Текущий подход не дал ожидаемого результата",
+    }))
+    assert decision["decision"] == "revise_step"
+    assert decision["reason"] == "Текущий подход не дал ожидаемого результата"
+    assert decision["verification"] is None
+
+
+def test_planner_followup_payload_is_validated_separately():
+    decision = core._parse_step_decision(json.dumps({
+        "decision": "continue",
+        "reason": "Нужно уточнить один аспект",
+        "task_prompt": "Продолжи работу с учётом уточнения",
+    }))
+    assert decision["decision"] == "continue_step"
+    assert decision["task_prompt"] == "Продолжи работу с учётом уточнения"
+
+
+def test_formal_acceptance_check_is_not_persisted_in_plan():
+    plan = create_plan("Тест", [{
+        "id": "step_1",
+        "description": "Создать результат",
+        "expected_result": "Результат готов",
+        "acceptance_check": {"type": "file_exists", "path": "result.txt"},
+    }])
+    assert "acceptance_check" not in plan["steps"][0]
+    assert validate_plan(plan)
