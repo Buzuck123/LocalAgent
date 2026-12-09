@@ -3384,8 +3384,83 @@ def _completion_evidence_problem(step, tool_evidence, acceptance_proof=None):
 
 
 
-def _revalidate_completed_steps(plan, messages, workspace_root, step_attempts, step_tool_evidence=None, task_id=None):
-    """Legacy compatibility: semantic Planner review owns completed-stage validation."""
+def _revalidate_completed_steps(
+    plan, messages, workspace_root, step_attempts, step_tool_evidence=None,
+    task_id=None, conversation_id=None, reasoning=True, planner_model="bonsai2.5-27b",
+):
+    """Ask Planner to re-review every completed stage when resuming a saved plan."""
+    completed = [
+        step for step in plan.get("steps", [])
+        if isinstance(step, dict) and step.get("status") == "completed"
+    ]
+    for step in completed:
+        decision = _review_step(
+            plan, step, step.get("verification") or "",
+            messages or [], (step_tool_evidence or {}).get(step.get("id"), []),
+            reasoning=reasoning,
+            planning_context=_planning_context_snapshot(plan),
+            task_id=task_id,
+            planner_model=planner_model,
+        )
+        if decision.get("decision") == "complete_step":
+            reason = str(decision.get("reason") or "").strip()
+            if reason:
+                step["verification"] = (
+                    f"Planner re-reviewed the accepted stage on resume: {reason[:900]}"
+                )
+            continue
+
+        if decision.get("decision") in {"revise_step", "revise_plan"} and conversation_id and task_id:
+            _git_task_checkpoint(
+                conversation_id, task_id,
+                f"Resume review rollback before {step.get('id')}", rollback=True,
+            )
+
+        if decision.get("decision") == "revise_plan":
+            completed_before = [
+                item for item in plan.get("steps", [])
+                if item.get("status") in {"completed", "skipped"}
+                and item.get("id") != step.get("id")
+            ]
+            specs = _controller_revise_plan_specs(
+                completed_before, decision.get("plan_update", {}).get("steps", []), 1,
+            )
+            revised = create_plan(plan.get("goal", ""), specs)
+            _restore_revised_plan_terminal_states(revised, completed_before)
+            plan.clear()
+            plan.update(revised)
+            current = current_step(plan)
+            if current:
+                current["task_prompt"] = (
+                    "Planner re-reviewed the saved work and revised the remaining route. "
+                    + str(decision.get("reason") or "")
+                )
+            return {step.get("id")}
+
+        affected = {step.get("id")}
+        changed = True
+        while changed:
+            changed = False
+            for item in plan.get("steps", []):
+                if item.get("id") not in affected and any(
+                    dep in affected for dep in item.get("dependencies", [])
+                ):
+                    affected.add(item.get("id"))
+                    changed = True
+        for item in plan.get("steps", []):
+            if item.get("id") not in affected:
+                continue
+            item["status"] = "in_progress" if item.get("id") == step.get("id") else "pending"
+            item["verification"] = None
+            if isinstance(step_attempts, dict):
+                step_attempts.pop(item.get("id"), None)
+        step["task_prompt"] = decision.get("task_prompt") or (
+            "Planner re-reviewed the saved result and reopened this stage. "
+            + str(decision.get("reason") or "Reassess and complete the stage.")
+        )
+        plan["current_step_id"] = step.get("id")
+        plan["status"] = "in_progress"
+        return affected
     return set()
 
 def _model_visible_tool_calls(tool_calls):
@@ -6752,6 +6827,12 @@ class Agent:
                             )
 
                         if choice == "complete_step":
+                                verification = (
+                                    "Planner accepted the stage: "
+                                    + str(decision.get("reason") or "no reason supplied")[:900]
+                                    + "\\nExecutor report: "
+                                    + str(model_result or "").strip()[:1400]
+                                )
                                 set_step_status(
                                     plan,
                                     active_step["id"],
