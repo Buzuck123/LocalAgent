@@ -6332,8 +6332,6 @@ class Agent:
 
                             tool_ok = _tool_result_is_successful(result)
                             tool_payload = {"ok": tool_ok, "result": result}
-                            if acceptance_proof:
-                                tool_payload["acceptance_proof"] = acceptance_proof
                             content = json.dumps(tool_payload, ensure_ascii=False)
 
                         legacy_tool_ok = False
