@@ -16,13 +16,10 @@ def test_ordinary_step_can_be_completed_from_existing_facts():
     assert _completion_evidence_problem(step, evidence, None) is None
 
 
-def test_acceptance_check_requires_independent_proof():
-    step = {
-        "completion_mode": "verified",
-        "acceptance_check": {"type": "file_exists", "path": "out.txt"},
-    }
-    assert _completion_evidence_problem(step, [{"tool_name": "write_file"}], None)
-    assert _completion_evidence_problem(step, [], "File actually exists") is None
+def test_machine_criteria_and_tool_history_do_not_gate_planner_acceptance():
+    step = {"acceptance_check": {"type": "file_exists", "path": "out.txt"}}
+    assert _completion_evidence_problem(step, [], None) is None
+    assert _completion_evidence_problem(step, [{"tool_name": "write_file"}], None) is None
 
 
 def test_tool_result_error_is_not_evidence():
@@ -41,14 +38,12 @@ def test_new_plan_does_not_assign_a_completion_mode():
     assert all("completion_mode" not in step for step in plan["steps"])
 
 
-def test_acceptance_check_is_the_only_machine_completion_gate():
+def test_new_plan_does_not_persist_legacy_acceptance_check():
     plan = create_plan("Create file", [{
         "id": "step_1", "description": "Create file", "expected_result": "File exists",
-        "completion_mode": "response",
         "acceptance_check": {"type": "file_exists", "path": "out.txt"},
     }])
-    assert plan["steps"][0]["acceptance_check"] == {"type": "file_exists", "path": "out.txt"}
-    assert "completion_mode" not in plan["steps"][0]
+    assert "acceptance_check" not in plan["steps"][0]
 
 
 def test_skipped_step_is_a_valid_terminal_plan_state():
