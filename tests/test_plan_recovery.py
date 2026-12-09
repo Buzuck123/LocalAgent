@@ -214,4 +214,4 @@ def test_resume_continues_from_saved_in_progress_step(tmp_path, monkeypatch):
 
     # Продолжение, терминальная проверка и финальный ответ; план заново не создавался.
     assert fake_client.executor_calls == 3
-    assert fake_client.review_calls == 1
+    assert fake_client.review_calls == 2  # saved completed stage is re-reviewed on resume
