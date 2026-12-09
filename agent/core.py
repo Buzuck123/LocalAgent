@@ -5736,7 +5736,7 @@ class Agent:
                     db.update_task(
                         task_id,
                         status="paused",
-                        result=state["blocked_reason"] + "\\n\\nВопрос: " + state["pending_question"],
+                        result=state["blocked_reason"] + "\n\nВопрос: " + state["pending_question"],
                         error=None,
                     )
                     return
