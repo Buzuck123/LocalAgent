@@ -7045,13 +7045,20 @@ class Agent:
                                     history = state.setdefault("plan_reconciliation_history", [])
                                     history.extend(reconciled)
                                     state["plan_reconciliation_history"] = history[-30:]
-                                try:
-                                    if state.get("execution_mode") != "simple" and task.get("project_id"):
+                                if state.get("execution_mode") != "simple" and task.get("project_id"):
+                                    try:
                                         knowledge_receipt = _update_project_knowledge_after_stage(
                                             task_id, active_step, model_result, plan, reasoning=reasoning,
                                             planner_model=state.get("planner_model") or "bonsai2.5-27b",
                                         )
                                         state.setdefault("project_knowledge_updates", []).append(knowledge_receipt)
+                                    except Exception as knowledge_exc:
+                                        state.setdefault("project_knowledge_warnings", []).append(
+                                            f"Accepted {active_step['id']}: {type(knowledge_exc).__name__}: {str(knowledge_exc)[:800]}"
+                                        )
+                                # Project Knowledge and Git checkpoints are independent:
+                                # a KB update failure must never suppress the accepted-stage checkpoint.
+                                try:
                                     git_receipt = _git_task_checkpoint(
                                         cid, task_id, f"Accepted stage {active_step['id']}: {active_step.get('description', '')[:100]}"
                                     )
