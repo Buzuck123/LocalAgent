@@ -2,11 +2,7 @@ import agent.core as core
 
 
 def test_planner_continue_decision_is_not_overridden_by_machine_check():
-    decision = core._parse_step_decision({
-        "decision": "continue",
-        "reason": "Требуется дополнительная работа",
-        "task_prompt": "Продолжи этап и проверь результат.",
-    }.__str__())
+    decision = core._parse_step_decision('{"decision":"continue","reason":"Требуется дополнительная работа","task_prompt":"Продолжи этап и проверь результат."}')
     assert decision["decision"] == "continue_step"
     assert decision["task_prompt"] == "Продолжи этап и проверь результат."
 
