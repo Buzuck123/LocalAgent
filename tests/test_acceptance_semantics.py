@@ -1,4 +1,4 @@
-from agent.core import _completion_evidence_problem, _parse_step_decision, STEP_REVIEW_SYSTEM_PROMPT
+from agent.core import _parse_step_decision, STEP_REVIEW_SYSTEM_PROMPT
 from agent.planning import create_plan, validate_plan
 
 
@@ -18,14 +18,6 @@ def test_semantic_planner_decision_does_not_require_verification_field():
     assert decision["decision"] == "complete_step"
     assert decision["reason"] == "Результат пригоден"
     assert decision["verification"] is None
-
-
-def test_machine_criteria_and_tool_evidence_do_not_gate_acceptance():
-    step = {"expected_result": "Результат готов"}
-    assert _completion_evidence_problem(step, [], None) is None
-    assert _completion_evidence_problem({
-        "acceptance_check": {"type": "file_exists", "path": "missing.txt"}
-    }, [], None) is None
 
 
 def test_planner_prompt_uses_semantic_review_not_machine_acceptance():
