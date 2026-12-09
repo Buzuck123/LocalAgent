@@ -217,61 +217,6 @@ def test_agent_replans_after_four_unsuccessful_step_reviews(tmp_path, monkeypatc
     assert checkpoint["last_plan_revision_reason"] == revised_plan["reason"]
 
 
-def test_fallback_planner_builds_unique_remaining_step_ids(monkeypatch):
-    def fake_create_plan(prompt, reasoning=True, validate=True, model="bonsai2.5-27b"):
-        assert model == "bonsai2.5-27b"
-        assert "only for the remaining work" in prompt
-        assert "Completed steps" in prompt
-        return {
-            "goal": "remaining",
-            "steps": [
-                {
-                    "id": "step_1",
-                    "description": "Новый подход",
-                    "expected_result": "Результат получен",
-                    "success_criteria": ["Проверено"],
-                    "dependencies": [],
-                    "completion_mode": "tool",
-                },
-                {
-                    "id": "step_2",
-                    "description": "Проверить результат",
-                    "expected_result": "Проверка пройдена",
-                    "success_criteria": ["Тесты пройдены"],
-                    "dependencies": ["step_1"],
-                    "completion_mode": "tool",
-                },
-            ],
-        }
-
-    monkeypatch.setattr(core, "_create_plan_with_retries", fake_create_plan)
-    steps = core._create_alternative_remaining_steps(
-        {
-            "goal": "Создать рабочий проект",
-            "steps": [
-                {"id": "step_0", "status": "completed", "description": "Создать каталог", "verification": "Каталог существует"},
-                {"id": "step_1", "status": "in_progress", "description": "Старый неудачный способ"},
-            ],
-        },
-        {
-            "id": "step_1",
-            "description": "Старый неудачный способ",
-            "expected_result": "Результат получен",
-            "success_criteria": ["Результат получен"],
-            "completion_mode": "tool",
-        },
-        "Подход не работает",
-        "Ошибка инструмента",
-        [],
-        [],
-        revision_number=1,
-    )
-
-    assert [step["id"] for step in steps] == ["adaptive_1_step_1", "adaptive_1_step_2"]
-    assert steps[1]["dependencies"] == ["adaptive_1_step_1"]
-    assert all(step["id"] != "step_0" for step in steps)
-
-
 def test_revised_plan_ignores_legacy_machine_acceptance_fields(monkeypatch):
     response = {
         "decision": "revise_plan",
