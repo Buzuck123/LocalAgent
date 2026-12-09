@@ -166,61 +166,6 @@ def validate_plan(plan: Any) -> bool:
 
 
 
-def reconcile_plan_with_review_evidence(
-    plan: dict[str, Any],
-    reviewed_steps: list[dict[str, Any]],
-    after_step_id: str | None = None,
-) -> list[dict[str, str]]:
-    """Reconcile later stages explicitly accepted by the Planner's semantic review."""
-    if not validate_plan(plan):
-        raise ValueError("Некорректный план")
-    if not isinstance(reviewed_steps, list) or not reviewed_steps:
-        return []
-
-    anchor_id = after_step_id or (current_step(plan) or {}).get("id")
-    current_index = next(
-        (i for i, item in enumerate(plan["steps"]) if item["id"] == anchor_id),
-        None,
-    )
-    if current_index is None:
-        return []
-
-    requested: dict[str, str] = {}
-    for item in reviewed_steps:
-        if not isinstance(item, dict):
-            continue
-        step_id = item.get("step_id")
-        verification = item.get("verification")
-        if isinstance(step_id, str) and step_id and isinstance(verification, str) and verification.strip():
-            requested[step_id] = verification.strip()[:1200]
-
-    completed_ids = {
-        item["id"] for item in plan["steps"] if item.get("status") in {"completed", "skipped"}
-    }
-    reconciled: list[dict[str, str]] = []
-    for item in plan["steps"][current_index + 1:]:
-        step_id = item.get("id")
-        verification = requested.get(step_id)
-        if not verification or item.get("status") in {"completed", "skipped", "question"}:
-            continue
-        if any(dep not in completed_ids for dep in item.get("dependencies", [])):
-            continue
-
-        # The Planner's explicit review is the acceptance signal. Tool history
-        # and machine-checkable file criteria do not veto semantic reconciliation.
-        item["status"] = "completed"
-        item["verification"] = "Reconciled by Planner review: " + verification
-        completed_ids.add(step_id)
-        reconciled.append({"step_id": step_id, "verification": item["verification"]})
-
-    unfinished = next((item for item in plan["steps"] if item["status"] not in {"completed", "skipped"}), None)
-    plan["current_step_id"] = unfinished["id"] if unfinished else None
-    plan["status"] = "in_progress" if unfinished else "completed"
-    if unfinished is not None and unfinished.get("status") == "pending":
-        unfinished["status"] = "in_progress"
-    return reconciled
-
-
 def current_step(plan: dict[str, Any]) -> dict[str, Any] | None:
     """Return the current unfinished step."""
     if not validate_plan(plan):
