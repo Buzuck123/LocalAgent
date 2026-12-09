@@ -265,7 +265,7 @@ def test_review_reconciliation_marks_scope_leaked_future_stage_complete(tmp_path
     assert plan["status"] == "completed"
 
 
-def test_review_reconciliation_requires_tool_evidence_and_respects_acceptance_checks(tmp_path):
+def test_review_reconciliation_uses_planner_review_not_tool_evidence_or_machine_checks(tmp_path):
     from agent.planning import create_plan, set_step_status, reconcile_plan_with_review_evidence
 
     workspace = tmp_path / "workspace"
@@ -280,12 +280,8 @@ def test_review_reconciliation_requires_tool_evidence_and_respects_acceptance_ch
     set_step_status(plan, "step_1", "completed", "Папка подготовлена")
     reviewed = [{"step_id": "step_2", "verification": "Модель утверждает, что файл создан"}]
 
-    assert reconcile_plan_with_review_evidence(
+    reconciled = reconcile_plan_with_review_evidence(
         plan, reviewed, [], workspace, messages=[], after_step_id="step_1"
-    ) == []
-    assert plan["steps"][1]["status"] == "in_progress"
-
-    assert reconcile_plan_with_review_evidence(
-        plan, reviewed, [{"tool_name": "terminal"}], workspace, messages=[], after_step_id="step_1"
-    ) == []
-    assert plan["steps"][1]["status"] == "in_progress"
+    )
+    assert [item["step_id"] for item in reconciled] == ["step_2"]
+    assert plan["steps"][1]["status"] == "completed"
