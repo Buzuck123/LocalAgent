@@ -3686,9 +3686,9 @@ def _review_step(
             }.get(decision.get("decision"))
             if followup_key:
                 branch_guidance = {
-                    "task_prompt": "Return JSON only: {\\"task_prompt\\": \\"the concrete next instruction\\\"}. Continue/revise only the current stage as indicated; do not repeat the decision or reason.",
-                    "plan_update": "Return JSON only: {\\"plan_update\\": {\\"steps\\": [\\\"remaining stage 1\\\", \\... ]}}. Replace only unfinished work; preserve accepted stages and original goal.",
-                    "question": "Return JSON only: {\\"question\\": \\ "specific concise question to the user\\\"}.",
+                    "task_prompt": "Return a JSON object with exactly one field, task_prompt: a concrete instruction for the Executor. Do not repeat the decision or reason.",
+                    "plan_update": "Return a JSON object with exactly one field, plan_update, containing steps: a list of remaining stage descriptions. Replace only unfinished work; preserve accepted stages and the original goal.",
+                    "question": "Return a JSON object with exactly one field, question: a specific concise question for the user.",
                 }[followup_key]
                 followup_response = _client_chat(
                     planner_messages + [{"role": "user", "content": branch_guidance}],
