@@ -321,12 +321,6 @@ def create_plan(goal: str, steps: list[dict[str, Any]]) -> dict[str, Any]:
         if not isinstance(expected_result, str) or not expected_result.strip():
             raise ValueError(f"Этап {index}: отсутствует ожидаемый результат")
 
-        check = item.get("acceptance_check")
-        if check is not None and not _valid_acceptance_check(check):
-            raise ValueError(
-                f"Этап {index}: некорректный acceptance_check"
-            )
-
         success_criteria = item.get("success_criteria")
         if success_criteria is None:
             success_criteria = [expected_result.strip()]
@@ -374,7 +368,6 @@ def create_plan(goal: str, steps: list[dict[str, Any]]) -> dict[str, Any]:
             "success_criteria": [criterion.strip() for criterion in success_criteria],
             "task_prompt": task_prompt.strip() if isinstance(task_prompt, str) else None,
             "dependencies": list(dependencies),
-            "acceptance_check": check,
             "status": "pending",
             "verification": None,
         })
@@ -448,14 +441,8 @@ def validate_plan(plan: Any) -> bool:
         verification = step.get("verification")
         if verification is not None and not isinstance(verification, str):
             return False
-        check = step.get("acceptance_check")
-        if check is not None and not _valid_acceptance_check(check):
-            return False
-        completion_mode = step.get("completion_mode")
-        if completion_mode is not None and completion_mode not in {"tool", "response", "verified"}:
-            return False
-        if check is not None and completion_mode not in (None, "verified"):
-            return False
+        # Legacy acceptance_check/completion_mode fields are ignored. Planner review
+        # is the sole semantic stage-acceptance authority in current plans.
 
     current = plan.get("current_step_id")
     if current is not None and current not in seen_ids:
