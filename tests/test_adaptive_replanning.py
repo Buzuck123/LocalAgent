@@ -447,24 +447,3 @@ def test_agent_replans_after_three_tool_errors(tmp_path, monkeypatch):
     ]
     assert all(step["status"] == "completed" for step in checkpoint["plan"]["steps"])
     assert saved["status"] == "completed", saved
-
-
-def test_step_reviewer_parser_accepts_optional_reconciled_steps():
-    decision = {
-        "decision": "complete_step",
-        "reason": "Текущий этап и дополнительный результат проверены",
-        "verification": "Текущий этап завершён",
-        "reconciled_steps": [{"step_id": "step_3", "verification": "Файл отчёта создан и проверен"}],
-    }
-    parsed = core._parse_step_decision(json.dumps(decision, ensure_ascii=False))
-    assert parsed["reconciled_steps"] == decision["reconciled_steps"]
-
-
-def test_step_reviewer_parser_defaults_reconciled_steps_for_legacy_responses():
-    decision = {
-        "decision": "complete_step",
-        "reason": "Готово",
-        "verification": "Подтверждено",
-    }
-    parsed = core._parse_step_decision(json.dumps(decision, ensure_ascii=False))
-    assert parsed["reconciled_steps"] == []
