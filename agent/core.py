@@ -3677,6 +3677,36 @@ def _review_step(
                         "content": visible_result[:12000],
                     })
             decision = _parse_step_decision(content)
+            followup_key = {
+                "continue_step": "task_prompt",
+                "retry_step": "task_prompt",
+                "revise_step": "task_prompt",
+                "revise_plan": "plan_update",
+                "question": "question",
+            }.get(decision.get("decision"))
+            if followup_key:
+                branch_guidance = {
+                    "task_prompt": "Return JSON only: {\\"task_prompt\\": \\"the concrete next instruction\\\"}. Continue/revise only the current stage as indicated; do not repeat the decision or reason.",
+                    "plan_update": "Return JSON only: {\\"plan_update\\": {\\"steps\\": [\\\"remaining stage 1\\\", \\... ]}}. Replace only unfinished work; preserve accepted stages and original goal.",
+                    "question": "Return JSON only: {\\"question\\": \\ "specific concise question to the user\\\"}.",
+                }[followup_key]
+                followup_response = _client_chat(
+                    planner_messages + [{"role": "user", "content": branch_guidance}],
+                    None,
+                    reasoning=reasoning,
+                    model=planner_model,
+                )
+                followup_data = _parse_json_object(
+                    (followup_response.get("message") or {}).get("content", "")
+                )
+                if not isinstance(followup_data, dict) or followup_key not in followup_data:
+                    raise ValueError(f"Planner follow-up must contain only required field {followup_key}")
+                combined = {
+                    "decision": decision["decision"],
+                    "reason": decision["reason"],
+                    followup_key: followup_data[followup_key],
+                }
+                decision = _parse_step_decision(json.dumps(combined, ensure_ascii=False))
             if decision.get("decision") == "complete_step" and not decision.get("verification"):
                 # Keep the persisted step receipt useful without forcing the
                 # model to emit a redundant field. The reviewer's reason and
