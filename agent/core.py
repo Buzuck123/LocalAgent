@@ -5727,6 +5727,8 @@ class Agent:
                     state["phase"] = "paused"
                     state["pending_question"] = plan["resume_review_question"]
                     state["blocked_reason"] = plan.get("resume_review_reason") or "Planner review blocked resume."
+                    plan.pop("resume_review_question", None)
+                    plan.pop("resume_review_reason", None)
                     state["pause_reason"] = "needs_user_input"
                     state["clarification"] = {
                         "question": state["pending_question"],
