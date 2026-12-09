@@ -5642,6 +5642,7 @@ class Agent:
 
             # Restore a saved plan without calling the model again.
             plan = checkpoint.get("plan")
+            was_resuming_saved_plan = validate_plan(plan)
             saved_checkpoint_messages = checkpoint.get("messages")
             # Legacy checkpoints may carry deterministic acceptance checks.
             # Current Planner review is the only semantic acceptance authority.
@@ -5761,8 +5762,11 @@ class Agent:
             reopened_steps = (
                 _revalidate_completed_steps(
                     plan, messages, getattr(settings, "workspace_path", "."),
-                    step_attempts, step_tool_evidence, None if legacy_tool_compat else task_id
-                ) if checkpoint.get("execution_mode", "planned") == "simple" else set()
+                    step_attempts, step_tool_evidence, None if legacy_tool_compat else task_id,
+                    conversation_id=cid,
+                    reasoning=reasoning,
+                    planner_model=checkpoint.get("planner_model") or "bonsai2.5-27b",
+                ) if was_resuming_saved_plan else set()
             )
 
             # New tasks use a concise deterministic instruction derived from the
