@@ -3808,11 +3808,6 @@ def _create_alternative_remaining_steps(plan, failed_step, failure_reason, model
 
 
 
-def _remove_unrequested_acceptance_paths(user_message: str, steps: list[dict]) -> list[dict]:
-    """Keep planner-generated checks: paths now refer to the container filesystem."""
-    return steps
-
-
 def _create_plan_with_retries(user_message, max_attempts=3, reasoning=True, attachments=None, model="bonsai2.5-27b"):
     """Ask for a valid plan; normalize stale dependencies in adaptive fallback plans."""
     normalize_dependencies = (
@@ -3843,7 +3838,6 @@ def _create_plan_with_retries(user_message, max_attempts=3, reasoning=True, atta
             steps = plan_data["steps"]
             if not isinstance(steps, list) or len(steps) < 2:
                 raise ValueError("A Plan must contain at least two meaningful stages; use Direct for a single bounded stage")
-            _remove_unrequested_acceptance_paths(user_message, steps)
             if normalize_dependencies:
                 seen_ids = set()
                 for step in steps:
