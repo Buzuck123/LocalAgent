@@ -6827,12 +6827,13 @@ class Agent:
                             )
 
                         if choice == "complete_step":
-                                verification = (
-                                    "Planner accepted the stage: "
-                                    + str(decision.get("reason") or "no reason supplied")[:900]
-                                    + "\nExecutor report: "
-                                    + str(model_result or "").strip()[:1400]
-                                )
+                                verification = "Ревьюер подтвердил завершение этапа."
+                                review_reason = str(decision.get("reason") or "").strip()
+                                observed_result = str(model_result or "").strip()
+                                if review_reason:
+                                    verification += f" Основание: {review_reason[:700]}"
+                                if observed_result:
+                                    verification += f" Результат исполнителя: {observed_result[:1200]}"
                                 set_step_status(
                                     plan,
                                     active_step["id"],
