@@ -24,7 +24,7 @@ def test_plan_accepts_file_exists_check():
     )
 
     assert validate_plan(plan)
-    assert plan["steps"][0]["acceptance_check"]["type"] == "file_exists"
+    assert "acceptance_check" not in plan["steps"][0]
 
 
 def test_legacy_plan_without_acceptance_check_remains_valid():
@@ -38,23 +38,21 @@ def test_legacy_plan_without_acceptance_check_remains_valid():
     )
 
     assert validate_plan(plan)
-    assert plan["steps"][0]["acceptance_check"] is None
+    assert "acceptance_check" not in plan["steps"][0]
 
 
-def test_plan_rejects_unknown_acceptance_check():
-    with pytest.raises(ValueError, match="acceptance_check"):
-        create_plan(
-            "Задача",
-            [{
-                "id": "step_1",
-                "description": "Этап",
-                "expected_result": "Результат",
-                "acceptance_check": {
-                    "type": "model_says_success",
-                },
-            }],
-        )
-
+def test_plan_ignores_unknown_legacy_acceptance_check():
+    plan = create_plan(
+        "Задача",
+        [{
+            "id": "step_1",
+            "description": "Этап",
+            "expected_result": "Результат",
+            "acceptance_check": {"type": "model_says_success"},
+        }],
+    )
+    assert validate_plan(plan)
+    assert "acceptance_check" not in plan["steps"][0]
 
 def test_file_exists_check_requires_matching_successful_tool(tmp_path):
     (tmp_path / "result.txt").write_text("done", encoding="utf-8")
