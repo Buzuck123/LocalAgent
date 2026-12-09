@@ -3850,7 +3850,6 @@ def _create_plan_with_retries(user_message, max_attempts=3, reasoning=True, atta
             if not isinstance(steps, list) or len(steps) < 2:
                 raise ValueError("A Plan must contain at least two meaningful stages; use Direct for a single bounded stage")
             _remove_unrequested_acceptance_paths(user_message, steps)
-            _validate_plan_acceptance_paths(steps)
             if normalize_dependencies:
                 seen_ids = set()
                 for step in steps:
