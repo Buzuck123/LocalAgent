@@ -6850,58 +6850,15 @@ class Agent:
                                 choice = decision["decision"]
                                 state["last_step_decision"] = decision
                             except Exception as review_exc:
-                                # A reviewer that cannot produce the required route
-                                # change must not silently trigger up to three more
-                                # stage revisions. Ask the independent fallback planner
-                                # for a genuinely different remaining route instead.
-                                try:
-                                    revision_number = int(state.get("plan_revision_count", 0) or 0) + 1
-                                    alternative_steps = _create_alternative_remaining_steps(
-                                        plan, active_step, str(review_exc), model_result, messages,
-                                        state.get("step_tool_evidence", {}).get(active_step["id"], []),
-                                        revision_number, reasoning=reasoning,
-                                        planning_context=_planning_context_snapshot(plan, state, messages),
-                                        planner_model=state.get("planner_model") or "bonsai2.5-27b",
-                                    )
-                                    decision = {
-                                        "decision": "revise_plan",
-                                        "reason": (
-                                            "Резервный планировщик построил альтернативный маршрут "
-                                            "после трёх безрезультатных продолжений. "
-                                            f"Причина отказа ревьюера: {review_exc}"
-                                        ),
-                                        "plan_update": {"steps": alternative_steps},
-                                    }
-                                    choice = "revise_plan"
-                                except Exception as fallback_exc:
-                                    active_step["status"] = "question"
-                                    plan["status"] = "paused"
-                                    state["plan"] = plan
-                                    state["phase"] = "paused"
-                                    state["blocked_reason"] = (
-                                        "Превышено число безрезультатных попыток/продолжений "
-                                        f"для этапа {active_step['id']}; не удалось получить "
-                                        f"альтернативный план ни через ревьюер ({review_exc}), "
-                                        f"ни через резервный планировщик ({fallback_exc})"
-                                    )
-                                    state["pending_question"] = (
-                                        "Какой альтернативный путь или дополнительную информацию ты можешь предоставить?"
-                                    )
-                                    state["pause_reason"] = "needs_user_input"
-                                    state["clarification"] = {
-                                        "question": state["pending_question"],
-                                        "reason": state["blocked_reason"],
-                                        "answer": None,
-                                        "resolved": False,
-                                    }
-                                    save_checkpoint(state)
-                                    db.update_task(
-                                        task_id,
-                                        status="paused",
-                                        result=state["blocked_reason"] + "\n\nВопрос: " + state["pending_question"],
-                                        error=None,
-                                    )
-                                    return
+                                decision = {
+                                    "decision": "question",
+                                    "reason": (
+                                        "Planner не смог выбрать допустимый альтернативный маршрут после лимита продолжений: "
+                                        f"{type(review_exc).__name__}: {review_exc}"
+                                    ),
+                                    "question": "Какой другой подход или дополнительное условие следует учесть?",
+                                }
+                                choice = "question"
                                 state["last_step_decision"] = decision
 
                         if choice == "revise_step":
@@ -6924,22 +6881,12 @@ class Agent:
                                     choice = decision["decision"]
                                     state["last_step_decision"] = decision
                                     if choice != "revise_plan":
-                                        alternative_steps = _create_alternative_remaining_steps(
-                                            plan, active_step,
-                                            "Three stage revisions have already failed; a different route is required.",
-                                            model_result, messages,
-                                            state.get("step_tool_evidence", {}).get(active_step["id"], []),
-                                            int(state.get("plan_revision_count", 0) or 0) + 1,
-                                            reasoning=reasoning,
-                                            planning_context=_planning_context_snapshot(plan, state, messages),
-                                            planner_model=state.get("planner_model") or "bonsai2.5-27b",
-                                        )
                                         decision = {
-                                            "decision": "revise_plan",
-                                            "reason": "Три пересмотра этапа не привели к результату; построен альтернативный маршрут для оставшейся задачи.",
-                                            "plan_update": {"steps": alternative_steps},
+                                            "decision": "question",
+                                            "reason": "Исчерпан лимит пересмотров этапа, а Planner не предложил новый план.",
+                                            "question": "Как изменить задачу или ограничения, чтобы продолжить?",
                                         }
-                                        choice = "revise_plan"
+                                        choice = "question"
                                 except Exception as review_exc:
                                     # Do not fabricate a generic route when Planner itself
                                     # cannot produce a meaningful alternative plan.
@@ -7064,55 +7011,15 @@ class Agent:
                                         planner_model=state.get("planner_model") or "bonsai2.5-27b",
                                     )
                                 except (ValueError, TypeError, KeyError) as exc:
-                                    # The reviewer may keep returning complete_step even though
-                                    # revision_required is set. Do not let that decision loop
-                                    # prevent replanning: ask the planner directly for remaining
-                                    # work, then feed it through the normal revision path below.
-                                    try:
-                                        revision_number = int(state.get("plan_revision_count", 0) or 0) + 1
-                                        alternative_steps = _create_alternative_remaining_steps(
-                                            plan, active_step, str(exc), model_result, messages,
-                                            state.get("step_tool_evidence", {}).get(active_step["id"], []),
-                                            revision_number, reasoning=reasoning,
-                                            planning_context=_planning_context_snapshot(plan, state, messages),
-                                            planner_model=state.get("planner_model") or "bonsai2.5-27b",
-                                        )
-                                        decision = {
-                                            "decision": "revise_plan",
-                                            "reason": (
-                                                "Автоматический fallback-перепланировщик построил "
-                                                "новый план после некорректных решений ревьюера. "
-                                                f"Причина: {exc}"
-                                            ),
-                                            "plan_update": {"steps": alternative_steps},
-                                        }
-                                    except (ValueError, TypeError, KeyError) as fallback_exc:
-                                        active_step["status"] = "question"
-                                        plan["status"] = "paused"
-                                        state["plan"] = plan
-                                        state["phase"] = "paused"
-                                        state["blocked_reason"] = (
-                                            "Превышено число безрезультатных попыток/продолжений "
-                                            f"для этапа {active_step['id']}; не удалось получить "
-                                            f"альтернативный план ни через ревьюер ({exc}), "
-                                            f"ни через резервный планировщик ({fallback_exc})"
-                                        )
-                                        state["pending_question"] = "Какой альтернативный путь или дополнительную информацию ты можешь предоставить?"
-                                        state["pause_reason"] = "needs_user_input"
-                                        state["clarification"] = {
-                                            "question": state["pending_question"],
-                                            "reason": state["blocked_reason"],
-                                            "answer": None,
-                                            "resolved": False,
-                                        }
-                                        save_checkpoint(state)
-                                        db.update_task(
-                                            task_id,
-                                            status="paused",
-                                            result=state["blocked_reason"] + "\n\nВопрос: " + state["pending_question"],
-                                            error=None,
-                                        )
-                                        return
+                                    decision = {
+                                        "decision": "question",
+                                        "reason": (
+                                            "Planner не вернул допустимое решение после трёх попыток этапа: "
+                                            f"{type(exc).__name__}: {exc}"
+                                        ),
+                                        "question": "Какой альтернативный путь или дополнительную информацию следует учесть?",
+                                    }
+                                    choice = "question"
                                 choice = decision["decision"]
                                 state["last_step_decision"] = decision
                             else:
@@ -7162,47 +7069,25 @@ class Agent:
                                 for step in decision.get("plan_update", {}).get("steps", [])
                             ]
                             if old_remaining_for_revision and proposed_remaining == old_remaining_for_revision:
-                                # A no-op revision is not a strategy change. Ask for a fresh
-                                # route using the complete planning snapshot before committing.
-                                try:
-                                    alternative_steps = _create_alternative_remaining_steps(
-                                        plan, active_step,
-                                        "The proposed revision repeated the exact same remaining plan.",
-                                        model_result, messages,
-                                        state.get("step_tool_evidence", {}).get(active_step["id"], []),
-                                        revision_count + 1, reasoning=reasoning,
-                                        planning_context=_planning_context_snapshot(plan, state, messages),
-                                        planner_model=state.get("planner_model") or "bonsai2.5-27b",
-                                    )
-                                    decision = dict(decision)
-                                    decision["plan_update"] = {"steps": alternative_steps}
-                                    decision["reason"] = (
-                                        str(decision.get("reason", ""))
-                                        + " A no-op revision was rejected and replaced with a fresh remaining-work plan."
-                                    )
-                                except (ValueError, TypeError, KeyError) as no_op_error:
-                                    active_step["status"] = "question"
-                                    plan["status"] = "paused"
-                                    state["plan"] = plan
-                                    state["phase"] = "paused"
-                                    state["blocked_reason"] = (
-                                        "Перепланировщик вернул прежний список оставшихся этапов, "
-                                        "а новый маршрут построить не удалось: " + str(no_op_error)
-                                    )
-                                    state["pending_question"] = "Какой другой подход следует попробовать?"
-                                    state["pause_reason"] = "needs_user_input"
-                                    state["clarification"] = {
-                                        "question": state["pending_question"],
-                                        "reason": state["blocked_reason"],
-                                        "answer": None,
-                                        "resolved": False,
-                                    }
-                                    save_checkpoint(state)
-                                    db.update_task(
-                                        task_id, status="paused",
-                                        result=state["blocked_reason"] + "\n\nВопрос: " + state["pending_question"], error=None,
-                                    )
-                                    return
+                                active_step["status"] = "question"
+                                plan["status"] = "paused"
+                                state["plan"] = plan
+                                state["phase"] = "paused"
+                                state["blocked_reason"] = "Planner вернул тот же оставшийся план без изменения подхода."
+                                state["pending_question"] = "Какой другой подход следует попробовать?"
+                                state["pause_reason"] = "needs_user_input"
+                                state["clarification"] = {
+                                    "question": state["pending_question"],
+                                    "reason": state["blocked_reason"],
+                                    "answer": None,
+                                    "resolved": False,
+                                }
+                                save_checkpoint(state)
+                                db.update_task(
+                                    task_id, status="paused",
+                                    result=state["blocked_reason"] + "\n\nВопрос: " + state["pending_question"], error=None,
+                                )
+                                return
                             state["plan_revision_count"] = revision_count + 1
                             completed_steps = [
                                 step for step in plan["steps"]
