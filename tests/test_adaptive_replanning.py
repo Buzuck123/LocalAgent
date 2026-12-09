@@ -272,53 +272,30 @@ def test_fallback_planner_builds_unique_remaining_step_ids(monkeypatch):
     assert all(step["id"] != "step_0" for step in steps)
 
 
-def test_review_rejects_invalid_acceptance_check_in_revised_plan(monkeypatch):
-    calls = []
-    responses = [
-        {
-            "decision": "revise_plan",
-            "reason": "Нужен другой способ",
-            "plan_update": {"steps": [{
-                "id": "bad_step",
-                "description": "Создать результат",
-                "expected_result": "Файл создан",
-                "completion_mode": "tool",
-                "acceptance_check": {"type": "file_exists", "path": "result.txt", "extra": True},
-            }]},
-        },
-        {
-            "decision": "revise_plan",
-            "reason": "Исправленный план",
-            "plan_update": {"steps": [{
-                "id": "good_step",
-                "description": "Создать результат",
-                "expected_result": "Файл создан",
-                "completion_mode": "tool",
-                "acceptance_check": {"type": "file_exists", "path": "result.txt"},
-            }]},
-        },
-    ]
+def test_revised_plan_ignores_legacy_machine_acceptance_fields(monkeypatch):
+    response = {
+        "decision": "revise_plan",
+        "reason": "Нужен другой способ",
+        "plan_update": {"steps": [{
+            "id": "new_step",
+            "description": "Создать результат",
+            "expected_result": "Файл создан",
+            "acceptance_check": {"type": "file_exists", "path": "result.txt", "extra": True},
+        }]},
+    }
 
-    def fake_client_chat(messages, tools=None, reasoning=True, model=None):
-        calls.append(messages)
-        return {"message": {"content": json.dumps(responses.pop(0), ensure_ascii=False)}}
-
-    monkeypatch.setattr(core, "_client_chat", fake_client_chat)
+    monkeypatch.setattr(core, "_client_chat", lambda *args, **kwargs: {
+        "message": {"content": json.dumps(response, ensure_ascii=False)}
+    })
     decision = core._review_step(
-        {"goal": "Создать проверяемый файл", "steps": []},
+        {"goal": "Создать результат", "steps": []},
         {"id": "step_1", "description": "Исходный способ", "expected_result": "Файл создан"},
         "Первый способ не сработал",
         [],
     )
-
     assert decision["decision"] == "revise_plan"
-    # Step IDs are controller-owned and normalized by the parser.
     assert decision["plan_update"]["steps"][0]["id"] == "revised_step_1"
-    assert len(calls) == 2
-    correction_payload = json.loads(calls[1][1]["content"])
-    assert "Предыдущее решение не прошло проверку" in correction_payload["correction"]
-    assert "acceptance_check" in correction_payload["correction"]
-
+    assert "acceptance_check" not in decision["plan_update"]["steps"][0]
 
 def test_revised_plan_can_depend_on_preserved_completed_step():
     decision = {
