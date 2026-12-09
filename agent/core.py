@@ -3408,6 +3408,14 @@ def _revalidate_completed_steps(
                 f"Resume review rollback before {step.get('id')}", rollback=True,
             )
 
+        if decision.get("decision") == "question":
+            step["status"] = "question"
+            plan["current_step_id"] = step.get("id")
+            plan["status"] = "paused"
+            plan["resume_review_question"] = decision.get("question") or "Как продолжить работу над сохранённым результатом?"
+            plan["resume_review_reason"] = decision.get("reason") or "Planner не смог подтвердить сохранённый результат."
+            return {step.get("id")}
+
         if decision.get("decision") == "revise_plan":
             completed_before = [
                 item for item in plan.get("steps", [])
@@ -5698,6 +5706,40 @@ class Agent:
                 append_execution_event(state, "task_started", detail="План и контрольная точка загружены", status="running")
             if reopened_steps:
                 state["reopened_unverified_steps"] = sorted(reopened_steps)
+                # Reopened work starts a fresh Executor context. Preserve a pending
+                # tool journal verbatim so an interrupted external operation is never replayed.
+                if not pending_calls and not state.get("current_tool"):
+                    state["messages"] = messages = [
+                        {"role": "system", "content": SYSTEM_PROMPT},
+                        {"role": "user", "content": str(task.get("user_message") or "")},
+                    ]
+                    state["archived_messages"] = []
+                    state["context_summary"] = ""
+                    state["context_compactions"] = 0
+                    state["tool_result_archive"] = {}
+                    state["raw_tool_result_archive"] = {}
+                    state["tool_failure_history"] = []
+                    state["unresolved_tool_contract_errors"] = []
+                    state["executor_stage_id"] = None
+                if plan.get("status") == "paused" and plan.get("resume_review_question"):
+                    state["phase"] = "paused"
+                    state["pending_question"] = plan["resume_review_question"]
+                    state["blocked_reason"] = plan.get("resume_review_reason") or "Planner review blocked resume."
+                    state["pause_reason"] = "needs_user_input"
+                    state["clarification"] = {
+                        "question": state["pending_question"],
+                        "reason": state["blocked_reason"],
+                        "answer": None,
+                        "resolved": False,
+                    }
+                    save_checkpoint(state)
+                    db.update_task(
+                        task_id,
+                        status="paused",
+                        result=state["blocked_reason"] + "\\n\\nВопрос: " + state["pending_question"],
+                        error=None,
+                    )
+                    return
 
             db.update_task(task_id, status="running", error=None)
             save_checkpoint(state)
