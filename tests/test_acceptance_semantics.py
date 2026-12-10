@@ -2,22 +2,26 @@ from agent.core import _parse_step_decision, STEP_REVIEW_SYSTEM_PROMPT
 from agent.planning import create_plan, validate_plan
 
 
-def test_formal_acceptance_check_is_not_persisted_in_plan():
+def test_plan_has_no_machine_acceptance_fields_or_criteria():
     plan = create_plan("Тест", [{
         "id": "step_1",
         "description": "Создать результат",
         "expected_result": "Результат готов",
         "acceptance_check": {"type": "file_exists", "path": "result.txt"},
+        "completion_mode": "tool",
+        "success_criteria": ["Файл существует"],
     }])
     assert "acceptance_check" not in plan["steps"][0]
+    assert "completion_mode" not in plan["steps"][0]
+    assert "success_criteria" not in plan["steps"][0]
     assert validate_plan(plan)
 
 
-def test_semantic_planner_decision_does_not_require_verification_field():
+def test_planner_decision_reason_is_the_only_review_receipt():
     decision = _parse_step_decision('{"decision":"accept","reason":"Результат пригоден"}')
     assert decision["decision"] == "complete_step"
     assert decision["reason"] == "Результат пригоден"
-    assert decision["verification"] is None
+    assert "verification" not in decision
 
 
 def test_planner_prompt_uses_semantic_review_not_machine_acceptance():
