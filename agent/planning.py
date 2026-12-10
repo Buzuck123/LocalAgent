@@ -4,9 +4,9 @@ from __future__ import annotations
 from typing import Any
 
 
-PLAN_VERSION = 1
+PLAN_VERSION = 2
 STEP_STATUSES = {"pending", "in_progress", "completed", "blocked"}
-PLAN_STATUSES = {"in_progress", "completed", "paused", "revision_needed"}
+PLAN_STATUSES = {"in_progress", "completed", "paused"}
 
 
 def create_plan(goal: str, steps: list[dict[str, Any]]) -> dict[str, Any]:
