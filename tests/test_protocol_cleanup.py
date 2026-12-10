@@ -484,7 +484,7 @@ def test_stage_reviewer_tool_receipt_uses_current_tool_name(monkeypatch):
         {"id": "step_1", "description": "Scaffold", "expected_result": "Files exist"},
         "Executor report",
         [],
-        task_id="task-1",
+        task_id="12345678-1234-5678-1234-567812345678",
     )
 
     assert decision["decision"] == "complete_step"
