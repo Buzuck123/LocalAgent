@@ -172,7 +172,12 @@ def test_pending_tool_resumes_and_continues(monkeypatch):
     assert len(dispatched) == 1, updates
     assert dispatched[0][0] == "terminal"
     assert dispatched[0][1]["command"] == "printf test > result.txt"
-    assert len(chat_calls) == 1, updates
+    assert len(chat_calls) == 1, [
+        {"status": update.get("status"), "error": update.get("error"),
+         "result": update.get("result"),
+         "checkpoint": (json.loads(update["checkpoint_json"]) if update.get("checkpoint_json") else None)}
+        for update in updates[-2:]
+    ]
     assert any(u.get("status") == "completed" for u in updates)
     assert any(
         u.get("result") == "Файл создан."
