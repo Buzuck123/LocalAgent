@@ -3380,14 +3380,33 @@ def _review_step(
     # transcript, tool-result summaries, or failure-by-failure conversation.
     # The complete goal and current plan remain visible so it can redirect
     # subsequent stages when a partial result is worth accepting.
-    review_context = dict(planning_context) if isinstance(planning_context, dict) else {}
-    # Do not pass historical plan revisions or raw recent dialogue: Planner
-    # receives the authoritative current plan and stage statuses only.
-    review_context.pop("revision_history", None)
-    review_context.pop("recent_dialogue", None)
+    source_context = planning_context if isinstance(planning_context, dict) else {}
+    # The full goal is sent once below. The planning snapshot repeats both the
+    # goal and every step, while the raw plan also contains large Executor
+    # context packages and task prompts. Duplicating those fields can consume
+    # the model's generation budget before it can return a review decision.
+    review_context = {
+        key: source_context[key]
+        for key in ("revision_count", "stage_revision_history")
+        if key in source_context
+    }
+    review_plan = {
+        key: plan[key]
+        for key in ("version", "status", "current_step_id")
+        if key in plan
+    }
+    review_plan["steps"] = [
+        {
+            key: item[key]
+            for key in ("id", "description", "expected_result", "dependencies", "status", "review_reason")
+            if key in item
+        }
+        for item in plan.get("steps", [])
+        if isinstance(item, dict)
+    ]
     payload = {
         "original_user_task": plan.get("goal"),
-        "current_plan_and_stage_statuses": plan,
+        "current_plan_and_stage_statuses": review_plan,
         "completed_stage_results": [
             {
                 "step_id": item.get("id"),
