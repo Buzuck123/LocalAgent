@@ -2671,7 +2671,8 @@ def _project_workspace_directory(project: dict) -> str:
 
 
 def _task_workspace_directory(task: dict, task_id: str) -> str:
-    label = _project_display_name(None, str(task.get("user_message") or ""))
+    request = str(task.get("user_message") or "").strip()
+    label = _project_display_name(None, request) if request else "task"
     return _workspace_directory_name(label, task_id, fallback="task")
 
 
