@@ -136,11 +136,11 @@ def collect_executor_context_sources(project_root: str | Path) -> str:
     for name in ("architecture.md", "contracts.md", "decisions.md"):
         content = docs.get(name, "")
         if content.strip():
-            parts.append(f"## Source: {name}\\n\\n{content.strip()}")
+            parts.append(f"## Source: {name}\n\n{content.strip()}")
     root = knowledge_root(project_root) / "handoffs"
     if root.exists():
         for path in sorted(root.glob("*.md")):
             content = path.read_text(encoding="utf-8").strip()
             if content:
-                parts.append(f"## Source: handoffs/{path.name}\\n\\n{content}")
-    return "\\n\\n---\\n\\n".join(parts)
+                parts.append(f"## Source: handoffs/{path.name}\n\n{content}")
+    return "\n\n---\n\n".join(parts)
