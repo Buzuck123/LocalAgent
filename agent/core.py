@@ -3187,7 +3187,7 @@ def _controller_revise_plan_specs(completed_steps, remaining_steps, revision_num
 
 
 def _restore_revised_plan_terminal_states(revised_plan, previous_terminal_steps):
-    """Keep previously completed/skipped stages terminal after rebuilding the remaining route."""
+    """Keep previously completed stages terminal after rebuilding the remaining route."""
     terminal_by_id = {
         step.get("id"): step
         for step in previous_terminal_steps
@@ -3276,7 +3276,7 @@ def _fallback_final_answer(plan: Any) -> str:
             continue
         status = "выполнен" if step.get("status") == "completed" else "заблокирован/не выполнен"
         lines.append(f"- {step.get('description') or step.get('id')}: {status}.")
-        verification = step.get("review_reason")
+        review_reason = step.get("review_reason")
         if review_reason:
             lines.append(f"  Причина принятия: {str(review_reason)[:700]}")
     lines.extend([
@@ -6974,7 +6974,7 @@ class Agent:
                             if count > 3:
                                 # Stop repeating the same step. Ask the reviewer for
                                 # a genuinely different remaining plan, while keeping
-                                # all completed steps and their evidence intact.
+                                # all completed steps and their review reasons intact.
                                 revision_count = int(state.get("plan_revision_count", 0) or 0)
                                 if revision_count >= 3:
                                     active_step["status"] = "blocked"
