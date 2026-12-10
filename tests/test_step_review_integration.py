@@ -243,6 +243,10 @@ def test_resume_retries_pending_stage_review_without_rerunning_executor(tmp_path
     assert fake_client.executor_calls == 1
 
     agent.resume(task["id"])
+    worker = agent.threads.get(task["id"])
+    if worker:
+        worker.join(timeout=15)
+        assert not worker.is_alive(), "resumed task worker did not finish"
     resumed_task = core.db.get_task(task["id"])
     checkpoint = json.loads(resumed_task["checkpoint_json"])
     assert checkpoint.get("pending_stage_review") is None
