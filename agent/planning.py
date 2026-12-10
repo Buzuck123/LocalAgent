@@ -5,7 +5,7 @@ from typing import Any
 
 
 PLAN_VERSION = 1
-STEP_STATUSES = {"pending", "in_progress", "completed", "skipped", "question"}
+STEP_STATUSES = {"pending", "in_progress", "completed", "blocked"}
 PLAN_STATUSES = {"in_progress", "completed", "paused", "revision_needed"}
 
 
@@ -36,21 +36,6 @@ def create_plan(goal: str, steps: list[dict[str, Any]]) -> dict[str, Any]:
         if not isinstance(expected_result, str) or not expected_result.strip():
             raise ValueError(f"Этап {index}: отсутствует ожидаемый результат")
 
-        success_criteria = item.get("success_criteria")
-        if success_criteria is None:
-            success_criteria = [expected_result.strip()]
-        if (
-            not isinstance(success_criteria, list)
-            or not success_criteria
-            or any(
-                not isinstance(criterion, str) or not criterion.strip()
-                for criterion in success_criteria
-            )
-        ):
-            raise ValueError(
-                f"Этап {index}: success_criteria должен быть непустым списком строк"
-            )
-
         task_prompt = item.get("task_prompt")
         if task_prompt is not None and (
             not isinstance(task_prompt, str) or not task_prompt.strip()
@@ -80,11 +65,10 @@ def create_plan(goal: str, steps: list[dict[str, Any]]) -> dict[str, Any]:
             "id": step_id,
             "description": description.strip(),
             "expected_result": expected_result.strip(),
-            "success_criteria": [criterion.strip() for criterion in success_criteria],
             "task_prompt": task_prompt.strip() if isinstance(task_prompt, str) else None,
             "dependencies": list(dependencies),
             "status": "pending",
-            "verification": None,
+            "review_reason": None,
         })
 
     normalized[0]["status"] = "in_progress"
@@ -132,16 +116,6 @@ def validate_plan(plan: Any) -> bool:
             return False
         if step.get("status") not in STEP_STATUSES:
             return False
-        success_criteria = step.get("success_criteria")
-        if success_criteria is not None and (
-            not isinstance(success_criteria, list)
-            or not success_criteria
-            or any(
-                not isinstance(criterion, str) or not criterion.strip()
-                for criterion in success_criteria
-            )
-        ):
-            return False
         task_prompt = step.get("task_prompt")
         if task_prompt is not None and (
             not isinstance(task_prompt, str) or not task_prompt.strip()
@@ -153,11 +127,9 @@ def validate_plan(plan: Any) -> bool:
             or any(not isinstance(dep, str) or not dep.strip() for dep in dependencies)
         ):
             return False
-        verification = step.get("verification")
-        if verification is not None and not isinstance(verification, str):
+        review_reason = step.get("review_reason")
+        if review_reason is not None and not isinstance(review_reason, str):
             return False
-        # Legacy acceptance_check/completion_mode fields are ignored. Planner review
-        # is the sole semantic stage-acceptance authority in current plans.
 
     current = plan.get("current_step_id")
     if current is not None and current not in seen_ids:
@@ -172,7 +144,7 @@ def current_step(plan: dict[str, Any]) -> dict[str, Any] | None:
         raise ValueError("Некорректный план")
 
     for step in plan["steps"]:
-        if step["status"] not in {"completed", "skipped"}:
+        if step["status"] != "completed":
             return step
     return None
 
@@ -181,7 +153,7 @@ def set_step_status(
     plan: dict[str, Any],
     step_id: str,
     status: str,
-    verification: str | None = None,
+    reason: str | None = None,
 ) -> dict[str, Any]:
     """Update one step and recalculate plan progress."""
     if not validate_plan(plan):
@@ -192,23 +164,18 @@ def set_step_status(
     target = next((s for s in plan["steps"] if s["id"] == step_id), None)
     if target is None:
         raise ValueError(f"Этап не найден: {step_id}")
-    if status == "completed" and (
-        not isinstance(verification, str) or not verification.strip()
-    ):
-        raise ValueError("Для завершения этапа требуется подтверждение результата")
-
     target["status"] = status
-    target["verification"] = verification.strip() if verification else None
+    target["review_reason"] = reason.strip() if reason else None
 
     unfinished = next(
-        (s for s in plan["steps"] if s["status"] not in {"completed", "skipped"}),
+        (s for s in plan["steps"] if s["status"] != "completed"),
         None,
     )
     plan["current_step_id"] = unfinished["id"] if unfinished else None
 
     if unfinished is None:
         plan["status"] = "completed"
-    elif status == "question":
+    elif status == "blocked":
         plan["status"] = "paused"
     else:
         plan["status"] = "in_progress"
@@ -223,6 +190,6 @@ def pause_plan(plan: dict[str, Any]) -> dict[str, Any]:
     """Mark a valid, incomplete plan as paused."""
     if not validate_plan(plan):
         raise ValueError("Некорректный план")
-    if any(s["status"] not in {"completed", "skipped"} for s in plan["steps"]):
+    if any(s["status"] != "completed" for s in plan["steps"]):
         plan["status"] = "paused"
     return plan
