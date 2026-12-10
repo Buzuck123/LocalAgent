@@ -432,3 +432,61 @@ def test_truncated_terminal_receipt_explains_how_to_retrieve_full_output():
     assert "result_id=tr_full_1" in message
     assert _model_visible_tool_result("terminal", result) == "complete captured output"
 
+
+def test_stage_reviewer_tool_receipt_uses_current_tool_name(monkeypatch):
+    import json
+    from agent import core
+
+    calls = []
+
+    def fake_dispatch(tool_name, arguments, task_id, **kwargs):
+        assert tool_name == "terminal"
+        return {
+            "ok": True,
+            "result": {
+                "_terminal_text": "verified project files",
+                "_terminal_output": "verified project files",
+            },
+        }
+
+    def fake_chat(messages, tools=None, reasoning=True, model=None):
+        calls.append(messages)
+        if len(calls) == 1:
+            return {"message": {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [{
+                    "id": "review-terminal-call",
+                    "type": "function",
+                    "function": {
+                        "name": "terminal",
+                        "arguments": json.dumps({"command": "pwd"}),
+                    },
+                }],
+            }}
+
+        # Exercise the same provider boundary that rejected the real review.
+        safe = core._sanitize_messages_for_ollama(messages, tool_definitions=tools)
+        receipt = next(message for message in safe if message.get("role") == "tool")
+        assert receipt["tool_name"] == "terminal"
+        assert receipt["tool_call_id"] == "review-terminal-call"
+        assert receipt["content"] == "verified project files"
+        return {"message": {"content": json.dumps({
+            "decision": "accept",
+            "reason": "The stage result was verified.",
+        })}}
+
+    monkeypatch.setattr(core, "_dispatch_tool_for_task", fake_dispatch)
+    monkeypatch.setattr(core, "_client_chat", fake_chat)
+
+    decision = core._review_step(
+        {"goal": "Create a project", "steps": []},
+        {"id": "step_1", "description": "Scaffold", "expected_result": "Files exist"},
+        "Executor report",
+        [],
+        task_id="task-1",
+    )
+
+    assert decision["decision"] == "complete_step"
+    assert len(calls) == 2
+
