@@ -11,7 +11,7 @@ from typing import Callable
 
 KNOWLEDGE_DIR = Path(".localagent") / "knowledge"
 CURRENT_DOCS = {
-    "project_brief.md": "# Project Brief\\n\\nPlanner-owned notes only. Do not store the original request, overall goal, or full plan in this shared file.\\n",
+    "project_brief.md": "# Project Brief\n\nPlanner-owned notes only. Do not store the original request, overall goal, or full plan in this shared file.\n",
     "architecture.md": "# Architecture Map\n\nCurrent components, responsibilities, and relationships.\n",
     "contracts.md": "# Implementation Contracts\n\nCurrent APIs, schemas, interfaces, and integration conventions.\n",
     "decisions.md": "# Important Decisions\n\nSignificant technical decisions, rationale, and superseded choices.\n",
