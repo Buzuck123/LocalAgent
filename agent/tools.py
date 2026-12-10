@@ -510,7 +510,7 @@ def copy_workspace_file(source: str, destination: str, overwrite: bool = False,
 TOOL_DEFINITIONS = [
     {"type": "function", "function": {
         "name": "discover_project_context",
-        "description": ("Ask an isolated Project Knowledge lookup for relevant project architecture, contracts, prior accepted handoffs, or design decisions. "
+        "description": ("Ask an isolated lookup for stage-usable project architecture, contracts, prior accepted handoffs, or design decisions. The original project brief and full task plan are intentionally excluded. "
                         "Use when you need project-level information not included in the current stage Context Package. This does not inspect source files; "
                         "verify uncertain or implementation-specific details using project tools. Only available in Planner–Executor projects."),
         "parameters": {"type": "object", "properties": {
@@ -669,7 +669,7 @@ def _dispatch_tool_impl(name: str, arguments: dict[str, Any], *, task_id: str | 
         if not project:
             raise ValueError("Persistent Project registry entry is missing")
         root = str(project.get("root_path") or "")
-        knowledge = project_knowledge.collect_context_sources(root)
+        knowledge = project_knowledge.collect_executor_context_sources(root)
         from .core import _client_chat
         try:
             checkpoint = json.loads(current_task.get("checkpoint_json") or "{}")
