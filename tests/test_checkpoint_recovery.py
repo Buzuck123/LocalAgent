@@ -760,5 +760,5 @@ def test_resume_stage_revision_rolls_back_before_its_accepted_commit(monkeypatch
 
     command = captured[0]
     assert "Accepted stage stage_2:" in command
-    assert "git reset --hard \"$accepted_commit^\"" in command
+    assert 'reset --hard "$accepted_commit^"' in command
     assert "git clean -fd -- ." in command
