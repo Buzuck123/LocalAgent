@@ -5954,7 +5954,7 @@ class Agent:
 
                 active_step = current_step(plan)
                 if active_step is not None and not active_step.get("task_prompt"):
-                    if not state.get("prepare_step_prompts", False):
+                    if state.get("execution_mode") == "simple" or not state.get("prepare_step_prompts", False):
                         active_step["task_prompt"] = (
                             f"Выполни этап: {active_step['description']}\n"
                             f"Ожидаемый результат: {active_step['expected_result']}"
