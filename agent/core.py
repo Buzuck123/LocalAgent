@@ -5384,6 +5384,10 @@ class Agent:
                     checkpoint.get("terminal_diagnostic_pending")
                     if isinstance(checkpoint.get("terminal_diagnostic_pending"), dict) else None
                 ),
+                "pending_stage_review": (
+                    checkpoint.get("pending_stage_review")
+                    if isinstance(checkpoint.get("pending_stage_review"), dict) else None
+                ),
             }
             if not state.get("execution_events"):
                 append_execution_event(state, "task_started", detail="План и контрольная точка загружены", status="running")
@@ -6331,28 +6335,35 @@ class Agent:
                 )
                 messages = _prepare_messages_for_next_model_turn(messages, continuation_prompt)
                 state["messages"] = messages
-                try:
-                    response = _client_chat(
-                        _messages_with_tool_scope(messages, current_tools),
-                        current_tools,
-                        reasoning=reasoning,
-                        model=(state.get("executor_model") or "qwen3.5:9b") if state.get("execution_mode") != "simple" else None,
-                    )
-                except Exception as model_exc:
-                    if _is_context_overflow_error(model_exc) and _replace_overflowed_file_load_with_error(messages):
-                        state["messages"] = messages
-                        state["phase"] = "thinking"
-                        state["activity"] = "Отменяет слишком большую прямую загрузку файла и продолжает без неё"
-                        append_execution_event(
-                            state, "file_load_context_overflow",
-                            detail="Ollama rejected the direct file load because the context window was exceeded; the payload was removed.",
-                            status="warning",
+                resuming_stage_review = isinstance(state.get("pending_stage_review"), dict)
+                if resuming_stage_review:
+                    # The Executor report is already durable in the checkpoint.
+                    # Re-enter the review path directly; never ask Executor to repeat the stage.
+                    assistant_message = {"role": "assistant", "content": str(state["pending_stage_review"].get("report") or "")}
+                    response = {"message": assistant_message}
+                else:
+                    try:
+                        response = _client_chat(
+                            _messages_with_tool_scope(messages, current_tools),
+                            current_tools,
+                            reasoning=reasoning,
+                            model=(state.get("executor_model") or "qwen3.5:9b") if state.get("execution_mode") != "simple" else None,
                         )
-                        save_checkpoint(state)
-                        round_index += 1
-                        continue
-                    raise
-                assistant_message = response.get("message", {}) if isinstance(response, dict) else {}
+                    except Exception as model_exc:
+                        if _is_context_overflow_error(model_exc) and _replace_overflowed_file_load_with_error(messages):
+                            state["messages"] = messages
+                            state["phase"] = "thinking"
+                            state["activity"] = "Отменяет слишком большую прямую загрузку файла и продолжает без неё"
+                            append_execution_event(
+                                state, "file_load_context_overflow",
+                                detail="Ollama rejected the direct file load because the context window was exceeded; the payload was removed.",
+                                status="warning",
+                            )
+                            save_checkpoint(state)
+                            round_index += 1
+                            continue
+                        raise
+                    assistant_message = response.get("message", {}) if isinstance(response, dict) else {}
                 tool_calls = assistant_message.get("tool_calls") or []
 
                 # A reasoning-only response is not a stage report. Preserve the
@@ -6407,7 +6418,8 @@ class Agent:
                     tool_calls = tool_calls[:1]
                 if tool_calls:
                     assistant_message.setdefault("_event_id", uuid.uuid4().hex)
-                messages.append(assistant_message)
+                if not resuming_stage_review:
+                    messages.append(assistant_message)
 
                 if not tool_calls:
                     model_result = assistant_message.get("content", "")
@@ -6417,6 +6429,17 @@ class Agent:
                         step_evidence = state.get("step_tool_evidence", {}).get(active_step["id"], [])
                         # A tool-free Executor reply is still a stage report. Ask
                         # Planner to review it before reading or acting on a decision.
+                        # Persist the completed Executor report before calling Planner.
+                        # If review fails (provider/protocol/runtime), Resume can retry only
+                        # this review and will not execute the stage again.
+                        state["pending_stage_review"] = {
+                            "step_id": active_step["id"],
+                            "report": str(model_result or ""),
+                        }
+                        state["messages"] = messages
+                        state["plan"] = plan
+                        state["phase"] = "stage_review_pending"
+                        save_checkpoint(state)
                         decision = _review_step(
                             plan, active_step, model_result, messages,
                             step_evidence,
@@ -6425,6 +6448,7 @@ class Agent:
                             task_id=task_id,
                             planner_model=state.get("planner_model") or "bonsai2.5-27b",
                         )
+                        state.pop("pending_stage_review", None)
                         choice = decision["decision"]
                         state["last_step_decision"] = decision
 
