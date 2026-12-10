@@ -36,11 +36,11 @@ def test_stage_reviewer_receives_success_evidence_once_and_keeps_recent_errors(m
     captured = {}
     def fake_chat(messages, tools=None, reasoning=True, model=None):
         captured["payload"] = json.loads(messages[1]["content"])
+        if "task_prompt: a concrete instruction" in str(messages[-1].get("content", "")):
+            return {"message": {"content": json.dumps({"task_prompt": "Run the missing check."})}}
         return {"message": {"content": json.dumps({
-            "decision": "continue_step",
+            "decision": "continue",
             "reason": "The current stage needs one more check.",
-            "task_prompt": "Run the missing check.",
-            "reconciled_steps": [],
         })}}
     monkeypatch.setattr(core, "_client_chat", fake_chat)
     plan = {"goal": "Complete a small task", "steps": []}
@@ -239,11 +239,11 @@ def test_stage_reviewer_ignores_successful_plain_terminal_transcript_and_keeps_f
     captured = {}
     def fake_chat(messages, tools=None, reasoning=True, model=None):
         captured["payload"] = json.loads(messages[1]["content"])
+        if "task_prompt: a concrete instruction" in str(messages[-1].get("content", "")):
+            return {"message": {"content": json.dumps({"task_prompt": "Run the next check."})}}
         return {"message": {"content": json.dumps({
-            "decision": "continue_step",
+            "decision": "continue",
             "reason": "One more check is needed.",
-            "task_prompt": "Run the next check.",
-            "reconciled_steps": [],
         })}}
     monkeypatch.setattr(core, "_client_chat", fake_chat)
     messages = [
