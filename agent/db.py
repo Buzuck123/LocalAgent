@@ -499,7 +499,7 @@ def assign_task_project(task_id: str, project_id: str) -> None:
 
 
 def update_project(project_id: str, **fields) -> None:
-    allowed = {"name", "root_path", "knowledge_version", "status"}
+    allowed = {"name", "root_path", "container_root", "knowledge_version", "status"}
     values = {key: value for key, value in fields.items() if key in allowed}
     values["updated_at"] = now()
     with _lock, connect() as con:
