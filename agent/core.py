@@ -2786,10 +2786,9 @@ def _update_project_knowledge_after_stage(
     handoff_response = _client_chat([
         {"role": "system", "content": (
             "You are the Project Planner. Turn the Executor's stage report into a concise, factual accepted-stage handoff. "
-            "You know the whole plan, but the handoff is visible to the Executor. Include only facts about this accepted stage: completed work, files created/changed, architecture changes, contracts, actual verification, and known limitations. Never include the original user request, overall project goal, future plan stages, or unaccepted work. Do not invent facts or claim checks were run. If the report is vague, keep the handoff cautious. Return Markdown only."
+            "The handoff is visible to the Executor. Include only facts about this accepted stage: completed work, files created/changed, architecture changes, contracts, actual verification, and known limitations. Never include the original user request, overall project goal, future plan stages, or unaccepted work. Do not invent facts or claim checks were run. If the report is vague, keep the handoff cautious. Return Markdown only."
         )},
         {"role": "user", "content": json.dumps({
-            "project_goal": plan.get("goal", ""),
             "accepted_stage": stage,
             "executor_report": str(executor_report or ""),
             "current_project_knowledge": current,
