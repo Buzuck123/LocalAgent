@@ -94,7 +94,7 @@ def test_context_discovery_uses_the_task_pinned_planner_model(monkeypatch):
         "id": project_id, "root_path": "/tmp/project-1",
     })
     monkeypatch.setattr(
-        project_knowledge, "collect_context_sources",
+        project_knowledge, "collect_executor_context_sources",
         lambda root: "# Project Knowledge\n\nArchitecture facts.",
     )
 
