@@ -3410,6 +3410,7 @@ def _review_completed_steps_on_resume(
 
         if decision.get("decision") == "question":
             step["status"] = "blocked"
+            step["review_reason"] = decision.get("reason")
             plan["current_step_id"] = step.get("id")
             plan["status"] = "paused"
             plan["resume_review_question"] = decision.get("question") or "Как продолжить работу над сохранённым результатом?"
@@ -3671,6 +3672,9 @@ def _review_step(
                         "name": tool_name or "terminal",
                         "content": visible_result[:12000],
                     })
+            first_phase_data = _parse_json_object(content)
+            if not isinstance(first_phase_data, dict) or set(first_phase_data) != {"decision", "reason"}:
+                raise ValueError("Planner first phase must return exactly decision and reason")
             decision = _parse_step_decision(content)
             followup_key = {
                 "continue_step": "task_prompt",
@@ -3693,8 +3697,8 @@ def _review_step(
                 followup_data = _parse_json_object(
                     (followup_response.get("message") or {}).get("content", "")
                 )
-                if not isinstance(followup_data, dict) or followup_key not in followup_data:
-                    raise ValueError(f"Planner follow-up must contain only required field {followup_key}")
+                if not isinstance(followup_data, dict) or set(followup_data) != {followup_key}:
+                    raise ValueError(f"Planner follow-up must contain exactly the required field {followup_key}")
                 combined = {
                     "decision": decision["decision"],
                     "reason": decision["reason"],
@@ -6978,6 +6982,7 @@ class Agent:
                                 revision_count = int(state.get("plan_revision_count", 0) or 0)
                                 if revision_count >= 3:
                                     active_step["status"] = "blocked"
+                                    active_step["review_reason"] = decision.get("reason")
                                     plan["status"] = "paused"
                                     state["plan"] = plan
                                     state["phase"] = "paused"
@@ -7045,6 +7050,7 @@ class Agent:
                             revision_count = int(state.get("plan_revision_count", 0) or 0)
                             if revision_count >= 3:
                                 active_step["status"] = "blocked"
+                                active_step["review_reason"] = decision.get("reason")
                                 plan["status"] = "paused"
                                 state["plan"] = plan
                                 state["phase"] = "paused"
@@ -7175,6 +7181,7 @@ class Agent:
 
                         if choice == "question":
                             active_step["status"] = "blocked"
+                            active_step["review_reason"] = decision.get("reason")
                             plan["status"] = "paused"
                             state["plan"] = plan
                             state["phase"] = "paused"
