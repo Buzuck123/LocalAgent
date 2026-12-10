@@ -3471,7 +3471,7 @@ def _review_step(
                     planner_messages.append({
                         "role": "tool",
                         "tool_call_id": call.get("id", "planner-terminal"),
-                        "name": tool_name or "terminal",
+                        "tool_name": tool_name or "terminal",
                         "content": visible_result[:12000],
                     })
             first_phase_data = _parse_json_object(content)
