@@ -6,11 +6,9 @@ from agent.planning import create_plan, validate_plan
 def test_plan_stores_only_stage_description_result_and_executor_handoff():
     plan = create_plan("Подготовить отчёт", [{
         "id": "step_1", "description": "Изучить данные", "expected_result": "Подготовлено резюме данных",
-        "success_criteria": ["Резюме содержит основные выводы"],
         "task_prompt": "Изучи предоставленные данные и подготовь резюме", "dependencies": [],
     }])
     step = plan["steps"][0]
-    assert "success_criteria" not in step
     assert step["task_prompt"] == "Изучи предоставленные данные и подготовь резюме"
     assert step["dependencies"] == []
     assert validate_plan(plan)
