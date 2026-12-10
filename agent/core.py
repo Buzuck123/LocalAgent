@@ -2792,7 +2792,7 @@ def _build_executor_stage_messages(messages, step, task_id, attachments=None, *,
         "context_package": step.get("context_package") or "",
         "stage": step.get("description"),
         "expected_result": step.get("expected_result"),
-                "stage_instruction": step.get("task_prompt") or "",
+        "stage_instruction": step.get("task_prompt") or "",
         "available_input_files": [
             {"name": item.get("name"), "path": item.get("sandbox_path") or item.get("path")}
             for item in (attachments or []) if isinstance(item, dict)
@@ -3088,7 +3088,7 @@ def _parse_step_decision(content):
             if isinstance(raw_step, str) and raw_step.strip():
                 description = raw_step.strip()
                 expected_result = description
-                    dependencies = []
+                dependencies = []
                 extras = {}
             elif isinstance(raw_step, dict):
                 description = raw_step.get("description")
@@ -3196,7 +3196,7 @@ def _restore_revised_plan_terminal_states(revised_plan, previous_terminal_steps)
     terminal_by_id = {
         step.get("id"): step
         for step in previous_terminal_steps
-        if isinstance(step, dict) and step.get("status") in {"completed", "skipped"}
+        if isinstance(step, dict) and step.get("status") in {"completed"}
     }
     for step in revised_plan.get("steps", []):
         previous = terminal_by_id.get(step.get("id"))
@@ -3205,7 +3205,7 @@ def _restore_revised_plan_terminal_states(revised_plan, previous_terminal_steps)
             step["verification"] = previous.get("verification")
     return next(
         (step for step in revised_plan.get("steps", [])
-         if step.get("status") not in {"completed", "skipped"}),
+         if step.get("status") != "completed"),
         None,
     )
 
@@ -3279,7 +3279,7 @@ def _fallback_final_answer(plan: Any) -> str:
     for step in plan.get("steps", []):
         if not isinstance(step, dict):
             continue
-        status = "выполнен" if step.get("status") == "completed" else "пропущен"
+        status = "выполнен" if step.get("status") == "completed" else "заблокирован/не выполнен"
         lines.append(f"- {step.get('description') or step.get('id')}: {status}.")
         verification = step.get("review_reason")
         if verification:
@@ -3576,12 +3576,12 @@ def _review_step(
                 "accepted_result": item.get("review_reason"),
             }
             for item in plan.get("steps", [])
-            if isinstance(item, dict) and item.get("status") in {"completed", "skipped"}
+            if isinstance(item, dict) and item.get("status") == "completed"
         ],
         "current_stage": {
             "description": step.get("description"),
             "expected_result": step.get("expected_result"),
-                        "executor_instruction": step.get("task_prompt"),
+            "executor_instruction": step.get("task_prompt"),
         },
         "executor_report": str(result_text or ""),
         "task_project_root": _task_project_root(task_id) if task_id else None,
@@ -5829,13 +5829,13 @@ class Agent:
                 # New planning-mode tasks may finish only when every step is complete.
                 if state.get("execution_mode") == "simple" and not state.get("review_step_results", False):
                     for simple_step in plan.get("steps", []):
-                        if simple_step.get("status") not in {"completed", "skipped"}:
+                        if simple_step.get("status") != "completed":
                             set_step_status(plan, simple_step["id"], "completed", reason="Текстовый ответ сформирован; внешние действия не заявлялись.")
                     state["plan"] = plan
                 if state.get("review_step_results", False):
                     unfinished = [
                         step for step in plan.get("steps", [])
-                        if step.get("status") not in {"completed", "skipped"}
+                        if step.get("status") != "completed"
                     ]
                     if unfinished:
                         reason = (
