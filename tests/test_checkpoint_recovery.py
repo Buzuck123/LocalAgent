@@ -66,6 +66,7 @@ def test_ambiguous_tool_is_not_repeated(monkeypatch):
 def test_pending_tool_resumes_and_continues(monkeypatch):
     checkpoint = {
         "version": 4,
+        "execution_mode": "simple",
         "round": 0,
         "phase": "tools_pending",
         "messages": [
@@ -209,6 +210,8 @@ def test_unsupported_checkpoint_version_is_rejected_without_migration(monkeypatc
     chat_calls = []
     monkeypatch.setattr(core.db, "get_task", lambda task_id: task)
     monkeypatch.setattr(core.db, "update_task", lambda task_id, **fields: updates.append(fields))
+    # Verify checkpoint rejection without writing to real SQLite using synthetic IDs.
+    monkeypatch.setattr(core.db, "add_message", lambda *args, **kwargs: None)
     monkeypatch.setattr(core, "dispatch_tool", lambda name, args: dispatched.append((name, args)))
 
     class FakeClient:
@@ -228,6 +231,7 @@ def test_unsupported_checkpoint_version_is_rejected_without_migration(monkeypatc
 def test_checkpoint_resume_does_not_duplicate_user_message(monkeypatch):
     checkpoint = {
         "version": 4,
+        "execution_mode": "simple",
         "round": 0,
         "phase": "loop",
         "messages": [
@@ -404,6 +408,7 @@ def test_completed_journal_operation_resumes_without_dispatch(monkeypatch):
     }
     checkpoint = {
         "version": 4,
+        "execution_mode": "simple",
         "round": 0,
         "phase": "tool_running",
         "messages": [
@@ -521,6 +526,7 @@ def test_completed_journal_operation_resumes_without_dispatch(monkeypatch):
 def test_receipt_failure_does_not_advance_checkpoint_or_repeat_tool(monkeypatch):
     checkpoint = {
         "version": 4,
+        "execution_mode": "simple",
         "round": 0,
         "phase": "tools_pending",
         "messages": [
@@ -617,6 +623,7 @@ def test_receipt_failure_does_not_advance_checkpoint_or_repeat_tool(monkeypatch)
 def test_failed_task_can_resume_from_saved_checkpoint(monkeypatch):
     checkpoint = {
         "version": 4,
+        "execution_mode": "simple",
         "phase": "loop",
         "messages": [{"role": "user", "content": "Продолжи работу"}],
         "pending_calls": [],
