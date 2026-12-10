@@ -2786,9 +2786,7 @@ def _update_project_knowledge_after_stage(
     handoff_response = _client_chat([
         {"role": "system", "content": (
             "You are the Project Planner. Turn the Executor's stage report into a concise, factual accepted-stage handoff. "
-            "You know the whole plan, but do not invent facts or claim checks were run. Separate completed work, files created/changed, "
-            "architecture changes, contracts, actual verification, and known limitations. If the report is vague, keep the handoff cautious. "
-            "Return Markdown only."
+            "You know the whole plan, but the handoff is visible to the Executor. Include only facts about this accepted stage: completed work, files created/changed, architecture changes, contracts, actual verification, and known limitations. Never include the original user request, overall project goal, future plan stages, or unaccepted work. Do not invent facts or claim checks were run. If the report is vague, keep the handoff cautious. Return Markdown only."
         )},
         {"role": "user", "content": json.dumps({
             "project_goal": plan.get("goal", ""),
@@ -2806,8 +2804,7 @@ def _update_project_knowledge_after_stage(
             "You maintain current Project Knowledge in Markdown. Update only documents materially affected by this accepted stage. "
             "Keep unrelated documents unchanged; preserve all still-valid knowledge; remove or correct stale statements; keep decisions history "
             "only for significant decisions and rationale. Do not copy small implementation details into global knowledge. "
-            "Return zero or more blocks in the form <knowledge file=\"project_brief.md\">COMPLETE NEW MARKDOWN</knowledge>. "
-            "Update only architecture.md, contracts.md, or decisions.md. Never update project_brief.md: it is a static Planner-owned placeholder and must not contain the original request, overall goal, or remaining plan. Return no unchanged documents, commentary, or JSON."
+            "Return zero or more blocks in the form <knowledge file="architecture.md">COMPLETE NEW MARKDOWN</knowledge>. Update only architecture.md, contracts.md, or decisions.md. Never update project_brief.md: it is a static Planner-owned placeholder and must not contain the original request, overall goal, or remaining plan. Return no unchanged documents, commentary, or JSON."
         )},
         {"role": "user", "content": json.dumps({
             "current_documents": {name: current.get(name, "") for name in ("architecture.md", "contracts.md", "decisions.md")},
@@ -2816,7 +2813,7 @@ def _update_project_knowledge_after_stage(
     ], None, reasoning=reasoning, model=planner_model)
     update_text = str((writer_response.get("message") or {}).get("content") or "")
     updates = {}
-    for match in re.finditer(r"<knowledge file=\"([a-z_]+\\.md)\">(.*?)</knowledge>", update_text, re.DOTALL):
+    for match in re.finditer(r"<knowledge file=\"([a-z_]+\.md)\">(.*?)</knowledge>", update_text, re.DOTALL):
         name, content = match.group(1), match.group(2).strip()
         if name in {"architecture.md", "contracts.md", "decisions.md"} and content:
             updates[name] = content
