@@ -64,6 +64,9 @@ def test_continue_requires_additional_instruction():
     assert "remaining normalization" in decision["task_prompt"]
 
 
-def test_task_project_root_is_scoped_to_uuid():
+def test_task_project_root_uses_readable_task_directory_name():
     task_id = str(uuid.uuid4())
-    assert _task_project_root(task_id) == f"/host-workspace/work/{task_id}"
+    root = _task_project_root(task_id)
+    assert root.startswith("/host-workspace/tasks/task-")
+    assert root.endswith(task_id.replace("-", "")[:8])
+    assert "/work/" not in root
