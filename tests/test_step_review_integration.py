@@ -184,3 +184,69 @@ def test_parse_accept_decision_requires_only_decision_and_reason():
 
     assert decision["decision"] == "complete_step"
     assert decision["reason"] == "Все критерии этапа выполнены"
+
+
+def test_resume_retries_pending_stage_review_without_rerunning_executor(tmp_path, monkeypatch):
+    database_path = tmp_path / "review-recovery.sqlite3"
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    monkeypatch.setattr(core.db, "settings", SimpleNamespace(database_path=database_path))
+    monkeypatch.setattr(
+        core, "settings",
+        SimpleNamespace(max_tool_rounds=12, auto_resume_tasks=False, workspace_path=workspace),
+    )
+    core.db.init_db()
+    conversation = core.db.create_conversation("Stage review recovery")
+    task = core.db.create_task(conversation["id"], "Выполни задачу в два этапа")
+
+    plan = {"steps": [
+        {"id": "step_1", "description": "Первый этап", "expected_result": "Первый результат"},
+        {"id": "step_2", "description": "Второй этап", "expected_result": "Второй результат"},
+    ]}
+
+    class FakeClient:
+        def __init__(self):
+            self.executor_calls = 0
+            self.review_calls = 0
+
+        def chat(self, messages, tools=None):
+            system = "\n".join(
+                str(m.get("content", "")) for m in messages
+                if isinstance(m, dict) and m.get("role") == "system"
+            )
+            if "Create a concise execution plan" in system:
+                return {"message": {"content": json.dumps(plan, ensure_ascii=False)}}
+            if core.STEP_TASK_PROMPT_SYSTEM in system:
+                return {"message": {"content": json.dumps({
+                    "task_prompt": "Выполни только текущий этап."
+                }, ensure_ascii=False)}}
+            if core.STEP_REVIEW_SYSTEM_PROMPT in system:
+                self.review_calls += 1
+                if self.review_calls == 1:
+                    raise RuntimeError("temporary Planner provider failure")
+                return {"message": {"content": json.dumps({
+                    "decision": "accept", "reason": "Результат этапа подтверждён"
+                }, ensure_ascii=False)}}
+            self.executor_calls += 1
+            return {"message": {"role": "assistant", "content": f"Отчёт Executor {self.executor_calls}"}}
+
+    fake_client = FakeClient()
+    monkeypatch.setattr(core, "client", fake_client)
+    agent = core.Agent()
+    agent._run_task(task["id"], core.TaskControl())
+
+    failed_task = core.db.get_task(task["id"])
+    checkpoint = json.loads(failed_task["checkpoint_json"])
+    assert failed_task["status"] == "failed"
+    assert checkpoint["pending_stage_review"]["step_id"] == "step_1"
+    assert checkpoint["pending_stage_review"]["report"] == "Отчёт Executor 1"
+    assert fake_client.executor_calls == 1
+
+    agent.resume(task["id"])
+    resumed_task = core.db.get_task(task["id"])
+    checkpoint = json.loads(resumed_task["checkpoint_json"])
+    assert checkpoint.get("pending_stage_review") is None
+    assert checkpoint["plan"]["steps"][0]["status"] == "completed"
+    assert checkpoint["plan"]["steps"][0]["review_reason"] == "Результат этапа подтверждён"
+    assert fake_client.executor_calls == 2
+    assert fake_client.review_calls >= 2
