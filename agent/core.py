@@ -5234,8 +5234,19 @@ class Agent:
                         saved_step.pop("completion_mode", None)
 
             if not validate_plan(plan):
+                saved_execution_mode = checkpoint.get("execution_mode")
                 if saved_checkpoint_messages:
-                    raise ValueError("Checkpoint содержит историю выполнения, но не содержит валидного плана.")
+                    # Direct execution has one controller-owned action stage.
+                    # If its plan was not persisted, recreate that deterministic
+                    # wrapper while preserving the saved conversation and receipts.
+                    if saved_execution_mode == "simple":
+                        plan = create_plan(task["user_message"], [{
+                            "id": "simple_action",
+                            "description": "Выполнить запрос пользователя и проверить непосредственный результат",
+                            "expected_result": "Запрос выполнен либо дан точный ответ с подтверждением результата",
+                        }])
+                    else:
+                        raise ValueError("Checkpoint содержит историю выполнения, но не содержит валидного плана.")
                 else:
                     # In production the active LLM selects Direct vs Plan. A safe
                     # deterministic fallback is retained only for malformed model
@@ -5253,7 +5264,6 @@ class Agent:
                             "id": "simple_action",
                             "description": "Выполнить запрос пользователя и проверить непосредственный результат",
                             "expected_result": "Запрос выполнен либо дан точный ответ с подтверждением результата",
-                            
                         }])
                     else:
                         set_activity("Составляю план задачи")
