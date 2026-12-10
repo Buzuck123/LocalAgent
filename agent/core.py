@@ -6810,7 +6810,7 @@ class Agent:
                                 state["phase"] = "loop"
                                 save_checkpoint(state)
                                 if current_step(plan) is None:
-                                    final_answer = decision.get("final_answer") or model_result
+                                    final_answer = model_result
                                     state.update({
                                         "phase": "completed",
                                         "final_answer": final_answer,
