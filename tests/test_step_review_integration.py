@@ -217,7 +217,7 @@ def test_resume_retries_pending_stage_review_without_rerunning_executor(tmp_path
                 str(m.get("content", "")) for m in messages
                 if isinstance(m, dict) and m.get("role") == "system"
             )
-            if "Create a concise execution plan" in system:
+            if core.PLAN_SYSTEM_PROMPT in system:
                 return {"message": {"content": json.dumps(plan, ensure_ascii=False)}}
             if core.STEP_TASK_PROMPT_SYSTEM in system:
                 return {"message": {"content": json.dumps({
