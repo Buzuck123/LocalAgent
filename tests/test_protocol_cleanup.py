@@ -156,7 +156,7 @@ def test_terminal_archive_retrieval_keeps_full_output_not_only_screen_preview():
     assert result == "complete captured terminal output"
 
 
-def test_ollama_message_boundary_filters_retired_tools_and_old_publish_arguments():
+def test_ollama_message_boundary_filters_unknown_tool_calls_and_old_publish_arguments():
     import json
     from agent.core import _sanitize_messages_for_ollama
 
@@ -172,14 +172,6 @@ def test_ollama_message_boundary_filters_retired_tools_and_old_publish_arguments
             ],
         },
         {
-            "role": "tool", "tool_name": "write_file",
-            "content": json.dumps({"ok": True, "result": {"path": "x"}}),
-        },
-        {
-            "role": "tool", "tool_name": "terminal_start",
-            "content": json.dumps({"ok": True, "result": {"operation_id": "secret-op", "state": "running"}}),
-        },
-        {
             "role": "tool", "tool_name": "terminal",
             "content": json.dumps({"ok": True, "result": {
                 "_terminal_text": "visible output", "_terminal_output": "visible output",
@@ -187,22 +179,29 @@ def test_ollama_message_boundary_filters_retired_tools_and_old_publish_arguments
             }, "result_id": "tr_42"}),
         },
     ]
-    # Retired tool receipts are preserved as annotated text on the preceding
-    # assistant tool-call turn, never as a second adjacent assistant message.
-    messages[1]["name"] = "write_file"
     safe = _sanitize_messages_for_ollama(messages)
     encoded = json.dumps(safe)
     assert "write_file" not in encoded
-    assert "terminal_start" not in encoded
     assert "secret-op" not in encoded
     assert "exit_code" not in encoded
     assert len(safe) == 2
     publish_call = safe[0]["tool_calls"][0]
     assert publish_call["function"]["arguments"] == {"source_path": "/work/report.pdf"}
     assert safe[0]["role"] == "assistant"
-    assert "Earlier checkpoint result from a retired internal tool interface" in safe[0]["content"]
     assert "visible output" in safe[1]["content"]
     assert "tr_42" in safe[1]["content"]
+
+    # A retired receipt cannot be silently reinterpreted as a current tool result.
+    try:
+        _sanitize_messages_for_ollama([{
+            "role": "tool", "tool_name": "terminal_start",
+            "content": json.dumps({"ok": True, "result": {"operation_id": "secret-op"}}),
+        }])
+    except ValueError as exc:
+        assert "unknown current tool" in str(exc)
+    else:
+        raise AssertionError("Retired tool receipts must be rejected")
+
     from agent.core import _prepare_messages_for_next_model_turn
     prepared = _prepare_messages_for_next_model_turn(safe)
     assert not any(
