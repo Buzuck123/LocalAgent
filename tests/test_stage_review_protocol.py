@@ -50,4 +50,4 @@ def test_resume_reviews_every_completed_stage_and_can_reopen_it(monkeypatch):
     assert plan["steps"][0]["status"] == "in_progress"
     assert plan["steps"][0]["task_prompt"] == "Уточни первый этап"
     assert plan["steps"][1]["status"] == "in_progress"
-    assert attempts == {}
+    assert attempts == {"stage_2": 2}
