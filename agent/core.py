@@ -5654,9 +5654,8 @@ class Agent:
                 ) if was_resuming_saved_plan else set()
             )
 
-            # New tasks use a concise deterministic instruction derived from the
-            # plan. Older checkpoints that explicitly enabled LLM step-prompt
-            # generation keep that behavior for compatibility.
+            # Every new planned stage receives a Planner-authored, stage-specific
+            # instruction before the isolated Executor context is created.
             default_planned = checkpoint.get("execution_mode", "planned") != "simple"
             prepare_step_prompts = checkpoint.get(
                 "prepare_step_prompts", True
