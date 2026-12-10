@@ -2526,8 +2526,6 @@ def _task_workspace_directory(task: dict, task_id: str) -> str:
     return _workspace_directory_name(label, task_id, fallback="task")
 
 
-_WORKSPACE_MIGRATION_LOCK = threading.RLock()
-
 
 def _task_workspace_host_root(task: dict, task_id: str) -> Path:
     """Return the deterministic readable root for a new standalone task."""
@@ -5283,15 +5281,10 @@ class Agent:
                         # Only an explicitly selected Project owns a shared project root.
                         # Otherwise _task_project_root() creates the standalone /tasks root.
                         if plan.get("planner_fallback"):
-                            # A failed/one-stage plan is not launched as Plan.
-                            # Keep the normal Direct placeholder for checkpoint compatibility.
-                            execution_mode = "simple"
-                            checkpoint["execution_mode"] = "simple"
-                            plan = create_plan(task["user_message"], [{
-                                "id": "simple_action",
-                                "description": "Выполнить запрос пользователя и проверить непосредственный результат",
-                                "expected_result": "Запрос выполнен либо дан точный ответ с подтверждением результата",
-                            }])
+                            raise ValueError(
+                                "Planner не подготовил полноценный план; задача не переводится "
+                                "автоматически в другой режим исполнения."
+                            )
 
             if resume_after_limit and plan.get("status") == "paused":
                 plan["status"] = "in_progress"
