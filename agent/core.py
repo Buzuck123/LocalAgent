@@ -5202,10 +5202,12 @@ class Agent:
 
             if not isinstance(checkpoint, dict):
                 checkpoint = {}
-            legacy_tool_compat = bool(checkpoint.get("legacy_tool_compat")) or int(checkpoint.get("version", 0) or 0) < 4
-            checkpoint["legacy_tool_compat"] = legacy_tool_compat
+            if checkpoint.get("version") != 4:
+                raise ValueError(
+                    "Неподдерживаемая версия checkpoint. Старые состояния не мигрируются; "
+                    "создай новую задачу."
+                )
             checkpoint["mode"] = "unified"
-            checkpoint["version"] = max(4, int(checkpoint.get("version", 0) or 0))
 
             # Reasoning preference is preserved; execution architecture is unified.
             reasoning = bool(checkpoint.get("reasoning", True))
@@ -5215,61 +5217,6 @@ class Agent:
             messages = checkpoint.get("messages")
             if not isinstance(messages, list) or not messages:
                 messages = None
-
-            # Migrate an in-flight operation from the former autonomous checkpoint
-            # shape (no pending-call index) into the unified plan/action loop.
-            # Never replay an operation whose durable result is ambiguous.
-            if checkpoint.get("phase") == "tool_running" and not checkpoint.get("terminal_diagnostic_pending"):
-                legacy_current = checkpoint.get("current_tool")
-                legacy_shape = (
-                    isinstance(legacy_current, dict)
-                    and "index" not in legacy_current
-                    and not isinstance(checkpoint.get("pending_calls"), list)
-                )
-                if legacy_shape:
-                    operation_id = legacy_current.get("operation_id")
-                    operation = db.get_tool_operation(operation_id) if isinstance(operation_id, str) else None
-                    if operation and operation.get("status") == "completed" and isinstance(messages, list):
-                        try:
-                            stored_result = json.loads(operation["result_json"])
-                            tool_name = legacy_current.get("name", operation.get("tool_name", "unknown"))
-                            tool_arguments = legacy_current.get("arguments", {})
-                            recovered_payload = _restore_tool_operation_payload(
-                                stored_result, tool_name, tool_arguments, checkpoint
-                            )
-                            recovered_messages = _build_tool_messages_for_operation(
-                                tool_name,
-                                json.dumps(recovered_payload, ensure_ascii=False, default=str),
-                                operation_id,
-                            )
-                            existing_event_ids = {
-                                item.get("_event_id") for item in messages
-                                if isinstance(item, dict) and item.get("_event_id")
-                            }
-                            messages.extend(
-                                item for item in recovered_messages
-                                if item.get("_event_id") not in existing_event_ids
-                            )
-                            checkpoint["messages"] = messages
-                            checkpoint["phase"] = "loop"
-                            checkpoint["activity"] = _tool_activity_summary(
-                                tool_name, tool_arguments, recovered_payload
-                            )
-                            checkpoint.pop("current_tool", None)
-                            db.update_task(task_id, checkpoint_json=json.dumps(checkpoint, ensure_ascii=False))
-                        except (TypeError, ValueError, KeyError, json.JSONDecodeError):
-                            db.update_task(
-                                task_id, status="interrupted",
-                                error="Не удалось перенести подтверждённый результат старой контрольной точки; проверь операцию перед продолжением.",
-                            )
-                            return
-                    else:
-                        db.update_task(
-                            task_id, status="interrupted",
-                            error=("Старая контрольная точка прервана во время инструмента, "
-                                   "а подтверждённый результат не найден. Повторный запуск неоднозначной операции запрещён."),
-                        )
-                        return
 
             # Recover a tool only when SQLite confirms its saved result.
             if checkpoint.get("phase") == "tool_running" and not checkpoint.get("terminal_diagnostic_pending"):
@@ -5468,8 +5415,6 @@ class Agent:
             plan = checkpoint.get("plan")
             was_resuming_saved_plan = validate_plan(plan)
             saved_checkpoint_messages = checkpoint.get("messages")
-            # Legacy checkpoints may carry deterministic acceptance checks.
-            # Current Planner review is the only semantic acceptance authority.
             if isinstance(plan, dict):
                 for saved_step in plan.get("steps", []):
                     if isinstance(saved_step, dict):
@@ -5478,18 +5423,7 @@ class Agent:
 
             if not validate_plan(plan):
                 if saved_checkpoint_messages:
-                    # Backward compatibility: legacy checkpoints must resume
-                    # without an extra model call that could disrupt recovery.
-                    plan = create_plan(
-                        task["user_message"],
-                        [{
-                            "id": "step_1",
-                            "description": "Продолжить и завершить исходную задачу",
-                            "expected_result": (
-                                "Результат исходной задачи получен и проверен"
-                            ),
-                        }],
-                    )
+                    raise ValueError("Checkpoint содержит историю выполнения, но не содержит валидного плана.")
                 else:
                     # In production the active LLM selects Direct vs Plan. A safe
                     # deterministic fallback is retained only for malformed model
@@ -5547,7 +5481,7 @@ class Agent:
             )
             reopened_steps = (
                 _review_completed_steps_on_resume(
-                    plan, messages, step_attempts, step_tool_evidence, None if legacy_tool_compat else task_id,
+                    plan, messages, step_attempts, step_tool_evidence, task_id,
                     conversation_id=cid,
                     reasoning=reasoning,
                     planner_model=checkpoint.get("planner_model") or "bonsai2.5-27b",
@@ -5561,9 +5495,6 @@ class Agent:
                 "prepare_step_prompts", False
             )
             fast_python_workflow = _is_bounded_python_script_workflow(task.get("user_message", ""))
-            # A saved Planner plan must still be reviewed after recovery.
-            # Legacy checkpoints without a plan retain their historical behavior;
-            # they must not unexpectedly invoke a new Planner during journal replay.
             has_saved_plan = validate_plan(checkpoint.get("plan"))
             review_step_results = checkpoint.get(
                 "review_step_results",
@@ -5582,7 +5513,6 @@ class Agent:
                 checkpoint.setdefault("executor_model", "qwen3.5:9b")
             state = {
                 "version": 1,
-                "legacy_tool_compat": bool(checkpoint.get("legacy_tool_compat", False)),
                 "execution_mode": checkpoint.get("execution_mode", "planned"),
                 "planner_model": checkpoint.get("planner_model") or "bonsai2.5-27b",
                 "executor_model": checkpoint.get("executor_model") or "qwen3.5:9b",
