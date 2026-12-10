@@ -175,7 +175,6 @@ def test_agent_replans_after_four_unsuccessful_step_reviews(tmp_path, monkeypatc
                     return {"message": {"content": json.dumps({
                         "decision": "accept",
                         "reason": "Альтернативный результат получен",
-                        "final_answer": "Задача завершена после перепланирования.",
                     }, ensure_ascii=False)}}
                 if payload.get("revision_required"):
                     self.saw_forced_revision = True
@@ -373,7 +372,6 @@ def test_agent_replans_after_three_tool_errors(tmp_path, monkeypatch):
                         "content": json.dumps({
                             "decision": "accept",
                             "reason": "Альтернативный результат получен",
-                            "final_answer": "Задача завершена после смены подхода.",
                         }, ensure_ascii=False)
                     }}
 
