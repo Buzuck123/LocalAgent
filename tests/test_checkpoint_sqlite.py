@@ -19,7 +19,7 @@ def test_sqlite_checkpoint_survives_agent_restart_without_replaying_tool(
     monkeypatch.setattr(
         core,
         "settings",
-        SimpleNamespace(max_tool_rounds=3, auto_resume_tasks=False, ollama_context_fallback=32768),
+        SimpleNamespace(max_tool_rounds=3, auto_resume_tasks=False, ollama_context_fallback=32768, workspace_path=tmp_path / "workspace"),
     )
 
     # Настоящая SQLite: схема, соединения и CRUD-функции проекта.
@@ -110,7 +110,7 @@ def test_sqlite_resume_uses_saved_tool_result_without_reexecution(
     monkeypatch.setattr(
         core,
         "settings",
-        SimpleNamespace(max_tool_rounds=3, auto_resume_tasks=False, ollama_context_fallback=32768),
+        SimpleNamespace(max_tool_rounds=3, auto_resume_tasks=False, ollama_context_fallback=32768, workspace_path=tmp_path / "workspace"),
     )
 
     core.db.init_db()
