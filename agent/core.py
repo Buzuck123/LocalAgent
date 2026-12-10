@@ -5165,31 +5165,10 @@ class Agent:
                         history.append(initial_message)
                         history.sort(key=lambda m: int(m.get("id") or 0))
                 else:
-                    # Legacy tasks predate atomic task/message creation. Reuse
-                    # the matching event created at/after this task, then persist
-                    # its identity so subsequent recovery does not infer by text.
-                    task_created_at = str(task.get("created_at") or "")
-                    legacy_initial = next((
-                        m for m in history
-                        if m.get("role") == "user"
-                        and m.get("content") == task["user_message"]
-                        and str(m.get("created_at") or "") >= task_created_at
-                    ), None)
-                    if legacy_initial and legacy_initial.get("_event_id"):
-                        db.update_task(
-                            task_id,
-                            initial_message_event_id=legacy_initial["_event_id"],
-                        )
-                    else:
-                        inserted = db.add_message(
-                            cid, "user", task["user_message"],
-                            attachments=task.get("attachments", []),
-                        )
-                        db.update_task(
-                            task_id,
-                            initial_message_event_id=inserted.get("_event_id"),
-                        )
-                        history = db.get_messages(cid, limit=100)
+                    raise ValueError(
+                        "Задача не содержит initial_message_event_id. Старые записи задач "
+                        "не восстанавливаются по совпадению текста; создай новую задачу."
+                    )
 
                 messages = [{"role": "system", "content": SYSTEM_PROMPT}]
                 messages.extend(
@@ -6207,9 +6186,7 @@ class Agent:
                     save_checkpoint(state)
                     continue
 
-                # Legacy checkpoints {"round", "messages"} remain supported.
                 # Compact only at a safe boundary (no unresolved tool call).
-                # The full removed transcript remains in the durable checkpoint archive.
                 num_ctx = int(
                     _CURRENT_MODEL_CONTEXT.get()
                     or checkpoint.get("model_num_ctx")
