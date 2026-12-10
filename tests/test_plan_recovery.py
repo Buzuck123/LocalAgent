@@ -70,7 +70,7 @@ def test_resume_continues_from_saved_in_progress_step(tmp_path, monkeypatch):
     # Имитируем прерывание: checkpoint сохранён после первого этапа,
     # до запроса модели о следующем инструменте.
     checkpoint = {
-        "version": 1,
+        "version": 4,
         "round": 0,
         "phase": "loop",
         "messages": [
