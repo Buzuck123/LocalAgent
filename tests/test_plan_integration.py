@@ -140,7 +140,7 @@ def test_planner_review_accepts_and_checkpoints_stages(tmp_path, monkeypatch):
             project_root = Path(project["root_path"])
             project_root.mkdir(parents=True, exist_ok=True)
             return re.sub(
-                r'/host-workspace/(?:projects|tasks|work)/[^" ]+', str(project_root), command
+                r"""/host-workspace/(?:projects|tasks|work)/[^'" ]+""", str(project_root), command
             )
 
         def run(self, command, *, session="main", timeout=None):
