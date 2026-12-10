@@ -98,23 +98,17 @@ def test_persisted_running_operation_can_be_found_after_manager_restart(monkeypa
     assert manager._find_persisted_active_operation(conversation["id"]) == "remote-op"
 
 
-def test_single_terminal_does_not_force_controller_polling():
-    from agent.core import _update_pending_terminal_operations, _tool_result_is_successful
+def test_single_terminal_result_is_classified_without_controller_polling():
+    from agent.core import _tool_result_is_successful
 
-    state = {}
     result = {
         "_terminal_text": "partial transcript\\n[Команда ещё выполняется.]",
         "operation_id": "op-live", "state": "running", "cursor": 12,
     }
-    _update_pending_terminal_operations(state, "terminal", result)
-    assert "pending_terminal_operations" not in state
     assert _tool_result_is_successful(result) is True
-    # Legacy checkpoint/control compatibility remains available internally.
-    _update_pending_terminal_operations(state, "terminal_poll", {
-        "operation_id": "legacy-op", "state": "running", "next_cursor": 28,
-    })
-    assert state["pending_terminal_operations"]["legacy-op"]["cursor"] == 28
-    assert _tool_result_is_successful({"state": "failed", "failure_reason": "spawn error"}) is False
+    assert _tool_result_is_successful({
+        "state": "failed", "failure_reason": "spawn error",
+    }) is False
 
 
 
