@@ -6570,7 +6570,6 @@ class Agent:
                                         "Теперь выбери revise_step с действительно новой постановкой или revise_plan, "
                                         "если локальная переработка этапа не поможет."
                                     ),
-                                    planning_context=_planning_context_snapshot(plan, state, messages),
                                     task_id=task_id,
                                     planner_model=state.get("planner_model") or "bonsai2.5-27b",
                                 )
@@ -6600,7 +6599,6 @@ class Agent:
                                             f"Для этапа {active_step['id']} уже использованы три пересмотра. "
                                             "Нужен новый маршрут: revise_plan. Не повторяй ни одну из прежних постановок."
                                         ),
-                                        planning_context=_planning_context_snapshot(plan, state, messages),
                                         task_id=task_id,
                                         planner_model=state.get("planner_model") or "bonsai2.5-27b",
                                     )
@@ -6732,7 +6730,6 @@ class Agent:
                                             f"Последняя ошибка: {decision['reason']}. "
                                             "Пересмотри весь оставшийся план и предложи другой путь к исходной цели."
                                         ),
-                                        planning_context=_planning_context_snapshot(plan, state, messages),
                                         task_id=task_id,
                                         planner_model=state.get("planner_model") or "bonsai2.5-27b",
                                     )
