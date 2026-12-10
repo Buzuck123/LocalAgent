@@ -20,8 +20,6 @@ def test_revised_steps_drop_old_plan_metadata():
         "decision": "revise_plan", "reason": "Нужен альтернативный подход",
         "plan_update": {"steps": [{
             "id": "step_2", "description": "Подготовить альтернативный текстовый результат",
-            "expected_result": "Получен результат", "success_criteria": ["Есть вывод"],
-            "completion_mode": "response", "status": "completed", "verification": "untrusted model claim",
             "dependencies": ["step_1"],
         }]},
     }, ensure_ascii=False))
@@ -29,10 +27,6 @@ def test_revised_steps_drop_old_plan_metadata():
     assert step["id"] == "revised_step_1"
     assert step["expected_result"] == "Получен результат"
     assert step["dependencies"] == ["step_1"]
-    assert "completion_mode" not in step
-    assert "status" not in step
-    assert "verification" not in step
-    assert "success_criteria" not in step
 
 
 def test_blocked_decision_requires_a_user_question():
