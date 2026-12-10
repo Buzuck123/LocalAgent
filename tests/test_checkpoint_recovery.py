@@ -172,7 +172,7 @@ def test_pending_tool_resumes_and_continues(monkeypatch):
     assert len(dispatched) == 1, updates
     assert dispatched[0][0] == "terminal"
     assert dispatched[0][1]["command"] == "printf test > result.txt"
-    assert len(chat_calls) == 1
+    assert len(chat_calls) == 1, updates
     assert any(u.get("status") == "completed" for u in updates)
     assert any(
         u.get("result") == "Файл создан."
