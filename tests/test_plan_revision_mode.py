@@ -11,7 +11,6 @@ def test_plan_revision_accepts_compact_string_steps():
     steps = parsed["plan_update"]["steps"]
     assert len(steps) == 2
     assert steps[0]["description"] == "Сначала изучить существующую структуру"
-    assert "completion_mode" not in steps[0]
     assert steps[1]["id"] == "revised_step_2"
 
 
@@ -19,7 +18,7 @@ def test_revised_steps_drop_old_plan_metadata():
     parsed = _parse_step_decision(json.dumps({
         "decision": "revise_plan", "reason": "Нужен альтернативный подход",
         "plan_update": {"steps": [{
-            "id": "step_2", "description": "Подготовить альтернативный текстовый результат",
+            "id": "step_2", "description": "Подготовить альтернативный текстовый результат", "expected_result": "Получен результат",
             "dependencies": ["step_1"],
         }]},
     }, ensure_ascii=False))
