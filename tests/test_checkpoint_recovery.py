@@ -17,7 +17,7 @@ def make_agent():
 
 def test_ambiguous_tool_is_not_repeated(monkeypatch):
     checkpoint = {
-        "version": 1,
+        "version": 4,
         "round": 0,
         "phase": "tool_running",
         "messages": [{"role": "user", "content": "Создай файл"}],
@@ -65,7 +65,7 @@ def test_ambiguous_tool_is_not_repeated(monkeypatch):
 
 def test_pending_tool_resumes_and_continues(monkeypatch):
     checkpoint = {
-        "version": 1,
+        "version": 4,
         "round": 0,
         "phase": "tools_pending",
         "messages": [
@@ -187,28 +187,19 @@ def test_pending_tool_resumes_and_continues(monkeypatch):
     )
 
 
-def test_legacy_checkpoint_with_tool_call_is_not_replayed(monkeypatch):
+def test_unsupported_checkpoint_version_is_rejected_without_migration(monkeypatch):
     checkpoint = {
+        "version": 1,
         "round": 0,
         "messages": [
             {"role": "user", "content": "Создай файл"},
-            {
-                "role": "assistant",
-                "content": "",
-                "tool_calls": [{
-                    "function": {
-                        "name": "write_file",
-                        "arguments": {
-                            "path": "result.txt",
-                            "content": "test",
-                        },
-                    }
-                }],
-            },
+            {"role": "assistant", "content": "", "tool_calls": [{
+                "function": {"name": "retired_write_file", "arguments": {"path": "result.txt"}}
+            }]},
         ],
     }
     task = {
-        "id": "task-legacy",
+        "id": "task-old-format",
         "conversation_id": "conversation-1",
         "user_message": "Создай файл",
         "checkpoint_json": json.dumps(checkpoint),
@@ -216,98 +207,27 @@ def test_legacy_checkpoint_with_tool_call_is_not_replayed(monkeypatch):
     updates = []
     dispatched = []
     chat_calls = []
-
     monkeypatch.setattr(core.db, "get_task", lambda task_id: task)
-    monkeypatch.setattr(
-        core.db, "update_task",
-        lambda task_id, **fields: updates.append(fields),
-    )
-    monkeypatch.setattr(
-        core, "dispatch_tool",
-        lambda name, args: dispatched.append((name, args)),
-    )
+    monkeypatch.setattr(core.db, "update_task", lambda task_id, **fields: updates.append(fields))
+    monkeypatch.setattr(core, "dispatch_tool", lambda name, args: dispatched.append((name, args)))
 
     class FakeClient:
         def chat(self, messages, tools):
             chat_calls.append(messages)
-            return {"message": {"role": "assistant", "content": "Продолжено"}}
+            return {"message": {"role": "assistant", "content": "Не должно запускаться"}}
 
     monkeypatch.setattr(core, "client", FakeClient())
-
-    agent = make_agent()
-    agent._run_task(task["id"], core.TaskControl())
+    make_agent()._run_task(task["id"], core.TaskControl())
 
     assert dispatched == []
     assert chat_calls == []
-    assert any(update.get("status") == "interrupted" for update in updates)
-    assert any(
-        "Старая контрольная точка" in update.get("error", "")
-        for update in updates
-    )
-
-
-def test_legacy_checkpoint_without_tool_calls_resumes(monkeypatch):
-    checkpoint = {
-        "round": 1,
-        "messages": [
-            {"role": "system", "content": "system"},
-            {"role": "user", "content": "Продолжи"},
-        ],
-    }
-    task = {
-        "id": "22222222-2222-4222-8222-222222222222",
-        "conversation_id": "conversation-1",
-        "user_message": "Продолжи",
-        "checkpoint_json": json.dumps(checkpoint),
-    }
-    updates = []
-    history = [{"role": "user", "content": "Продолжи"}]
-
-    monkeypatch.setattr(core.db, "get_task", lambda task_id: task)
-    monkeypatch.setattr(
-        core.db, "update_task",
-        lambda task_id, **fields: updates.append(fields),
-    )
-    monkeypatch.setattr(
-        core.db, "get_messages",
-        lambda cid, limit=100: history[-limit:],
-    )
-    monkeypatch.setattr(
-        core.db, "add_message",
-        lambda cid, role, content: history.append(
-            {"role": role, "content": content}
-        ),
-    )
-
-    class FakeClient:
-        def chat(self, messages, tools):
-            return {
-                "message": {
-                    "role": "assistant",
-                    "content": "Продолжено без повторного запроса.",
-                }
-            }
-
-    monkeypatch.setattr(core, "client", FakeClient())
-    monkeypatch.setattr(
-        core, "settings",
-        SimpleNamespace(max_tool_rounds=3, auto_resume_tasks=False, ollama_context_fallback=32768, workspace_path=Path.cwd() / "workspace"),
-    )
-
-    agent = make_agent()
-    agent._run_task(task["id"], core.TaskControl())
-
-    assert any(u.get("status") == "completed" for u in updates), updates
-    assert sum(m["role"] == "user" for m in history) == 1
-    assert any(
-        u.get("result") == "Продолжено без повторного запроса."
-        for u in updates
-    )
+    assert any(update.get("status") == "failed" for update in updates)
+    assert any("Старые состояния не мигрируются" in update.get("error", "") for update in updates)
 
 
 def test_checkpoint_resume_does_not_duplicate_user_message(monkeypatch):
     checkpoint = {
-        "version": 1,
+        "version": 4,
         "round": 0,
         "phase": "loop",
         "messages": [
@@ -366,7 +286,7 @@ def test_checkpoint_resume_does_not_duplicate_user_message(monkeypatch):
 
 def test_journal_running_operation_is_not_repeated(monkeypatch):
     checkpoint = {
-        "version": 1,
+        "version": 4,
         "round": 0,
         "phase": "tool_running",
         "messages": [{"role": "user", "content": "Создай файл"}],
@@ -422,7 +342,7 @@ def test_journal_running_operation_is_not_repeated(monkeypatch):
 
 def test_journal_running_operation_is_not_repeated(monkeypatch):
     checkpoint = {
-        "version": 1,
+        "version": 4,
         "round": 0,
         "phase": "tool_running",
         "messages": [{"role": "user", "content": "Создай файл"}],
@@ -483,7 +403,7 @@ def test_completed_journal_operation_resumes_without_dispatch(monkeypatch):
         "overwritten": False,
     }
     checkpoint = {
-        "version": 1,
+        "version": 4,
         "round": 0,
         "phase": "tool_running",
         "messages": [
@@ -600,7 +520,7 @@ def test_completed_journal_operation_resumes_without_dispatch(monkeypatch):
 
 def test_receipt_failure_does_not_advance_checkpoint_or_repeat_tool(monkeypatch):
     checkpoint = {
-        "version": 1,
+        "version": 4,
         "round": 0,
         "phase": "tools_pending",
         "messages": [
