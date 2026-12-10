@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import agent.core as core
 
 
-def test_plan_steps_are_verified_and_checkpointed(tmp_path, monkeypatch):
+def test_planner_review_accepts_and_checkpoints_stages(tmp_path, monkeypatch):
     database_path = tmp_path / "integration.sqlite3"
     workspace = tmp_path / "workspace"
     workspace.mkdir()
@@ -96,9 +96,9 @@ def test_plan_steps_are_verified_and_checkpointed(tmp_path, monkeypatch):
             if core.STEP_REVIEW_SYSTEM_PROMPT in system_text:
                 self.review_requests += 1
                 decision = {
-                    "decision": "complete_step",
+                    "decision": "accept",
                     "reason": "Результат этапа подтверждён",
-                    "verification": "Проверка acceptance_check подтверждена.",
+                    
                 }
                 if self.review_requests == 2:
                     decision["final_answer"] = "Оба файла созданы и проверены."
@@ -228,7 +228,7 @@ def test_plan_steps_are_verified_and_checkpointed(tmp_path, monkeypatch):
     assert plan["status"] == "completed"
     assert [step["status"] for step in plan["steps"]] == ["completed", "completed"]
     assert all(
-        isinstance(step.get("verification"), str) and step["verification"].strip()
+        isinstance(step.get("review_reason"), str) and step["review_reason"].strip()
         for step in plan["steps"]
     )
     assert fake_client.plan_requests == 1
