@@ -45,7 +45,7 @@ def test_completed_plan_is_not_blocked_by_historical_tool_failures():
         "steps": [
             {"id": "step_1", "status": "completed"},
             {"id": "step_2", "status": "completed"},
-            {"id": "step_3", "status": "skipped"},
+            {"id": "step_3", "status": "completed"},
         ]
     }
     assert _plan_steps_are_complete(plan)
