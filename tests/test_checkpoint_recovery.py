@@ -1,5 +1,6 @@
 import json
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 
 import agent.core as core
@@ -156,7 +157,7 @@ def test_pending_tool_resumes_and_continues(monkeypatch):
             }
 
     monkeypatch.setattr(core, "client", FakeClient())
-    monkeypatch.setattr(core, "settings", SimpleNamespace(max_tool_rounds=3, auto_resume_tasks=False, ollama_context_fallback=32768))
+    monkeypatch.setattr(core, "settings", SimpleNamespace(max_tool_rounds=3, auto_resume_tasks=False, ollama_context_fallback=32768, workspace_path=Path.cwd() / "workspace"))
     # Diagnostics are optional and must not block checkpoint recovery.
     monkeypatch.setattr(
         core.db,
@@ -170,7 +171,7 @@ def test_pending_tool_resumes_and_continues(monkeypatch):
     assert len(dispatched) == 1, updates
     assert dispatched[0][0] == "terminal"
     assert dispatched[0][1]["command"] == (
-        f"cd /host-workspace/work/{task['id']} && printf test > result.txt"
+        f"cd /host-workspace/tasks/{core._task_workspace_directory(task, task['id'])} && printf test > result.txt"
     )
     assert len(chat_calls) == 1
     assert any(u.get("status") == "completed" for u in updates)
@@ -289,7 +290,7 @@ def test_legacy_checkpoint_without_tool_calls_resumes(monkeypatch):
     monkeypatch.setattr(core, "client", FakeClient())
     monkeypatch.setattr(
         core, "settings",
-        SimpleNamespace(max_tool_rounds=3, auto_resume_tasks=False, ollama_context_fallback=32768),
+        SimpleNamespace(max_tool_rounds=3, auto_resume_tasks=False, ollama_context_fallback=32768, workspace_path=Path.cwd() / "workspace"),
     )
 
     agent = make_agent()
@@ -352,7 +353,7 @@ def test_checkpoint_resume_does_not_duplicate_user_message(monkeypatch):
     monkeypatch.setattr(core, "client", FakeClient())
     monkeypatch.setattr(
         core, "settings",
-        SimpleNamespace(max_tool_rounds=3, auto_resume_tasks=False, ollama_context_fallback=32768),
+        SimpleNamespace(max_tool_rounds=3, auto_resume_tasks=False, ollama_context_fallback=32768, workspace_path=Path.cwd() / "workspace"),
     )
 
     agent = make_agent()
@@ -575,7 +576,7 @@ def test_completed_journal_operation_resumes_without_dispatch(monkeypatch):
     monkeypatch.setattr(
         core,
         "settings",
-        SimpleNamespace(max_tool_rounds=3, auto_resume_tasks=False, ollama_context_fallback=32768),
+        SimpleNamespace(max_tool_rounds=3, auto_resume_tasks=False, ollama_context_fallback=32768, workspace_path=Path.cwd() / "workspace"),
     )
 
     make_agent()._run_task(task["id"], core.TaskControl())
@@ -668,7 +669,7 @@ def test_receipt_failure_does_not_advance_checkpoint_or_repeat_tool(monkeypatch)
     assert len(dispatched) == 1
     assert dispatched[0][0] == "terminal"
     assert dispatched[0][1]["command"] == (
-        f"cd /host-workspace/work/{task['id']} && printf test > result.txt"
+        f"cd /host-workspace/tasks/{core._task_workspace_directory(task, task['id'])} && printf test > result.txt"
     )
     assert any(
         update.get("status") == "interrupted"
