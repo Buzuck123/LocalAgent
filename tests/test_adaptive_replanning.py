@@ -18,7 +18,6 @@ def test_planner_continue_decision_uses_two_requests(monkeypatch):
         {"goal": "Задача", "steps": [{"id": "step_1", "status": "in_progress"}]},
         {"id": "step_1", "description": "Выполнить работу", "expected_result": "Результат готов"},
         "Частичный результат",
-        [],
     )
     assert decision["decision"] == "continue_step"
     assert decision["task_prompt"] == "Продолжи текущий этап с уточнением"
@@ -44,7 +43,6 @@ def test_planner_revise_plan_uses_separate_followup(monkeypatch):
         {"goal": "Задача", "steps": [{"id": "step_1", "status": "in_progress"}]},
         {"id": "step_1", "description": "Первоначальный способ", "expected_result": "Результат получен"},
         "Первый подход не сработал",
-        [],
     )
     assert decision["decision"] == "revise_plan"
     assert len(decision["plan_update"]["steps"]) == 2
