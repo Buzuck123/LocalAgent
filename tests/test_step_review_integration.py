@@ -261,7 +261,7 @@ def test_resume_retries_pending_stage_review_without_rerunning_executor(tmp_path
     assert fake_client.review_calls >= 2
 
 
-def test_stage_review_payload_does_not_duplicate_full_goal_or_executor_context(monkeypatch):
+def test_stage_review_payload_contains_only_goal_plan_expectation_and_executor_report(monkeypatch):
     goal = "Полное исходное задание. " * 800
     step = {
         "id": "step_1",
@@ -271,6 +271,7 @@ def test_stage_review_payload_does_not_duplicate_full_goal_or_executor_context(m
         "context_package": "Большой контекст проекта. " * 500,
         "dependencies": [],
         "status": "in_progress",
+        "review_reason": "Не передавать принятое описание",
     }
     plan = {
         "version": 1,
@@ -285,6 +286,7 @@ def test_stage_review_payload_does_not_duplicate_full_goal_or_executor_context(m
             "context_package": "Второй большой контекст",
             "dependencies": ["step_1"],
             "status": "pending",
+            "review_reason": "Не передавать",
         }],
     }
     captured = []
@@ -300,32 +302,46 @@ def test_stage_review_payload_does_not_duplicate_full_goal_or_executor_context(m
     decision = core._review_step(
         plan,
         step,
-        "Этап выполнен",
-        [],
-        planning_context={
-            "goal": goal,
-            "steps": [{"id": "step_1", "description": "дубликат"}],
-            "revision_count": 0,
-            "recent_dialogue": [{"content": "не передавать"}],
-        },
+        "Краткий отчёт Executor",
     )
 
     payload_text = captured[0][1]["content"]
     payload = json.loads(payload_text)
     assert decision["decision"] == "complete_step"
     assert payload_text.count(goal) == 1
-    assert "context_package" not in payload_text
-    assert "Большой контекст проекта." not in payload_text
-    assert payload["current_plan_and_stage_statuses"]["steps"][0] == {
-        "id": "step_1",
-        "description": "Подготовить архитектуру",
-        "expected_result": "Архитектура подготовлена",
-        "dependencies": [],
-        "status": "in_progress",
+    assert payload == {
+        "original_user_task": goal,
+        "plan": {
+            "steps": [
+                {
+                    "id": "step_1",
+                    "description": "Подготовить архитектуру",
+                    "expected_result": "Архитектура подготовлена",
+                    "dependencies": [],
+                    "status": "in_progress",
+                },
+                {
+                    "id": "step_2",
+                    "description": "Реализовать механику",
+                    "expected_result": "Механика реализована",
+                    "dependencies": ["step_1"],
+                    "status": "pending",
+                },
+            ]
+        },
+        "current_stage": {
+            "description": "Подготовить архитектуру",
+            "expected_result": "Архитектура подготовлена",
+        },
+        "executor_report": "Краткий отчёт Executor",
+        "task_project_root": None,
+        "revision_required": None,
     }
-    assert payload["current_stage"]["executor_instruction"] == step["task_prompt"]
-    assert "goal" not in payload["planning_context"]
-    assert "steps" not in payload["planning_context"]
-    assert "recent_dialogue" not in payload["planning_context"]
+    assert "context_package" not in payload_text
+    assert "task_prompt" not in payload_text
+    assert "review_reason" not in payload_text
+    assert "completed_stage_results" not in payload_text
+    assert "planning_context" not in payload_text
+    assert "Большой контекст проекта." not in payload_text
+    assert "Инструкция Executor." not in payload_text
     assert len(payload_text) < 30000
-
