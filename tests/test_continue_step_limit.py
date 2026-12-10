@@ -91,5 +91,7 @@ def test_repeated_continue_step_requests_replan_then_pauses_if_reviewer_refuses(
     assert "Planner не смог выбрать допустимый альтернативный маршрут" in saved["result"]
     assert "Какой другой подход" in saved["result"]
     assert checkpoint["step_attempts"]["step_1"] == 4
-    assert checkpoint["plan"]["steps"][0]["status"] == "question"
+    assert checkpoint["plan"]["steps"][0]["status"] == "blocked"
+    assert checkpoint["clarification"]["resolved"] is False
+    assert checkpoint["clarification"]["question"] == "Какой другой подход или дополнительное условие следует учесть?"
     assert fake.review_calls == 7
