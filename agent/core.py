@@ -2810,20 +2810,15 @@ def _update_project_knowledge_after_stage(
             "Use only project_brief.md, architecture.md, contracts.md, decisions.md. Return no unchanged documents, commentary, or JSON."
         )},
         {"role": "user", "content": json.dumps({
-            "current_documents": {name: current.get(name, "") for name in project_knowledge.CURRENT_DOCS},
+            "current_documents": {name: current.get(name, "") for name in ("architecture.md", "contracts.md", "decisions.md")},
             "accepted_handoff": handoff,
-            "project_goal": plan.get("goal", ""),
-            "remaining_plan": [
-                {"description": item.get("description"), "expected_result": item.get("expected_result")}
-                for item in plan.get("steps", []) if item.get("status") != "completed"
-            ],
         }, ensure_ascii=False, default=str)},
     ], None, reasoning=reasoning, model=planner_model)
     update_text = str((writer_response.get("message") or {}).get("content") or "")
     updates = {}
     for match in re.finditer(r"<knowledge file=\"([a-z_]+\\.md)\">(.*?)</knowledge>", update_text, re.DOTALL):
         name, content = match.group(1), match.group(2).strip()
-        if name in project_knowledge.CURRENT_DOCS and content:
+        if name in {"architecture.md", "contracts.md", "decisions.md"} and content:
             updates[name] = content
     if updates:
         project_knowledge.apply_document_updates(root, updates)
