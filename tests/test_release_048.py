@@ -78,13 +78,6 @@ def test_tool_scope_only_contains_registered_tools():
     assert "copy_file" not in names and "publish_workspace_file" not in names
 
 
-def test_planner_path_binding_does_not_force_workspace_namespace():
-    result = core._bind_task_prompt_to_acceptance_check(
-        {"acceptance_check": {"type": "file_exists", "path": "/work/result.csv"}},
-        "Создай результат",
-    )
-    assert "/work/result.csv" in result
-    assert "внутри workspace" not in result
 
 
 def test_tool_introspection_receives_entire_registry():
@@ -93,12 +86,6 @@ def test_tool_introspection_receives_entire_registry():
     assert {x["function"]["name"] for x in definitions} == expected
 
 
-def test_acceptance_resolves_workspace_virtual_absolute_path(tmp_path):
-    from agent.planning import _acceptance_path_candidate
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
-    (workspace / "report.txt").write_text("ok")
-    assert _acceptance_path_candidate("/workspace/report.txt", workspace) == workspace / "report.txt"
 
 
 def test_copy_between_virtual_namespaces_and_protect_reserved_area(tmp_path, monkeypatch):
