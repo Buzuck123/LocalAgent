@@ -2675,6 +2675,76 @@ def _task_workspace_directory(task: dict, task_id: str) -> str:
     return _workspace_directory_name(label, task_id, fallback="task")
 
 
+_WORKSPACE_MIGRATION_LOCK = threading.RLock()
+
+
+def _migrate_project_workspace_name(project: dict, task_id: str) -> dict:
+    """Rename a legacy UUID project directory when no other task is using it."""
+    project_id = str(project.get("id") or "")
+    directory = _project_workspace_directory(project)
+    host_projects = (Path(settings.workspace_path) / "work" / "projects").resolve()
+    old_root = Path(str(project.get("root_path") or ""))
+    try:
+        if old_root.resolve().parent != host_projects:
+            return project
+    except OSError:
+        return project
+    new_root = host_projects / directory
+    new_container_root = f"/host-workspace/projects/{directory}"
+    if old_root == new_root and project.get("container_root") == new_container_root:
+        return project
+
+    with _WORKSPACE_MIGRATION_LOCK:
+        # Another task may already be using this shared project. In that case
+        # retain its current path; the next task can retry the migration.
+        with db.connect() as con:
+            other_running = con.execute(
+                "SELECT 1 FROM tasks WHERE project_id=? AND id<>? "
+                "AND status IN ('queued','running') LIMIT 1",
+                (project_id, task_id),
+            ).fetchone()
+        if other_running:
+            return project
+        try:
+            if old_root.is_symlink() or new_root.is_symlink():
+                return project
+            if old_root.exists():
+                if new_root.exists():
+                    # Never merge two trees implicitly; preserve the registered root.
+                    return project
+                new_root.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(old_root, new_root)
+            db.update_project(
+                project_id, root_path=str(new_root), container_root=new_container_root
+            )
+            return {
+                **project, "root_path": str(new_root),
+                "container_root": new_container_root,
+            }
+        except OSError:
+            logger.exception("Could not migrate project workspace %s", project_id)
+            return project
+
+
+def _task_workspace_host_root(task: dict, task_id: str) -> Path:
+    """Return the readable task path, migrating a legacy UUID folder if present."""
+    directory = _task_workspace_directory(task, task_id)
+    parent = Path(settings.workspace_path) / "work"
+    target = parent / "tasks" / directory
+    legacy = parent / "work" / task_id
+    with _WORKSPACE_MIGRATION_LOCK:
+        if legacy.is_symlink() or target.is_symlink():
+            return target
+        if legacy.exists() and not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                os.replace(legacy, target)
+            except OSError:
+                logger.exception("Could not migrate legacy task workspace %s", task_id)
+                return legacy
+    return target
+
+
 def _task_project_root(task_id: str) -> str:
     """Return the one stable, readable workspace root for this task or its project."""
     try:
@@ -2684,10 +2754,13 @@ def _task_project_root(task_id: str) -> str:
     task = db.get_task(safe_id) or {}
     project = db.get_project(str(task.get("project_id") or "")) if task.get("project_id") else None
     if project:
+        project = _migrate_project_workspace_name(project, safe_id)
         if project.get("container_root"):
             return str(project["container_root"])
         return f"/host-workspace/projects/{_project_workspace_directory(project)}"
-    return f"/host-workspace/tasks/{_task_workspace_directory(task, safe_id)}"
+    return "/host-workspace/" + str(_task_workspace_host_root(task, safe_id).relative_to(
+        Path(settings.workspace_path) / "work"
+    ))
 
 
 def _task_knowledge_host_root(task_id: str) -> str:
@@ -2695,9 +2768,9 @@ def _task_knowledge_host_root(task_id: str) -> str:
     task = db.get_task(task_id) or {}
     project = db.get_project(str(task.get("project_id") or "")) if task.get("project_id") else None
     if project and project.get("root_path"):
-        return str(project["root_path"])
-    directory = _task_workspace_directory(task, task_id)
-    return str(Path(settings.workspace_path) / "work" / "tasks" / directory)
+        project = _migrate_project_workspace_name(project, task_id)
+        return str(project.get("root_path") or "")
+    return str(_task_workspace_host_root(task, task_id))
 
 
 def _update_project_knowledge_after_stage(
