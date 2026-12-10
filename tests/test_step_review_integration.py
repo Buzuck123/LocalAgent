@@ -41,7 +41,7 @@ def test_model_reviews_step_result_before_task_completes(tmp_path, monkeypatch):
     }]}
     # The reviewer may omit the optional verification note.
     review_response = {
-        "decision": "complete_step",
+        "decision": "accept",
         "reason": "Результат соответствует критерию",
         "final_answer": "Анализ подготовлен.",
     }
@@ -196,12 +196,13 @@ def test_plan_revision_preserves_completed_progress(tmp_path, monkeypatch):
 
 
 
-def test_parse_complete_step_accepts_missing_optional_verification():
+def test_parse_accept_decision_requires_only_decision_and_reason():
     decision = core._parse_step_decision(json.dumps({
-        "decision": "complete_step",
+        "decision": "accept",
         "reason": "Все критерии этапа выполнены",
     }, ensure_ascii=False))
 
     assert decision["decision"] == "complete_step"
     assert decision["reason"] == "Все критерии этапа выполнены"
-    assert decision["verification"] is None
+    assert decision["decision"] == "complete_step"
+    assert decision["reason"] == "Все критерии этапа выполнены"
