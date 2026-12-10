@@ -181,7 +181,7 @@ def test_agent_replans_after_four_unsuccessful_step_reviews(tmp_path, monkeypatc
                     self.saw_forced_revision = True
                     return {"message": {"content": json.dumps(revised_plan, ensure_ascii=False)}}
                 return {"message": {"content": json.dumps({
-                    "decision": "continue_step",
+                    "decision": "continue",
                     "reason": "Первоначальный подход не дал результата",
                     "task_prompt": "Не повторяй утверждение об успехе; попробуй выполнить этап ещё раз.",
                 }, ensure_ascii=False)}}
@@ -371,7 +371,7 @@ def test_agent_replans_after_three_tool_errors(tmp_path, monkeypatch):
                 if str(payload.get("current_plan_and_stage_statuses", {}).get("current_step_id", "")).startswith("adaptive_1_step_"):
                     return {"message": {
                         "content": json.dumps({
-                            "decision": "complete_step",
+                            "decision": "accept",
                             "reason": "Альтернативный результат получен",
                             "final_answer": "Задача завершена после смены подхода.",
                         }, ensure_ascii=False)
@@ -379,7 +379,7 @@ def test_agent_replans_after_three_tool_errors(tmp_path, monkeypatch):
 
                 return {"message": {
                     "content": json.dumps({
-                        "decision": "continue_step",
+                        "decision": "continue",
                         "reason": "Первоначальный подход не дал результата",
                         "task_prompt": "Повтори действие и сообщи результат.",
                     }, ensure_ascii=False)
