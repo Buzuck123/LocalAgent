@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 import uvicorn
 from . import db
 from .config import settings, PROJECT_ROOT
-from .core import agent, initialize
+from .core import agent, initialize, _workspace_directory_name
 from .version import VERSION
 from .attachments import save_uploads_to_host_workspace, cleanup_conversation_attachments
 from .sandbox_manager import sandbox_manager, SandboxError
@@ -30,7 +30,11 @@ class AttachmentInput(BaseModel):
 class MessageCreate(BaseModel):
     content: str = Field(default="", max_length=20000)
     reasoning: bool = True
+    project_id: str | None = None
     attachments: list[AttachmentInput] = Field(default_factory=list, max_length=5)
+
+class ProjectCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
 
 class ModelSelect(BaseModel):
     model: str = Field(min_length=1, max_length=200)
@@ -173,7 +177,7 @@ def send_message(cid: str, payload: MessageCreate):
             )
         # The file itself is loaded through load_file_for_model on the agent's
         # next turn; do not also attach a second copy to the same Ollama request.
-        task = agent.submit(cid, display_content, reasoning=payload.reasoning)
+        task = agent.submit(cid, display_content, reasoning=payload.reasoning, project_id=payload.project_id)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     return task
@@ -432,6 +436,28 @@ def task_operation_detail(tid: str, operation_id: str):
 def projects():
     return db.list_projects()
 
+
+@app.post("/api/projects")
+def create_project(payload: ProjectCreate):
+    from . import project_knowledge
+    import uuid
+
+    name = " ".join(payload.name.split()).strip()
+    if not name:
+        raise HTTPException(400, "Название проекта не может быть пустым")
+    project_id = str(uuid.uuid4())
+    directory = _workspace_directory_name(name, project_id, fallback="project")
+    host_root = Path(settings.workspace_path) / "work" / "projects" / directory
+    container_root = f"/host-workspace/projects/{directory}"
+    try:
+        host_root.mkdir(parents=True, exist_ok=False)
+        project = db.create_project(name=name, root_path=str(host_root), container_root=container_root, project_id=project_id)
+        project_knowledge.initialize(host_root)
+        return project
+    except FileExistsError as exc:
+        raise HTTPException(409, "Каталог проекта уже существует; повторите создание") from exc
+    except Exception as exc:
+        raise HTTPException(500, f"Не удалось создать проект: {exc}") from exc
 
 @app.post("/api/projects/cleanup")
 def cleanup_projects(payload: ProjectCleanupRequest):
