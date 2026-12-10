@@ -2654,7 +2654,7 @@ def _git_task_checkpoint(
     return {"root": root, "rollback": rollback, "output": str(result.get("stdout") or "")[:1200]}
 
 
-def _build_executor_stage_messages(messages, step, task_id, attachments=None, *, preserve_tool_receipts=False):
+def _build_executor_stage_messages(messages, step, task_id, attachments=None):
     """Start an isolated Executor context containing only this stage, never the user goal."""
     root = _task_project_root(task_id)
     system = next(
@@ -2696,18 +2696,6 @@ def _build_executor_stage_messages(messages, step, task_id, attachments=None, *,
         {"role": "system", "content": system},
         {"role": "user", "content": json.dumps(prompt, ensure_ascii=False)},
     ]
-    # A legacy checkpoint may contain a durable tool receipt but no
-    # executor_stage_id. Preserve those receipts when reconstructing the
-    # current stage context; otherwise stage initialization would silently
-    # discard the result and could cause duplicate work.
-    if preserve_tool_receipts:
-        stage_messages.extend(
-            dict(item) for item in messages
-            if isinstance(item, dict) and (
-                item.get("role") == "tool"
-                or (item.get("role") == "assistant" and item.get("tool_calls"))
-            )
-        )
     return stage_messages
 
 
@@ -5716,7 +5704,6 @@ class Agent:
                             logger.warning("Context Package generation failed; Executor will receive stage-only context: %s", context_exc)
                     messages = _build_executor_stage_messages(
                         messages, active_stage_for_context, task_id, attachments,
-                        preserve_tool_receipts=bool(saved_checkpoint_messages and not state.get("executor_stage_id")),
                     )
                     state["executor_stage_id"] = stage_id
                     state["messages"] = messages
