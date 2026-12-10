@@ -41,7 +41,7 @@ def test_tool_call_messages_are_not_silently_merged():
 
 
 
-def test_legacy_tool_receipt_does_not_leave_orphaned_assistant_tool_calls():
+def test_retired_tool_receipt_is_rejected_at_model_boundary():
     definitions = [{
         "function": {
             "name": "terminal",
@@ -71,26 +71,12 @@ def test_legacy_tool_receipt_does_not_leave_orphaned_assistant_tool_calls():
         },
     ]
 
-    sanitized = core._sanitize_messages_for_ollama(messages, definitions)
-
-    assert all(
-        not (message.get("role") == "assistant" and "tool_calls" in message)
-        for message in sanitized
-    )
-    assert all(message.get("role") != "tool" for message in sanitized)
-    assistant_text = "\n".join(
-        message.get("content", "")
-        for message in sanitized
-        if message.get("role") == "assistant"
-    )
-    assert "not replayed" in assistant_text
-    assert "terminal(" in assistant_text
-    assert "Earlier checkpoint result from a retired internal tool interface" in assistant_text
-
-    prepared = core._prepare_messages_for_next_model_turn(sanitized, "Continue safely")
-    assert prepared[-1] == {"role": "user", "content": "Continue safely"}
-
-
+    try:
+        core._sanitize_messages_for_ollama(messages, definitions)
+    except ValueError as exc:
+        assert "unknown current tool" in str(exc)
+    else:
+        raise AssertionError("Retired terminal receipts must not enter the current model protocol")
 
 
 
