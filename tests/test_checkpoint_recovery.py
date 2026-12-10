@@ -1,5 +1,4 @@
 import json
-import shlex
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -172,9 +171,7 @@ def test_pending_tool_resumes_and_continues(monkeypatch):
 
     assert len(dispatched) == 1, updates
     assert dispatched[0][0] == "terminal"
-    assert dispatched[0][1]["command"] == (
-        f"cd {shlex.quote('/host-workspace/tasks/' + core._task_workspace_directory(task, task['id']))} && printf test > result.txt"
-    )
+    assert dispatched[0][1]["command"] == "printf test > result.txt"
     assert len(chat_calls) == 1
     assert any(u.get("status") == "completed" for u in updates)
     assert any(
@@ -595,9 +592,7 @@ def test_receipt_failure_does_not_advance_checkpoint_or_repeat_tool(monkeypatch)
 
     assert len(dispatched) == 1
     assert dispatched[0][0] == "terminal"
-    assert dispatched[0][1]["command"] == (
-        f"cd {shlex.quote('/host-workspace/tasks/' + core._task_workspace_directory(task, task['id']))} && printf test > result.txt"
-    )
+    assert dispatched[0][1]["command"] == "printf test > result.txt"
     assert any(
         update.get("status") == "interrupted"
         and "simulated receipt write failure" in update.get("error", "")
