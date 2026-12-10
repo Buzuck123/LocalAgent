@@ -3277,8 +3277,8 @@ def _fallback_final_answer(plan: Any) -> str:
         status = "выполнен" if step.get("status") == "completed" else "заблокирован/не выполнен"
         lines.append(f"- {step.get('description') or step.get('id')}: {status}.")
         verification = step.get("review_reason")
-        if verification:
-            lines.append(f"  Подтверждение: {str(verification)[:700]}")
+        if review_reason:
+            lines.append(f"  Причина принятия: {str(review_reason)[:700]}")
     lines.extend([
         "",
         "Автоматически сформировать более подробный сводный отчёт не удалось: модель вернула пустой ответ.",
@@ -3798,9 +3798,9 @@ def _sync_plan_context(messages, plan):
             continue
         status = str(step.get("status", "pending"))
         row = f"- [{status}] {step.get('id', '?')}: {step.get('description', '')}"
-        verification = step.get("review_reason")
-        if status == "completed" and verification:
-            row += f" (verified: {str(verification)[:350]})"
+        review_reason = step.get("review_reason")
+        if status == "completed" and review_reason:
+            row += f" (Planner review: {str(review_reason)[:350]})"
         overview.append(row)
     plan_overview = "\n".join(overview[:12])
 
