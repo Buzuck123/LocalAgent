@@ -128,6 +128,7 @@ def test_sqlite_resume_uses_saved_tool_result_without_reexecution(
     }
     checkpoint = {
         "version": 4,
+        "execution_mode": "simple",
         "round": 0,
         "phase": "tools_pending",
         "messages": [
@@ -395,6 +396,7 @@ def test_tool_running_recovers_completed_write_from_journal(
     # А контрольная точка осталась в состоянии до получения результата.
     checkpoint = {
         "version": 4,
+        "execution_mode": "simple",
         "round": 0,
         "phase": "tool_running",
         "messages": [
