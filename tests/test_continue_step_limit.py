@@ -37,8 +37,10 @@ def test_repeated_continue_step_requests_replan_then_pauses_if_reviewer_refuses(
         "success_criteria": ["Есть итоговое сообщение"],
     }]}
     continue_response = {
-        "decision": "continue_step",
+        "decision": "continue",
         "reason": "Нужно продолжить работу",
+    }
+    continue_followup = {
         "task_prompt": "Попробуй ещё раз подготовить результат.",
     }
 
@@ -57,6 +59,8 @@ def test_repeated_continue_step_requests_replan_then_pauses_if_reviewer_refuses(
             if core.STEP_REVIEW_SYSTEM_PROMPT in system:
                 self.review_calls += 1
                 return {"message": {"content": json.dumps(continue_response, ensure_ascii=False)}}
+            if messages and "task_prompt: a concrete instruction" in str(messages[-1].get("content", "")):
+                return {"message": {"content": json.dumps(continue_followup, ensure_ascii=False)}}
             return {"message": {"role": "assistant", "content": "Продолжаю."}}
 
     fake = FakeClient()
