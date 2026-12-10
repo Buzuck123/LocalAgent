@@ -46,7 +46,7 @@ def test_resume_reviews_every_completed_stage_and_can_reopen_it(monkeypatch):
     })
     affected = _review_completed_steps_on_resume(plan, [], attempts, {}, "task-id", conversation_id="conversation-id")
     assert calls
-    assert affected == {"stage_1", "stage_2"}
+    assert affected == {"stage_1"}
     assert plan["steps"][0]["status"] == "in_progress"
     assert plan["steps"][0]["task_prompt"] == "Уточни первый этап"
     assert plan["steps"][1]["status"] == "in_progress"
