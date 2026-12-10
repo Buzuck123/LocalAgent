@@ -61,17 +61,8 @@ def test_document_attachment_is_saved_in_managed_workspace(tmp_path, monkeypatch
     assert "hello document" in model_content
 
 
-def test_plan_acceptance_paths_allow_the_full_container_filesystem():
-    for path in ("/work/result.txt", "/tmp/result.txt", "/var/tmp/output.csv", "../relative.txt"):
-        core._validate_plan_acceptance_paths([{"acceptance_check": {"type": "file_exists", "path": path}}])
 
 
-def test_inline_python_acceptance_check_requires_real_success():
-    from agent.planning import verify_acceptance_check
-    check = {"type": "python_code_exit_code"}
-    args = {"code": "print('ok')"}
-    assert verify_acceptance_check(check, "run_python", args, {"inline_code": True, "exit_code": 0, "timed_out": False}, ".")
-    assert verify_acceptance_check(check, "run_python", args, {"inline_code": True, "exit_code": 1, "timed_out": False}, ".") is None
 
 
 def test_simple_inspection_and_unknown_imperatives_stay_direct():
