@@ -188,8 +188,8 @@ def test_ollama_message_boundary_filters_unknown_tool_calls_and_old_publish_argu
     publish_call = safe[0]["tool_calls"][0]
     assert publish_call["function"]["arguments"] == {"source_path": "/work/report.pdf"}
     assert safe[0]["role"] == "assistant"
-    assert "visible output" in safe[1]["content"]
-    assert "tr_42" in safe[1]["content"]
+    assert safe[1]["content"] == "visible output"
+    assert "tr_42" not in safe[1]["content"]
 
     # A retired receipt cannot be silently reinterpreted as a current tool result.
     try:
