@@ -43,7 +43,6 @@ def test_resume_continues_from_saved_in_progress_step(tmp_path, monkeypatch):
                 "id": "step_1",
                 "description": "Создать первый файл",
                 "expected_result": "first.txt содержит FIRST",
-                "acceptance_check": {
                     "type": "file_contains",
                     "path": "first.txt",
                     "text": "FIRST",
@@ -53,7 +52,6 @@ def test_resume_continues_from_saved_in_progress_step(tmp_path, monkeypatch):
                 "id": "step_2",
                 "description": "Создать второй файл",
                 "expected_result": "second.txt содержит SECOND",
-                "acceptance_check": {
                     "type": "file_contains",
                     "path": "second.txt",
                     "text": "SECOND",
