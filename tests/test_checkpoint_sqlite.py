@@ -32,7 +32,7 @@ def test_sqlite_checkpoint_survives_agent_restart_without_replaying_tool(
 
     # Имитируем сохранённое состояние процесса, прерванного во время инструмента.
     checkpoint = {
-        "version": 1,
+        "version": 4,
         "round": 0,
         "phase": "tool_running",
         "messages": [
@@ -127,7 +127,7 @@ def test_sqlite_resume_uses_saved_tool_result_without_reexecution(
         "result": {"path": "result.txt", "bytes_written": 4},
     }
     checkpoint = {
-        "version": 1,
+        "version": 4,
         "round": 0,
         "phase": "tools_pending",
         "messages": [
@@ -240,7 +240,7 @@ conversation = db.create_conversation("Process restart test")
 task = db.create_task(conversation["id"], "Создай тестовый файл")
 
 checkpoint = {
-    "version": 1,
+    "version": 4,
     "round": 0,
     "phase": "tool_running",
     "messages": [
@@ -394,7 +394,7 @@ def test_tool_running_recovers_completed_write_from_journal(
 
     # А контрольная точка осталась в состоянии до получения результата.
     checkpoint = {
-        "version": 1,
+        "version": 4,
         "round": 0,
         "phase": "tool_running",
         "messages": [
