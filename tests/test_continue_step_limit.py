@@ -84,7 +84,7 @@ def test_repeated_continue_step_requests_replan_then_pauses_if_reviewer_refuses(
 
     saved = core.db.get_task(task["id"])
     checkpoint = json.loads(saved["checkpoint_json"])
-    assert saved["status"] == "paused", saved
+    assert saved["status"] == "paused", saved.get("result")
     assert "безрезультатных попыток/продолжений" in saved["result"]
     assert "не удалось получить альтернативный план" in saved["result"]
     assert "резервный планировщик" in saved["result"]
