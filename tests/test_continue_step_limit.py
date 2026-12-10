@@ -56,11 +56,13 @@ def test_repeated_continue_step_requests_replan_then_pauses_if_reviewer_refuses(
                 return {"message": {"content": json.dumps({
                     "task_prompt": "Подготовь короткий результат текстом."
                 }, ensure_ascii=False)}}
+            # Follow-up calls retain the review system prompt, so identify the
+            # branch-specific request before treating the call as a new review.
+            if messages and "task_prompt: a concrete instruction" in str(messages[-1].get("content", "")):
+                return {"message": {"content": json.dumps(continue_followup, ensure_ascii=False)}}
             if core.STEP_REVIEW_SYSTEM_PROMPT in system:
                 self.review_calls += 1
                 return {"message": {"content": json.dumps(continue_response, ensure_ascii=False)}}
-            if messages and "task_prompt: a concrete instruction" in str(messages[-1].get("content", "")):
-                return {"message": {"content": json.dumps(continue_followup, ensure_ascii=False)}}
             return {"message": {"role": "assistant", "content": "Продолжаю."}}
 
     fake = FakeClient()
@@ -86,8 +88,8 @@ def test_repeated_continue_step_requests_replan_then_pauses_if_reviewer_refuses(
     checkpoint = json.loads(saved["checkpoint_json"])
     assert saved["status"] == "paused", saved.get("result")
     assert "безрезультатных попыток/продолжений" in saved["result"]
-    assert "не удалось получить альтернативный план" in saved["result"]
-    assert "резервный планировщик" in saved["result"]
+    assert "Planner не смог выбрать допустимый альтернативный маршрут" in saved["result"]
+    assert "Какой другой подход" in saved["result"]
     assert checkpoint["step_attempts"]["step_1"] == 4
     assert checkpoint["plan"]["steps"][0]["status"] == "question"
     assert fake.review_calls == 7
