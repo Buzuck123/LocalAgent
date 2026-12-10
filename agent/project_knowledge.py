@@ -125,3 +125,22 @@ def collect_context_sources(project_root: str | Path, *, include_handoffs: bool 
             for path in sorted(root.glob("*.md")):
                 parts.append(f"## Source: handoffs/{path.name}\n\n{path.read_text(encoding='utf-8').strip()}")
     return "\n\n---\n\n".join(parts)
+
+
+def collect_executor_context_sources(project_root: str | Path) -> str:
+    """Return stage-usable knowledge without the original project brief or full goal."""
+    docs = read_current(project_root)
+    parts = []
+    # project_brief.md contains the original user request and complete plan.
+    # It remains Planner-owned and must never enter an Executor Context Package.
+    for name in ("architecture.md", "contracts.md", "decisions.md"):
+        content = docs.get(name, "")
+        if content.strip():
+            parts.append(f"## Source: {name}\\n\\n{content.strip()}")
+    root = knowledge_root(project_root) / "handoffs"
+    if root.exists():
+        for path in sorted(root.glob("*.md")):
+            content = path.read_text(encoding="utf-8").strip()
+            if content:
+                parts.append(f"## Source: handoffs/{path.name}\\n\\n{content}")
+    return "\\n\\n---\\n\\n".join(parts)
