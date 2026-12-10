@@ -288,7 +288,7 @@ def _sanitize_messages_for_ollama(messages: list[dict], tool_definitions=None) -
                     message["content"] = "Legacy terminal control result omitted; continue with the current terminal interface."
             if name not in active_names:
                 legacy_content = (
-                    "Earlier checkpoint result from a retired internal tool interface; the old tool call was not replayed:\\n"
+                    "Earlier checkpoint result from a retired internal tool interface; the old tool call was not replayed:\n"
                     + str(message.get("content") or "")
                 )
                 # A retired receipt cannot be correlated with the preceding
@@ -343,7 +343,7 @@ def _sanitize_messages_for_ollama(messages: list[dict], tool_definitions=None) -
                     previous["tool_calls"] = supported_calls
                     previous_content = str(previous.get("content") or "").strip()
                     if matched_intents:
-                        previous_content = "\\n\\n".join(
+                        previous_content = "\n\n".join(
                             part for part in (
                                 previous_content,
                                 "Supported intent from the old tool call (not replayed): "
@@ -389,7 +389,7 @@ def _sanitize_messages_for_ollama(messages: list[dict], tool_definitions=None) -
         ):
             previous_content = str(sanitized[-1].get("content") or "").strip()
             current_content = str(message.get("content") or "").strip()
-            sanitized[-1]["content"] = "\\n\\n".join(
+            sanitized[-1]["content"] = "\n\n".join(
                 part for part in (previous_content, current_content) if part
             )
             continue
@@ -2248,7 +2248,7 @@ def _dispatch_tool_for_task(name, arguments, task_id, idempotency_key=None,
                                     final_chunk = str(final_poll.get("stdout") or "")
                                     final_stderr = str(final_poll.get("stderr") or "")
                                     if final_stderr and final_stderr not in final_chunk:
-                                        final_chunk = (final_chunk.rstrip() + "\\n" + final_stderr).lstrip("\\n")
+                                        final_chunk = (final_chunk.rstrip() + "\n" + final_stderr).lstrip("\n")
                                     if final_chunk:
                                         result["_terminal_output"] = str(result.get("_terminal_output") or "") + final_chunk
                                         result["_terminal_text"] = str(result.get("_terminal_text") or "") + final_chunk
@@ -3068,7 +3068,7 @@ def _parse_plan_json(content):
         except json.JSONDecodeError: data = None
         if isinstance(data, dict) and isinstance(data.get("steps"), list): return data
         if content.lstrip().startswith("{"): raise ValueError("Некорректный JSON плана")
-    marker = re.compile(r"^(\\s*)(?:(?:[-*•])|(?:\\d+[.)、]))\\s+(.+?)\\s*$")
+    marker = re.compile(r"^(\s*)(?:(?:[-*•])|(?:\\d+[.)、]))\s+(.+?)\s*$")
     parsed, current = [], None
     for raw_line in content.splitlines():
         if not raw_line.strip(): continue
@@ -3093,13 +3093,13 @@ def _parse_plan_json(content):
     if current is not None: parsed.append(current)
     cleaned = []
     for item in parsed:
-        title = re.sub(r"\\s+", " ", item["title"]).strip(" .;\\t")
+        title = re.sub(r"\s+", " ", item["title"]).strip(" .;\t")
         if not title or title.casefold() in {"plan", "execution plan", "план", "план выполнения"}: continue
         details = []
         for detail in item["details"]:
-            detail = re.sub(r"\\s+", " ", detail).strip(" .;\\t")
+            detail = re.sub(r"\s+", " ", detail).strip(" .;\t")
             if detail and (not details or detail.casefold() != details[-1].casefold()): details.append(detail)
-        description = title + ("\\n" + "\\n".join(f"- {detail}" for detail in details) if details else "")
+        description = title + ("\n" + "\n".join(f"- {detail}" for detail in details) if details else "")
         if not cleaned or description.casefold() != cleaned[-1].casefold(): cleaned.append(description)
     if not cleaned: raise ValueError("Не удалось выделить этапы из текстового плана")
     has_list_markers = any(marker.match(line) for line in content.splitlines())
@@ -6874,7 +6874,7 @@ class Agent:
                                 # instruction is appended as a clarification only.
                                 messages.append({
                                     "role": "user",
-                                    "content": "Уточнение планировщика для продолжения того же этапа:\\n"
+                                    "content": "Уточнение планировщика для продолжения того же этапа:\n"
                                                + decision["task_prompt"].strip(),
                                 })
                                 state["messages"] = messages
