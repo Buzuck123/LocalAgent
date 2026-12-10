@@ -3015,8 +3015,7 @@ def _parse_plan_json(content):
             "id": f"step_{index}",
             "description": item,
             "expected_result": item,
-            "success_criteria": [item],
-            "dependencies": [],
+                        "dependencies": [],
         }
         for index, item in enumerate(cleaned, start=1)
     ]}
@@ -3093,7 +3092,6 @@ def _parse_step_decision(content):
             elif isinstance(raw_step, dict):
                 description = raw_step.get("description")
                 expected_result = raw_step.get("expected_result") or description
-                success_criteria = raw_step.get("success_criteria") or [expected_result]
                 dependencies = raw_step.get("dependencies", [])
                 extras = {key: raw_step[key] for key in ("task_prompt",) if key in raw_step}
             else:
@@ -3104,7 +3102,6 @@ def _parse_step_decision(content):
                 "id": f"revised_step_{index}",
                 "description": description,
                 "expected_result": expected_result,
-                "success_criteria": success_criteria,
                 "dependencies": [source_id_map.get(dep.strip(), dep.strip()) for dep in dependencies],
                 **extras,
             }
@@ -3160,7 +3157,6 @@ def _controller_revise_plan_specs(completed_steps, remaining_steps, revision_num
             "id": step["id"],
             "description": step["description"],
             "expected_result": step["expected_result"],
-            "success_criteria": step.get("success_criteria", [step["expected_result"]]),
             "task_prompt": step.get("task_prompt"),
             "dependencies": step.get("dependencies", []),
         })
@@ -3181,7 +3177,6 @@ def _controller_revise_plan_specs(completed_steps, remaining_steps, revision_num
             "id": id_map[step["id"]],
             "description": step.get("description"),
             "expected_result": step.get("expected_result"),
-            "success_criteria": step.get("success_criteria"),
             "dependencies": mapped_dependencies,
         }
         for key in ("task_prompt",):
@@ -3202,7 +3197,7 @@ def _restore_revised_plan_terminal_states(revised_plan, previous_terminal_steps)
         previous = terminal_by_id.get(step.get("id"))
         if previous is not None:
             step["status"] = previous["status"]
-            step["verification"] = previous.get("verification")
+            step["review_reason"] = previous.get("review_reason")
     return next(
         (step for step in revised_plan.get("steps", [])
          if step.get("status") != "completed"),
@@ -3265,7 +3260,7 @@ def _plan_steps_are_complete(plan: Any) -> bool:
         isinstance(steps, list)
         and steps
         and all(
-            isinstance(step, dict) and step.get("status") in {"completed", "skipped"}
+            isinstance(step, dict) and step.get("status") in {"completed"}
             for step in steps
         )
     )
@@ -3794,7 +3789,7 @@ def _create_plan_with_retries(user_message, max_attempts=3, reasoning=True, atta
 def _sync_plan_context(messages, plan):
     """Inject the live plan as authoritative state, independently of history summaries."""
     current = next(
-        (step for step in plan["steps"] if step["status"] not in {"completed", "skipped"}),
+        (step for step in plan["steps"] if step["status"] != "completed"),
         None,
     )
     overview = []
@@ -3803,7 +3798,7 @@ def _sync_plan_context(messages, plan):
             continue
         status = str(step.get("status", "pending"))
         row = f"- [{status}] {step.get('id', '?')}: {step.get('description', '')}"
-        verification = step.get("verification")
+        verification = step.get("review_reason")
         if status == "completed" and verification:
             row += f" (verified: {str(verification)[:350]})"
         overview.append(row)
@@ -3822,7 +3817,6 @@ def _sync_plan_context(messages, plan):
             f"Plan overview (orientation, not a rigid script):\n{plan_overview}\n"
             f"Current focus: {current['id']} — {current['description']}\n"
             f"Expected result: {current['expected_result']}\n"
-            f"Success criteria: {json.dumps(current.get('success_criteria', [current['expected_result']]), ensure_ascii=False)}\n"
             f"Current-step working guidance: {current.get('task_prompt') or 'Use the current focus and expected result as concise guidance.'}\n"
             "The plan is an orientation, not a strict allowlist: perform useful prerequisite or adjacent work when it avoids waste. "
             "Do not silently treat the whole task as complete after one stage. Report completed work and its observable evidence. "
@@ -4855,7 +4849,7 @@ class Agent:
                 plan_state = cp.get("plan")
                 if isinstance(plan_state, dict) and isinstance(plan_state.get("steps"), list):
                     for plan_step in plan_state["steps"]:
-                        if isinstance(plan_step, dict) and plan_step.get("status") == "question":
+                        if isinstance(plan_step, dict) and plan_step.get("status") == "blocked":
                             plan_step["status"] = "in_progress"
                             plan_state["current_step_id"] = plan_step.get("id")
                             plan_state["status"] = "in_progress"
@@ -5593,7 +5587,6 @@ class Agent:
                                 "id": "simple_action",
                                 "description": "Выполнить запрос пользователя и проверить непосредственный результат",
                                 "expected_result": "Запрос выполнен либо дан точный ответ с подтверждением результата",
-                                "success_criteria": ["Инструментальный результат проверен, если для задачи требовался инструмент"],
                             }])
 
             if resume_after_limit and plan.get("status") == "paused":
@@ -5864,7 +5857,7 @@ class Agent:
                                 "id": step.get("id"),
                                 "description": step.get("description"),
                                 "status": step.get("status"),
-                                "verification": step.get("verification"),
+                                "review_reason": step.get("review_reason"),
                             }
                             for step in plan.get("steps", [])
                             if isinstance(step, dict)
@@ -5944,18 +5937,15 @@ class Agent:
                                 {
                                     "id": step["id"],
                                     "description": step["description"],
-                                    "verification": step.get("verification"),
+                                    "review_reason": step.get("review_reason"),
                                 }
                                 for step in plan["steps"]
-                                if step["status"] in {"completed", "skipped"}
+                                if step["status"] == "completed"
                             ],
                             "current_step": {
                                 "id": active_step["id"],
                                 "description": active_step["description"],
                                 "expected_result": active_step["expected_result"],
-                                "success_criteria": active_step.get(
-                                    "success_criteria", [active_step["expected_result"]]
-                                ),
                                 "dependencies": active_step.get("dependencies", []),
                                                 },
                             "remaining_plan_for_orientation": [
@@ -6987,7 +6977,7 @@ class Agent:
                                 # all completed steps and their evidence intact.
                                 revision_count = int(state.get("plan_revision_count", 0) or 0)
                                 if revision_count >= 3:
-                                    active_step["status"] = "question"
+                                    active_step["status"] = "blocked"
                                     plan["status"] = "paused"
                                     state["plan"] = plan
                                     state["phase"] = "paused"
@@ -7054,7 +7044,7 @@ class Agent:
                         if choice == "revise_plan":
                             revision_count = int(state.get("plan_revision_count", 0) or 0)
                             if revision_count >= 3:
-                                active_step["status"] = "question"
+                                active_step["status"] = "blocked"
                                 plan["status"] = "paused"
                                 state["plan"] = plan
                                 state["phase"] = "paused"
@@ -7081,7 +7071,7 @@ class Agent:
                             old_remaining_for_revision = [
                                 " ".join(str(step.get("description", "")).casefold().split())
                                 for step in plan.get("steps", [])
-                                if step.get("status") not in {"completed", "skipped"}
+                                if step.get("status") != "completed"
                             ]
                             proposed_remaining = [
                                 " ".join(str(step.get("description", "") if isinstance(step, dict) else step).casefold().split())
@@ -7110,7 +7100,7 @@ class Agent:
                             state["plan_revision_count"] = revision_count + 1
                             completed_steps = [
                                 step for step in plan["steps"]
-                                if step["status"] in {"completed", "skipped"}
+                                if step["status"] == "completed"
                             ]
                             revised_specs = _controller_revise_plan_specs(
                                 completed_steps,
@@ -7127,11 +7117,11 @@ class Agent:
                                 next_step["status"] = "in_progress"
                             old_remaining_descriptions = [
                                 step.get("description") for step in plan.get("steps", [])
-                                if step.get("status") not in {"completed", "skipped"}
+                                if step.get("status") != "completed"
                             ]
                             new_remaining_descriptions = [
                                 step.get("description") for step in revised_plan.get("steps", [])
-                                if step.get("status") not in {"completed", "skipped"}
+                                if step.get("status") != "completed"
                             ]
                             revision_history = state.setdefault("plan_revision_history", [])
                             revision_history.append({
@@ -7149,7 +7139,7 @@ class Agent:
                             evidence_by_step = state.setdefault("step_tool_evidence", {})
                             failures_by_step = state.setdefault("step_tool_failures", {})
                             for revised_step in plan["steps"]:
-                                if revised_step["status"] not in {"completed", "skipped"}:
+                                if revised_step["status"] != "completed":
                                     attempts_by_step.pop(revised_step["id"], None)
                                     evidence_by_step.pop(revised_step["id"], None)
                                     failures_by_step.pop(revised_step["id"], None)
