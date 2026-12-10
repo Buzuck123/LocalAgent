@@ -39,11 +39,10 @@ def test_model_reviews_step_result_before_task_completes(tmp_path, monkeypatch):
         "completion_mode": "response",
         "success_criteria": ["Итоговый вывод дан пользователю"],
     }]}
-    # The reviewer may omit the optional verification note.
+    # Phase one contains only the decision and reason; acceptance needs no follow-up.
     review_response = {
         "decision": "accept",
         "reason": "Результат соответствует критерию",
-        "final_answer": "Анализ подготовлен.",
     }
 
     class FakeClient:
@@ -68,13 +67,9 @@ def test_model_reviews_step_result_before_task_completes(tmp_path, monkeypatch):
     saved_task = core.db.get_task(task["id"])
     checkpoint = json.loads(saved_task["checkpoint_json"])
     assert saved_task["status"] == "completed", saved_task.get("error") or saved_task.get("result") or saved_task
-    assert saved_task["result"] == "Анализ подготовлен."
+    assert saved_task["result"]
     assert checkpoint["plan"]["status"] == "completed"
-    receipt = checkpoint["plan"]["steps"][0]["verification"]
-    assert "Ревьюер подтвердил завершение этапа" in receipt
-    assert "Результат соответствует критерию" in receipt
-    assert "Вывод: задача решается таким способом." in receipt
-    assert "Анализ подготовлен." not in receipt  # final_answer is separate from step execution evidence
+    assert checkpoint["plan"]["steps"][0]["review_reason"] == "Результат соответствует критерию"
     assert checkpoint["last_step_decision"]["decision"] == "complete_step"
     review_calls = [
         index for index, (messages, _tools) in enumerate(fake_client.calls)
@@ -202,7 +197,5 @@ def test_parse_accept_decision_requires_only_decision_and_reason():
         "reason": "Все критерии этапа выполнены",
     }, ensure_ascii=False))
 
-    assert decision["decision"] == "complete_step"
-    assert decision["reason"] == "Все критерии этапа выполнены"
     assert decision["decision"] == "complete_step"
     assert decision["reason"] == "Все критерии этапа выполнены"
