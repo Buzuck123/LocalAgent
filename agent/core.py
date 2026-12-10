@@ -32,7 +32,6 @@ from .environment import capability_catalog_prompt
 from .orchestration import (
     ToolContractError, validate_tool_call, classify_failure,
     append_execution_event, update_task_state, tool_call_fingerprint, should_block_repeated_call,
-    migrate_simple_action_evidence_to_plan,
 )
 from .context import (compact_messages, CONTEXT_SUMMARY_MARKER,
                       retrieve_tool_result_fragment, ensure_event_ids,
@@ -3219,30 +3218,6 @@ def _restore_revised_plan_terminal_states(revised_plan, previous_terminal_steps)
 
 
 
-def _update_pending_terminal_operations(state: dict, tool_name: str, result: Any) -> None:
-    """Legacy compatibility for old checkpoints; the single terminal facade owns its operation."""
-    if tool_name == "terminal":
-        return
-    if tool_name not in {"terminal_start", "terminal_poll", "terminal_interrupt"} or not isinstance(result, dict):
-        return
-    operation_id = result.get("operation_id")
-    if not isinstance(operation_id, str) or not operation_id:
-        return
-    pending = state.setdefault("pending_terminal_operations", {})
-    if not isinstance(pending, dict):
-        pending = {}
-        state["pending_terminal_operations"] = pending
-    if result.get("state") in {"running", "waiting_input"}:
-        pending[operation_id] = {
-            "operation_id": operation_id,
-            "state": result.get("state"),
-            "cursor": result.get("next_cursor", result.get("cursor", 0)),
-            "command": result.get("command"),
-        }
-    elif result.get("state") in {"completed", "interrupted", "timed_out", "failed"}:
-        pending.pop(operation_id, None)
-
-
 def _tool_result_is_successful(result):
     """Conservatively classify a dispatched tool result as successful."""
     if isinstance(result, dict) and "_terminal_text" in result:
@@ -6185,7 +6160,6 @@ class Agent:
                                             + " Видео будет анализироваться без звука; "
                                             "для анализа звуковой дорожки используй ask_model."
                                         ).strip()
-                            _update_pending_terminal_operations(state, name, result)
                             if not _tool_result_is_successful(result) and not controller_blocked:
                                 try:
                                     error_text = json.dumps(result, ensure_ascii=False, default=str)[:6000]
@@ -6408,18 +6382,6 @@ class Agent:
                                 state["review_step_results"] = True
                                 state["plan_revision_count"] = int(state.get("plan_revision_count", 0) or 0) + 1
                                 state["plan"] = plan
-                                migrated_receipts = migrate_simple_action_evidence_to_plan(
-                                    plan, state.setdefault("step_tool_evidence", {})
-                                )
-                                if migrated_receipts:
-                                    append_execution_event(
-                                        state, "evidence_migrated",
-                                        detail=(
-                                            f"Перенесено {migrated_receipts} подтверждений действий "
-                                            "из Direct в контекст первого этапа плана"
-                                        ),
-                                        status="info",
-                                    )
                                 checkpoint["execution_mode"] = "planned"
                                 messages.append({
                                     "role": "user",
