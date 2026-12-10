@@ -1,4 +1,5 @@
 import pytest
+from pathlib import Path
 
 from agent import db
 
@@ -81,3 +82,67 @@ def test_project_display_name_uses_planner_goal_and_is_concise():
         "",
     )
     assert len(long_name) <= 69
+
+
+
+def test_project_workspace_migrates_uuid_directory_to_readable_name(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from agent import core
+
+    workspace = tmp_path / "workspace"
+    database = tmp_path / "agent.sqlite"
+    monkeypatch.setattr(
+        db, "settings",
+        SimpleNamespace(database_path=database, workspace_path=workspace),
+    )
+    monkeypatch.setattr(
+        core, "settings",
+        SimpleNamespace(workspace_path=workspace),
+    )
+    db.init_db()
+    cid = db.create_conversation()["id"]
+    project_id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    old_root = workspace / "work" / "projects" / project_id
+    old_root.mkdir(parents=True)
+    (old_root / "important.txt").write_text("keep", encoding="utf-8")
+    project = db.create_project(
+        "Веб-приложение для бюджета",
+        str(old_root),
+        project_id=project_id,
+        container_root=f"/host-workspace/projects/{project_id}",
+    )
+    task = db.create_task(cid, "Продолжить разработку", project_id=project_id)
+
+    new_container_root = core._task_project_root(task["id"])
+    updated = db.get_project(project_id)
+
+    assert new_container_root.startswith("/host-workspace/projects/веб-приложение-для-бюджета-")
+    assert updated["container_root"] == new_container_root
+    assert Path(updated["root_path"]).is_dir()
+    assert (Path(updated["root_path"]) / "important.txt").read_text(encoding="utf-8") == "keep"
+    assert not old_root.exists()
+
+
+def test_legacy_task_workspace_moves_to_readable_task_directory(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from agent import core
+    import uuid
+
+    workspace = tmp_path / "workspace"
+    monkeypatch.setattr(
+        core, "settings",
+        SimpleNamespace(workspace_path=workspace),
+    )
+    task_id = str(uuid.uuid4())
+    legacy = workspace / "work" / "work" / task_id
+    legacy.mkdir(parents=True)
+    (legacy / "result.txt").write_text("keep", encoding="utf-8")
+
+    target = core._task_workspace_host_root(
+        {"user_message": "Подготовить набор данных"}, task_id
+    )
+
+    assert target.parent.name == "tasks"
+    assert target.name.startswith("подготовить-набор-данных-")
+    assert (target / "result.txt").read_text(encoding="utf-8") == "keep"
+    assert not legacy.exists()
