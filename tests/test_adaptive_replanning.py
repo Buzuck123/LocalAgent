@@ -62,7 +62,6 @@ def test_planner_first_phase_rejects_embedded_followup_payload(monkeypatch):
             {"goal": "Задача", "steps": []},
             {"id": "step_1", "description": "Этап", "expected_result": "Результат"},
             "Отчёт исполнителя",
-            [],
         )
     except ValueError as exc:
         assert "exactly decision and reason" in str(exc)
