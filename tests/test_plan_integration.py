@@ -29,8 +29,16 @@ def test_planner_review_accepts_and_checkpoints_stages(tmp_path, monkeypatch):
 
     core.db.init_db()
     conversation = core.db.create_conversation("Plan integration test")
+    project_root = workspace / "work" / "projects" / "integration-test"
+    project_root.mkdir(parents=True)
+    project = core.db.create_project(
+        "Integration Test", str(project_root),
+        container_root="/host-workspace/projects/integration-test",
+    )
+    core.project_knowledge.initialize(project_root)
     task = core.db.create_task(
-        conversation["id"], "Создай два тестовых файла и проверь результат"
+        conversation["id"], "Создай два тестовых файла и проверь результат",
+        project_id=project["id"],
     )
 
     planned_steps = {
@@ -83,6 +91,8 @@ def test_planner_review_accepts_and_checkpoints_stages(tmp_path, monkeypatch):
                 self.plan_requests += 1
                 return self._message(json.dumps(planned_steps, ensure_ascii=False))
 
+            if "You are Context Builder for LocalAgent" in system_text:
+                return self._message("# Stage Context\\n\\nUse the selected project root.")
             if "Prepare a concise working instruction" in system_text:
                 self.step_prompt_requests += 1
                 return self._message(json.dumps({
