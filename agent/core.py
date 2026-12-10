@@ -2804,7 +2804,7 @@ def _update_project_knowledge_after_stage(
             "You maintain current Project Knowledge in Markdown. Update only documents materially affected by this accepted stage. "
             "Keep unrelated documents unchanged; preserve all still-valid knowledge; remove or correct stale statements; keep decisions history "
             "only for significant decisions and rationale. Do not copy small implementation details into global knowledge. "
-            "Return zero or more blocks in the form <knowledge file="architecture.md">COMPLETE NEW MARKDOWN</knowledge>. Update only architecture.md, contracts.md, or decisions.md. Never update project_brief.md: it is a static Planner-owned placeholder and must not contain the original request, overall goal, or remaining plan. Return no unchanged documents, commentary, or JSON."
+            "Return zero or more blocks in the form <knowledge file=\"architecture.md\">COMPLETE NEW MARKDOWN</knowledge>. Update only architecture.md, contracts.md, or decisions.md. Never update project_brief.md: it is a static Planner-owned placeholder and must not contain the original request, overall goal, or remaining plan. Return no unchanged documents, commentary, or JSON."
         )},
         {"role": "user", "content": json.dumps({
             "current_documents": {name: current.get(name, "") for name in ("architecture.md", "contracts.md", "decisions.md")},
