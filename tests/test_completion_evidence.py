@@ -26,18 +26,18 @@ def test_new_plan_does_not_persist_legacy_acceptance_check():
     assert "acceptance_check" not in plan["steps"][0]
 
 
-def test_skipped_step_is_a_valid_terminal_plan_state():
+def test_blocked_step_pauses_plan_until_user_clarification():
     from agent.planning import set_step_status, current_step
 
     plan = create_plan("Do work", [
-        {"id": "step_1", "description": "Optional output", "expected_result": "Optional file"},
-        {"id": "step_2", "description": "Answer user", "expected_result": "Answer"},
+        {"id": "step_1", "description": "Choose option", "expected_result": "Option selected"},
+        {"id": "step_2", "description": "Continue work", "expected_result": "Work completed"},
     ])
-    set_step_status(plan, "step_1", "skipped", verification="Пользователю этот результат не требуется.")
-    assert plan["steps"][0]["status"] == "skipped"
-    assert plan["current_step_id"] == "step_2"
-    assert current_step(plan)["id"] == "step_2"
-    assert plan["status"] == "in_progress"
+    set_step_status(plan, "step_1", "blocked", reason="Нужен ответ пользователя.")
+    assert plan["steps"][0]["status"] == "blocked"
+    assert plan["current_step_id"] == "step_1"
+    assert current_step(plan)["id"] == "step_1"
+    assert plan["status"] == "paused"
 
 
 def test_completed_plan_is_not_blocked_by_historical_tool_failures():
@@ -67,7 +67,7 @@ def test_fallback_final_answer_reports_verified_step_results():
             "id": "step_1",
             "description": "Prepare audio segments",
             "status": "completed",
-            "verification": "Created 6 segment files.",
+            "review_reason": "Created 6 segment files.",
         }]
     })
     assert "Prepare audio segments" in answer
