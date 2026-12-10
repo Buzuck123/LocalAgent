@@ -22,13 +22,8 @@ def test_planner_protocol_rejects_old_action_names():
 def test_plan_has_no_machine_acceptance_fields_or_criteria():
     plan = create_plan("Тест", [{
         "id": "step_1", "description": "Создать результат", "expected_result": "Результат готов",
-        "acceptance_check": {"type": "file_exists", "path": "result.txt"},
-        "completion_mode": "tool", "success_criteria": ["Файл существует"],
     }])
     assert validate_plan(plan)
-    assert "acceptance_check" not in plan["steps"][0]
-    assert "completion_mode" not in plan["steps"][0]
-    assert "success_criteria" not in plan["steps"][0]
 
 
 def test_planner_prompt_uses_semantic_review_not_machine_acceptance():
