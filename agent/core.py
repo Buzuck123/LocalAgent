@@ -2589,7 +2589,7 @@ Do not execute the task; only plan it.
 """
 
 STEP_TASK_PROMPT_SYSTEM = """Prepare a concise working instruction for the current plan step.
-Use the original goal, current step, expected result, and success criteria.
+Use the original goal, current step, and expected result.
 Describe only the concrete work and observable checks needed for this step. Do not repeat general agent/tool rules or instructions for other stages.
 Return only JSON, without Markdown: {"task_prompt":"Concrete work and checks for this step"}
 """
@@ -2792,8 +2792,7 @@ def _build_executor_stage_messages(messages, step, task_id, attachments=None, *,
         "context_package": step.get("context_package") or "",
         "stage": step.get("description"),
         "expected_result": step.get("expected_result"),
-        "success_criteria": step.get("success_criteria") or [],
-        "stage_instruction": step.get("task_prompt") or "",
+                "stage_instruction": step.get("task_prompt") or "",
         "available_input_files": [
             {"name": item.get("name"), "path": item.get("sandbox_path") or item.get("path")}
             for item in (attachments or []) if isinstance(item, dict)
@@ -3059,11 +3058,6 @@ def _parse_step_decision(content):
         "revise_stage": "revise_step",
         "revise_plan": "revise_plan",
         "blocked": "question",
-        # Read older saved/model response formats during migration.
-        "complete_step": "complete_step",
-        "continue_step": "continue_step",
-        "revise_step": "revise_step",
-        "question": "question",
     }
     decision = aliases.get(raw_decision)
     if decision not in {"complete_step", "continue_step", "revise_step", "revise_plan", "question"}:
@@ -3073,7 +3067,6 @@ def _parse_step_decision(content):
         raise ValueError("В решении этапа отсутствует reason")
     data["decision"] = decision
     data["reason"] = reason.strip()
-    data["verification"] = None
     if decision in {"continue_step", "revise_step"} and "task_prompt" in data:
         if not isinstance(data.get("task_prompt"), str) or not data["task_prompt"].strip():
             raise ValueError(f"Для {decision} требуется непустой task_prompt")
@@ -3095,8 +3088,7 @@ def _parse_step_decision(content):
             if isinstance(raw_step, str) and raw_step.strip():
                 description = raw_step.strip()
                 expected_result = description
-                success_criteria = [description]
-                dependencies = []
+                    dependencies = []
                 extras = {}
             elif isinstance(raw_step, dict):
                 description = raw_step.get("description")
@@ -3130,7 +3122,7 @@ def _validate_revision_size_for_plan(plan, decision):
     steps = decision.get("plan_update", {}).get("steps", [])
     remaining_count = sum(
         1 for step in plan.get("steps", [])
-        if isinstance(step, dict) and step.get("status") not in {"completed", "skipped"}
+        if isinstance(step, dict) and step.get("status") not in {"completed"}
     )
     # A one-stage replacement is invalid only when it would collapse an
     # untouched multi-stage route. If the original route has zero or one
@@ -3289,7 +3281,7 @@ def _fallback_final_answer(plan: Any) -> str:
             continue
         status = "выполнен" if step.get("status") == "completed" else "пропущен"
         lines.append(f"- {step.get('description') or step.get('id')}: {status}.")
-        verification = step.get("verification")
+        verification = step.get("review_reason")
         if verification:
             lines.append(f"  Подтверждение: {str(verification)[:700]}")
     lines.extend([
@@ -3397,7 +3389,7 @@ def _review_completed_steps_on_resume(
     ]
     for step in completed:
         decision = _review_step(
-            plan, step, step.get("verification") or "",
+            plan, step, step.get("review_reason") or "",
             messages or [], (step_tool_evidence or {}).get(step.get("id"), []),
             reasoning=reasoning,
             planning_context=_planning_context_snapshot(plan),
@@ -3407,7 +3399,7 @@ def _review_completed_steps_on_resume(
         if decision.get("decision") == "complete_step":
             reason = str(decision.get("reason") or "").strip()
             if reason:
-                step["verification"] = (
+                step["review_reason"] = (
                     f"Planner re-reviewed the accepted stage on resume: {reason[:900]}"
                 )
             continue
@@ -3422,7 +3414,7 @@ def _review_completed_steps_on_resume(
             )
 
         if decision.get("decision") == "question":
-            step["status"] = "question"
+            step["status"] = "blocked"
             plan["current_step_id"] = step.get("id")
             plan["status"] = "paused"
             plan["resume_review_question"] = decision.get("question") or "Как продолжить работу над сохранённым результатом?"
@@ -3432,7 +3424,7 @@ def _review_completed_steps_on_resume(
         if decision.get("decision") == "revise_plan":
             completed_before = [
                 item for item in plan.get("steps", [])
-                if item.get("status") in {"completed", "skipped"}
+                if item.get("status") == "completed"
                 and item.get("id") != step.get("id")
             ]
             specs = _controller_revise_plan_specs(
@@ -3464,7 +3456,7 @@ def _review_completed_steps_on_resume(
             if item.get("id") not in affected:
                 continue
             item["status"] = "in_progress" if item.get("id") == step.get("id") else "pending"
-            item["verification"] = None
+            item["review_reason"] = None
             if isinstance(step_attempts, dict):
                 step_attempts.pop(item.get("id"), None)
             if isinstance(step_tool_evidence, dict):
@@ -3530,7 +3522,7 @@ def _planning_context_snapshot(plan, state=None, messages=None):
             "expected_result": item.get("expected_result"),
             "status": item.get("status"),
             "attempts": attempts.get(item.get("id"), 0),
-            "verification": item.get("verification"),
+            "review_reason": item.get("review_reason"),
             "dependencies": item.get("dependencies", []),
         })
     recent = []
@@ -3581,7 +3573,7 @@ def _review_step(
                 "description": item.get("description"),
                 "expected_result": item.get("expected_result"),
                 "status": item.get("status"),
-                "accepted_result": item.get("verification"),
+                "accepted_result": item.get("review_reason"),
             }
             for item in plan.get("steps", [])
             if isinstance(item, dict) and item.get("status") in {"completed", "skipped"}
@@ -3589,8 +3581,7 @@ def _review_step(
         "current_stage": {
             "description": step.get("description"),
             "expected_result": step.get("expected_result"),
-            "success_criteria": step.get("success_criteria", [step.get("expected_result")]),
-            "executor_instruction": step.get("task_prompt"),
+                        "executor_instruction": step.get("task_prompt"),
         },
         "executor_report": str(result_text or ""),
         "task_project_root": _task_project_root(task_id) if task_id else None,
@@ -3715,18 +3706,6 @@ def _review_step(
                     followup_key: followup_data[followup_key],
                 }
                 decision = _parse_step_decision(json.dumps(combined, ensure_ascii=False))
-            if decision.get("decision") == "complete_step" and not decision.get("verification"):
-                # Keep the persisted step receipt useful without forcing the
-                # model to emit a redundant field. The reviewer's reason and
-                # executor's actual result remain visible in the audit trail.
-                review_reason = str(decision.get("reason") or "").strip()
-                observed_result = str(result_text or "").strip()
-                receipt = "Ревьюер подтвердил завершение этапа."
-                if review_reason:
-                    receipt += f" Основание: {review_reason[:700]}"
-                if observed_result:
-                    receipt += f" Результат исполнителя: {observed_result[:1200]}"
-                decision["verification"] = receipt[:2000]
             _validate_revision_size_for_plan(plan, decision)
             if revision_required and decision.get("decision") not in {"revise_step", "revise_plan"}:
                 raise ValueError(
@@ -3802,7 +3781,6 @@ def _create_plan_with_retries(user_message, max_attempts=3, reasoning=True, atta
         "id": "fallback_direct_execution",
         "description": "Execute the original user request directly using the available tools",
         "expected_result": "The original request is completed, or a precise blocker is identified",
-        "success_criteria": ["The requested result is supported by concrete facts, tool results, or checks"],
         "dependencies": [],
     }
     fallback = create_plan(user_message, [fallback_step])
@@ -5852,7 +5830,7 @@ class Agent:
                 if state.get("execution_mode") == "simple" and not state.get("review_step_results", False):
                     for simple_step in plan.get("steps", []):
                         if simple_step.get("status") not in {"completed", "skipped"}:
-                            set_step_status(plan, simple_step["id"], "completed", verification="Текстовый ответ сформирован; внешние действия не заявлялись.")
+                            set_step_status(plan, simple_step["id"], "completed", reason="Текстовый ответ сформирован; внешние действия не заявлялись.")
                     state["plan"] = plan
                 if state.get("review_step_results", False):
                     unfinished = [
@@ -6785,18 +6763,11 @@ class Agent:
                             )
 
                         if choice == "complete_step":
-                                verification = "Ревьюер подтвердил завершение этапа."
-                                review_reason = str(decision.get("reason") or "").strip()
-                                observed_result = str(model_result or "").strip()
-                                if review_reason:
-                                    verification += f" Основание: {review_reason[:700]}"
-                                if observed_result:
-                                    verification += f" Результат исполнителя: {observed_result[:1200]}"
                                 set_step_status(
                                     plan,
                                     active_step["id"],
                                     "completed",
-                                    verification=verification,
+                                    reason=decision.get("reason"),
                                 )
                                 # Stage acceptance is deliberately local: Planner review accepts
                                 # this stage only. Tool-history and inferred later-stage
