@@ -44,10 +44,29 @@ def test_context_builder_uses_isolated_llm_call_and_returns_markdown():
         return {"message": {"content": "# Stage Context\n\nUse the existing API."}}
     package = build_context_package(llm, "# Project\nAPI lives in src/api.py", {
         "description": "Add settings", "expected_result": "Settings saved"
-    }, "Web app")
+    })
     assert package.startswith("# Stage Context")
     assert len(calls) == 1
+    serialized = calls[0][1]["content"]
+    assert "Overall project goal" not in serialized
+    assert "Web app" not in serialized
 
+
+def test_executor_knowledge_excludes_full_project_brief(tmp_path):
+    project_knowledge.initialize(tmp_path, {
+        "project_brief.md": "# Brief\\n\\nPRIVATE-ORIGINAL-GOAL and full roadmap",
+        "architecture.md": "# Architecture\\n\\nCurrent module map",
+        "contracts.md": "# Contracts\\n\\nCurrent API contract",
+    })
+    (project_knowledge.knowledge_root(tmp_path) / 'handoffs' / 'accepted.md').write_text(
+        "# Accepted Stage\\n\\nVerified current implementation", encoding="utf-8"
+    )
+    context = project_knowledge.collect_executor_context_sources(tmp_path)
+    assert "PRIVATE-ORIGINAL-GOAL" not in context
+    assert "full roadmap" not in context
+    assert "Current module map" in context
+    assert "Current API contract" in context
+    assert "Verified current implementation" in context
 
 def test_context_discovery_uses_clean_request_context():
     calls = []
