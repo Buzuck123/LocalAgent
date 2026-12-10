@@ -7169,7 +7169,7 @@ class Agent:
                             state["executor_stage_id"] = None
                             save_checkpoint(state)
                             if current_step(plan) is None:
-                                finalized = finalize(decision.get("final_answer") or model_result)
+                                finalized = finalize(model_result)
                                 if finalized == "continue":
                                     phase = "loop"
                                     round_index += 1
