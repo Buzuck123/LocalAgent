@@ -205,7 +205,11 @@ def test_planner_review_accepts_and_checkpoints_stages(tmp_path, monkeypatch):
     agent._run_task(task["id"], core.TaskControl())
 
     saved_task = core.db.get_task(task["id"])
-    assert saved_task["status"] == "completed", saved_task
+    assert saved_task["status"] == "completed", (
+        f"Task error: {saved_task.get('error')}\\n"
+        f"Runtime commands: {runtime.commands}\\n"
+        f"Task: {saved_task}"
+    )
     assert saved_task["result"] == "Оба файла созданы и проверены."
     assert runtime.commands == tool_commands
 
