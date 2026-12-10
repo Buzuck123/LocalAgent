@@ -2613,7 +2613,7 @@ Do not include task_prompt, plan_update, or question in this first response. The
 - revise_plan means the current route is no longer suitable or the remaining plan needs restructuring. Return ONLY the remaining stages as short strings in plan_update.steps. Do not repeat completed work. Preserve the original user goal. The Python controller assigns ids and defaults; do not generate metadata. If no stage is completed yet, do not return a one-stage plan: choose continue/revise_stage for a single remaining action, or return at least two genuinely necessary stages.
 - When useful, split an oversized current stage into smaller stages. Reconsider all remaining work, not just the last action.
 - If revision_required asks for a stage-level change, choose revise_stage or revise_plan as instructed. If it explicitly requires a plan revision, choose revise_plan and make the new route meaningfully different from the unsuccessful one.
-- blocked means reasonable alternatives and a meaningfully revised route have been exhausted. Explain the obstacle and ask the user one specific question. The controller pauses the task in the `question` step state.
+- blocked means reasonable alternatives and a meaningfully revised route have been exhausted. Explain the obstacle and ask the user one specific question. The controller pauses the task with the current stage marked `blocked`.
 - Never claim an action occurred unless evidence shows it.
 """
 
