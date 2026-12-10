@@ -177,7 +177,13 @@ def send_message(cid: str, payload: MessageCreate):
             )
         # The file itself is loaded through load_file_for_model on the agent's
         # next turn; do not also attach a second copy to the same Ollama request.
-        task = agent.submit(cid, display_content, reasoning=payload.reasoning, project_id=payload.project_id)
+        if payload.project_id:
+            task = agent.submit(
+                cid, display_content, reasoning=payload.reasoning,
+                project_id=payload.project_id,
+            )
+        else:
+            task = agent.submit(cid, display_content, reasoning=payload.reasoning)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     return task
