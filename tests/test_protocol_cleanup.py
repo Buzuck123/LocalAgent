@@ -50,13 +50,11 @@ def test_stage_reviewer_receives_success_evidence_once_and_keeps_recent_errors(m
         {"role": "tool", "tool_name": "terminal", "content": json.dumps({"ok": False, "error": "missing file"})},
     ]
     core._review_step(
-        plan, step, "The latest attempt needs another check.", messages,
-        step_tool_evidence=[{"tool_name": "terminal", "result_summary": "verified"}],
-        planning_context={"recent_dialogue": [{"role": "user", "content": "duplicate"}], "steps": []},
+        plan, step, "The latest attempt needs another check.",
     )
     payload = captured["payload"]
     assert "recent_interaction" not in payload
-    assert "recent_dialogue" not in payload["planning_context"]
+    assert "planning_context" not in payload
     assert payload["executor_report"] == "The latest attempt needs another check."
     assert payload["current_stage"]["expected_result"] == "Result"
     assert "verified" not in json.dumps(payload, ensure_ascii=False)
@@ -266,7 +264,7 @@ def test_stage_reviewer_ignores_successful_plain_terminal_transcript_and_keeps_f
     core._review_step(
         {"goal": "Complete task", "steps": []},
         {"id": "step_1", "expected_result": "Done", "success_criteria": ["Done"]},
-        "Need another check.", messages,
+        "Need another check.",
     )
     payload = captured["payload"]
     serialized = json.dumps(payload, ensure_ascii=False)
