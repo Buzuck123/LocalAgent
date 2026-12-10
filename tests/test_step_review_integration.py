@@ -230,8 +230,10 @@ def test_resume_retries_pending_stage_review_without_rerunning_executor(tmp_path
                 return {"message": {"content": json.dumps({
                     "decision": "accept", "reason": "Результат этапа подтверждён"
                 }, ensure_ascii=False)}}
-            self.executor_calls += 1
-            return {"message": {"role": "assistant", "content": f"Отчёт Executor {self.executor_calls}"}}
+            if "PLANNER-EXECUTOR MODE: You are the Executor for one independent stage." in system:
+                self.executor_calls += 1
+                return {"message": {"role": "assistant", "content": f"Отчёт Executor {self.executor_calls}"}}
+            raise AssertionError(f"Unexpected model request in recovery test: {system[:1200]}")
 
     fake_client = FakeClient()
     monkeypatch.setattr(core, "client", fake_client)
