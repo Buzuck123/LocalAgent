@@ -861,7 +861,7 @@ Produce a concise, factual state summary in Russian. The exact original user req
 - explicit decisions and accepted/rejected approaches;
 - verified facts, file paths, identifiers, versions and important numeric values;
 - completed work and verification results;
-- skipped stages and why they were skipped;
+- rejected or blocked stages and why they were blocked;
 - current stage and remaining work;
 - errors, failed attempts and what must not be repeated blindly;
 - active terminal operation status, latest terminal output and any user question.
@@ -2610,7 +2610,7 @@ Do not include task_prompt, plan_update, or question in this first response. The
 - Evidence marked `task_level_before_planning` records real successful actions from before this plan existed. Use it to understand what has already been done and avoid repeating it, but do not treat it alone as proof that the current stage is complete; inspect the actual outputs and compare them with the current stage criteria.
 - continue_step means continue the same stage in the same Executor context; task_prompt contains only the additional clarification/instruction and is required.
 - revise_step means replace the current stage approach. Provide a revised task_prompt. The controller restores the Git checkpoint from before this stage and starts a fresh Executor context. Consider previous stage instructions and attempts supplied in planning_context; do not repeat a failed approach.
-- revise_plan means the current route is no longer suitable or the remaining plan needs restructuring. Return ONLY the remaining stages as short strings in plan_update.steps. Do not repeat completed work. Preserve the original user goal. The Python controller assigns ids and defaults; do not generate metadata. If no stage is completed or skipped yet, do not return a one-stage plan: choose continue_step/revise_step for a single remaining action, or return at least two genuinely necessary stages.
+- revise_plan means the current route is no longer suitable or the remaining plan needs restructuring. Return ONLY the remaining stages as short strings in plan_update.steps. Do not repeat completed work. Preserve the original user goal. The Python controller assigns ids and defaults; do not generate metadata. If no stage is completed yet, do not return a one-stage plan: choose continue/revise_stage for a single remaining action, or return at least two genuinely necessary stages.
 - When useful, split an oversized current stage into smaller stages. Reconsider all remaining work, not just the last action.
 - If revision_required asks for a stage-level change, choose revise_step or revise_plan as instructed. If it explicitly requires a plan revision, choose revise_plan and make the new route meaningfully different from the unsuccessful one.
 - question means reasonable alternatives and a meaningfully revised route have been exhausted. Explain the obstacle and ask the user one specific question. The controller pauses the task in the `question` step state.
@@ -3015,7 +3015,7 @@ def _parse_plan_json(content):
             "id": f"step_{index}",
             "description": item,
             "expected_result": item,
-                        "dependencies": [],
+            "dependencies": [],
         }
         for index, item in enumerate(cleaned, start=1)
     ]}
@@ -3807,7 +3807,7 @@ def _sync_plan_context(messages, plan):
     if current is None:
         instruction = (
             f"{PLAN_CONTEXT_MARKER}\n"
-            "Saved plan status: all stages are marked complete. Use recorded step verifications, confirmed results, "
+            "Saved plan status: all stages are marked complete. Use recorded Planner review reasons and confirmed results, "
             "and the latest relevant observations. Do not reread the full conversation history unless a specific fact is missing. "
             "Prepare the final response without claiming unsupported actions."
         )
@@ -5530,7 +5530,7 @@ class Agent:
                             "id": "simple_action",
                             "description": "Выполнить запрос пользователя и проверить непосредственный результат",
                             "expected_result": "Запрос выполнен либо дан точный ответ с подтверждением результата",
-                            "success_criteria": ["Инструментальный результат проверен, если для задачи требовался инструмент"],
+                            
                         }])
                     else:
                         set_activity("Составляю план задачи")
@@ -7078,7 +7078,7 @@ class Agent:
                                 for step in decision.get("plan_update", {}).get("steps", [])
                             ]
                             if old_remaining_for_revision and proposed_remaining == old_remaining_for_revision:
-                                active_step["status"] = "question"
+                                active_step["status"] = "blocked"
                                 plan["status"] = "paused"
                                 state["plan"] = plan
                                 state["phase"] = "paused"
@@ -7174,7 +7174,7 @@ class Agent:
                             continue
 
                         if choice == "question":
-                            active_step["status"] = "question"
+                            active_step["status"] = "blocked"
                             plan["status"] = "paused"
                             state["plan"] = plan
                             state["phase"] = "paused"
