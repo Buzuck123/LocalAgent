@@ -132,36 +132,21 @@ def test_plan_revision_preserves_completed_progress(tmp_path, monkeypatch):
                     "task_prompt": "Выполни текущий этап и оцени результат."
                 }, ensure_ascii=False)}}
             if core.STEP_REVIEW_SYSTEM_PROMPT in system:
+                last_user = str(messages[-1].get("content", "")) if messages else ""
+                if self.review_index == 2 and "plan_update" in last_user:
+                    return {"message": {"content": json.dumps({"plan_update": {"steps": [{
+                        "id": "step_3",
+                        "description": "Применить альтернативный подход",
+                        "expected_result": "Получен результат альтернативным способом",
+                        "dependencies": ["step_1"],
+                    }]}}, ensure_ascii=False)}}
                 self.review_index += 1
                 if self.review_index == 1:
-                    decision = {
-                        "decision": "complete_step",
-                        "reason": "Исходные выводы получены",
-                        "verification": "В результате записаны исходные выводы",
-                    }
+                    decision = {"decision": "accept", "reason": "Исходные выводы получены"}
                 elif self.review_index == 2:
-                    decision = {
-                        "decision": "revise_plan",
-                        "reason": "Первоначальный подход не подходит",
-                    }
-                elif self.review_index == 3:
-                    decision = {
-                        "plan_update": {"steps": [{
-                            "id": "step_3",
-                            "description": "Применить альтернативный подход",
-                            "expected_result": "Получен результат альтернативным способом",
-                            "completion_mode": "response",
-                            "success_criteria": ["Альтернативный результат проверен"],
-                            "dependencies": ["step_1"],
-                        }]},
-                    }
+                    decision = {"decision": "revise_plan", "reason": "Первоначальный подход не подходит"}
                 else:
-                    decision = {
-                        "decision": "complete_step",
-                        "reason": "Альтернативный результат подтверждён",
-                        "verification": "Получен и проверен альтернативный результат",
-                        "final_answer": "Задача завершена альтернативным способом.",
-                    }
+                    decision = {"decision": "accept", "reason": "Альтернативный результат подтверждён"}
                 return {"message": {"content": json.dumps(decision, ensure_ascii=False)}}
             self.execution_index += 1
             text = (
