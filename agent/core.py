@@ -3676,8 +3676,19 @@ def _review_step(
                 )
                 if not isinstance(followup_data, dict) or set(followup_data) != {followup_key}:
                     raise ValueError(f"Planner follow-up must contain exactly the required field {followup_key}")
+                # Re-parse the combined payload through the public Planner
+                # protocol. Internal normalized names (continue_step, revise_step,
+                # complete_step, question) are controller-only and must never be
+                # sent back through the model-facing parser.
+                public_decision = {
+                    "complete_step": "accept",
+                    "continue_step": "continue",
+                    "revise_step": "revise_stage",
+                    "revise_plan": "revise_plan",
+                    "question": "blocked",
+                }.get(decision.get("decision"))
                 combined = {
-                    "decision": decision["decision"],
+                    "decision": public_decision,
                     "reason": decision["reason"],
                     followup_key: followup_data[followup_key],
                 }
