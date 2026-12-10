@@ -4859,12 +4859,24 @@ class Agent:
         try:
             task = db.get_task(task_id)
             cp = {}
+            raw_checkpoint = task.get("checkpoint_json") if task else None
             try:
-                cp = json.loads(task.get("checkpoint_json") or "{}") if task else {}
-            except Exception:
+                cp = json.loads(raw_checkpoint) if raw_checkpoint else {}
+            except (TypeError, json.JSONDecodeError):
                 cp = {}
             if not isinstance(cp, dict):
                 cp = {}
+
+            # A task created by the current application has no checkpoint until
+            # its first worker starts. Initialize only that genuinely new state;
+            # never rewrite a present checkpoint with an unsupported version.
+            if not raw_checkpoint:
+                cp = {
+                    "version": 4,
+                    "round": 0,
+                    "phase": "loop",
+                    "messages": [],
+                }
 
             # Provider and model are pinned together for deterministic recovery.
             task_provider = str(cp.get("provider") or active_llm_provider).strip().lower()
