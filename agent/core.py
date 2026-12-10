@@ -4866,8 +4866,7 @@ class Agent:
             if not isinstance(cp, dict):
                 cp = {}
 
-            # Provider and model are a durable pair. Legacy checkpoints predate
-            # provider pinning; bind them to the currently selected backend once.
+            # Provider and model are pinned together for deterministic recovery.
             task_provider = str(cp.get("provider") or active_llm_provider).strip().lower()
             # The active provider client is the authoritative live instance.
             # Cached instances are only needed for tasks pinned to another provider.
@@ -4907,8 +4906,7 @@ class Agent:
 
             _CURRENT_MODEL_OVERRIDE.set(pinned)
             # Refresh the pinned task's runtime context on every start/resume.
-            # This also repairs legacy checkpoints that stored an architecture
-            # limit instead of the server-allocated context.
+            # Refresh the runtime allocation, which can change after model unload/reload.
             try:
                 profile = task_client.model_profile(pinned)
             except Exception:
@@ -4957,9 +4955,7 @@ class Agent:
         if not task:
             return
 
-        # All new and resumed tasks use one plan-driven action/observation loop.
-        # Old checkpoint mode values are informational only; the checkpoint's
-        # messages, pending calls, tool journal and saved plan remain authoritative.
+        # New and resumed tasks use the same plan-driven action/observation loop.
         cid = task["conversation_id"]
         # User attachments are copied into the conversation's private container;
         # no host directory is mounted into Podman.
@@ -5947,8 +5943,8 @@ class Agent:
                             tool_payload = {"ok": tool_ok, "result": result}
                             content = json.dumps(tool_payload, ensure_ascii=False)
 
-                        legacy_tool_ok = False
-                        legacy_failure_info = None
+                        tool_result_ok = False
+                        tool_failure_info = None
                         try:
                             parsed_tool_content = json.loads(content)
                             legacy_tool_ok = isinstance(parsed_tool_content, dict) and parsed_tool_content.get("ok") is True
