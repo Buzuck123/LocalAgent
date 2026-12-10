@@ -6706,6 +6706,16 @@ class Agent:
 
                     if active_step is not None and state.get("review_step_results", False):
                         step_evidence = state.get("step_tool_evidence", {}).get(active_step["id"], [])
+                        # A tool-free Executor reply is still a stage report. Ask
+                        # Planner to review it before reading or acting on a decision.
+                        decision = _review_step(
+                            plan, active_step, model_result, messages,
+                            step_evidence,
+                            reasoning=reasoning,
+                            planning_context=_planning_context_snapshot(plan, state, messages),
+                            task_id=task_id,
+                            planner_model=state.get("planner_model") or "bonsai2.5-27b",
+                        )
                         choice = decision["decision"]
                         state["last_step_decision"] = decision
 
