@@ -31,7 +31,7 @@ def test_normal_message_is_saved_and_routes_to_waiting_task(tmp_path, monkeypatc
         "clarification": {"question": "Какой вариант выбрать?", "answer": None, "resolved": False},
         "plan": {
             "status": "paused", "current_step_id": "step_1",
-            "steps": [{"id": "step_1", "description": "Выбрать вариант", "status": "question"}],
+            "steps": [{"id": "step_1", "description": "Выбрать вариант", "expected_result": "Выбран вариант", "status": "blocked"}],
         },
     }
     db.update_task(task["id"], status="paused", checkpoint_json=json.dumps(checkpoint))
