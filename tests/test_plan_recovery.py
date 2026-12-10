@@ -71,7 +71,7 @@ def test_resume_continues_from_saved_in_progress_step(tmp_path, monkeypatch):
         plan,
         "step_1",
         "completed",
-        verification="Проверено тестом: first.txt содержит FIRST",
+        reason="Проверено тестом: first.txt содержит FIRST",
     )
 
     assert plan["steps"][0]["status"] == "completed"
@@ -125,9 +125,9 @@ def test_resume_continues_from_saved_in_progress_step(tmp_path, monkeypatch):
                     "message": {
                         "role": "assistant",
                         "content": json.dumps({
-                            "decision": "complete_step",
+                            "decision": "accept",
                             "reason": "Второй файл создан и проверен.",
-                            "verification": "Проверено: second.txt содержит SECOND.",
+                            
                         }, ensure_ascii=False),
                     }
                 }
@@ -197,7 +197,7 @@ def test_resume_continues_from_saved_in_progress_step(tmp_path, monkeypatch):
     assert first_file.read_text(encoding="utf-8") == "FIRST"
     assert (project_root / "second.txt").read_text(encoding="utf-8") == "SECOND"
 
-    # План и задача завершены, подтверждения сохранены.
+    # План и задача завершены, причины принятия сохранены.
     assert recovered_task["status"] == "completed"
     assert recovered_task["result"] == "Второй файл создан и проверен."
     assert recovered_checkpoint["phase"] == "completed"
@@ -207,8 +207,8 @@ def test_resume_continues_from_saved_in_progress_step(tmp_path, monkeypatch):
         "completed",
     ]
     assert all(
-        isinstance(step.get("verification"), str)
-        and step["verification"].strip()
+        isinstance(step.get("review_reason"), str)
+        and step["review_reason"].strip()
         for step in recovered_plan["steps"]
     )
 
