@@ -7,7 +7,7 @@ def test_review_requires_plan_revision_after_retry_budget(monkeypatch):
     calls = []
     responses = [
         {
-            "decision": "continue_step",
+            "decision": "continue",
             "reason": "Нужно попробовать ещё раз",
             "task_prompt": "Повтори действие",
         },
@@ -20,7 +20,6 @@ def test_review_requires_plan_revision_after_retry_budget(monkeypatch):
                         "id": "alternative_step",
                         "description": "Использовать альтернативный способ",
                         "expected_result": "Результат получен",
-                        "success_criteria": ["Результат подтверждён инструментом"],
                         "dependencies": [],
                         "completion_mode": "tool",
                     }
@@ -33,7 +32,6 @@ def test_review_requires_plan_revision_after_retry_budget(monkeypatch):
                     "id": "alternative_step",
                     "description": "Использовать альтернативный способ",
                     "expected_result": "Результат получен",
-                    "success_criteria": ["Результат подтверждён инструментом"],
                     "dependencies": [],
                 }]
             }
@@ -52,7 +50,6 @@ def test_review_requires_plan_revision_after_retry_budget(monkeypatch):
                 "id": "step_1",
                 "description": "Исходный подход",
                 "expected_result": "Результат получен",
-                "success_criteria": ["Результат получен"],
                 "completion_mode": "tool",
             }
         ],
@@ -126,14 +123,12 @@ def test_agent_replans_after_four_unsuccessful_step_reviews(tmp_path, monkeypatc
             "id": "step_1",
             "description": "Первоначальный подход",
             "expected_result": "Результат получен",
-            "success_criteria": ["Результат действительно получен"],
             "completion_mode": "response",
         },
         {
             "id": "step_2",
             "description": "Проверить полученный результат",
             "expected_result": "Результат проверен",
-            "success_criteria": ["Результат действительно проверен"],
             "dependencies": ["step_1"],
             "completion_mode": "response",
         },
@@ -146,7 +141,6 @@ def test_agent_replans_after_four_unsuccessful_step_reviews(tmp_path, monkeypatc
                 "id": "step_alt_1",
                 "description": "Выполнить альтернативный подход",
                 "expected_result": "Результат получен альтернативным способом",
-                "success_criteria": ["Альтернативный результат получен"],
                 "dependencies": [],
                 "completion_mode": "response",
             },
@@ -154,7 +148,6 @@ def test_agent_replans_after_four_unsuccessful_step_reviews(tmp_path, monkeypatc
                 "id": "step_alt_2",
                 "description": "Проверить альтернативный результат",
                 "expected_result": "Альтернативный результат проверен",
-                "success_criteria": ["Проверка пройдена"],
                 "dependencies": ["step_alt_1"],
                 "completion_mode": "response",
             },
@@ -180,9 +173,8 @@ def test_agent_replans_after_four_unsuccessful_step_reviews(tmp_path, monkeypatc
                 payload = json.loads(messages[1]["content"])
                 if str(payload.get("current_plan_and_stage_statuses", {}).get("current_step_id", "")).startswith("adaptive_1_step_"):
                     return {"message": {"content": json.dumps({
-                        "decision": "complete_step",
+                        "decision": "accept",
                         "reason": "Альтернативный результат получен",
-                        "verification": "Альтернативный результат подтверждён",
                         "final_answer": "Задача завершена после перепланирования.",
                     }, ensure_ascii=False)}}
                 if payload.get("revision_required"):
@@ -263,7 +255,6 @@ def test_revised_plan_can_depend_on_preserved_completed_step():
                 "description": "Применить альтернативный подход",
                 "expected_result": "Получен альтернативный результат",
                 "completion_mode": "response",
-                "success_criteria": ["Альтернативный результат проверен"],
                 # step_1 is intentionally absent from plan_update: it is retained
                 # from the original plan because it was already completed.
                 "dependencies": ["step_1"],
@@ -310,14 +301,12 @@ def test_agent_replans_after_three_tool_errors(tmp_path, monkeypatch):
             "id": "step_1",
             "description": "Первоначальный подход",
             "expected_result": "Получен результат",
-            "success_criteria": ["Результат получен"],
             "completion_mode": "response",
         },
         {
             "id": "step_2",
             "description": "Проверить результат",
             "expected_result": "Результат проверен",
-            "success_criteria": ["Результат проверен"],
             "dependencies": ["step_1"],
             "completion_mode": "response",
         },
@@ -331,7 +320,6 @@ def test_agent_replans_after_three_tool_errors(tmp_path, monkeypatch):
                 "id": "step_alt_1",
                 "description": "Альтернативный подход",
                 "expected_result": "Получен альтернативный результат",
-                "success_criteria": ["Альтернативный результат получен"],
                 "dependencies": [],
                 "completion_mode": "response",
             },
@@ -339,7 +327,6 @@ def test_agent_replans_after_three_tool_errors(tmp_path, monkeypatch):
                 "id": "step_alt_2",
                 "description": "Проверить альтернативный результат",
                 "expected_result": "Альтернативный результат проверен",
-                "success_criteria": ["Проверка пройдена"],
                 "dependencies": ["step_alt_1"],
                 "completion_mode": "response",
             },
@@ -386,7 +373,6 @@ def test_agent_replans_after_three_tool_errors(tmp_path, monkeypatch):
                         "content": json.dumps({
                             "decision": "complete_step",
                             "reason": "Альтернативный результат получен",
-                            "verification": "Результат альтернативного подхода подтверждён",
                             "final_answer": "Задача завершена после смены подхода.",
                         }, ensure_ascii=False)
                     }}
