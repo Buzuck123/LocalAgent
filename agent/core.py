@@ -3210,9 +3210,7 @@ def _review_completed_steps_on_resume(
     for step in completed:
         decision = _review_step(
             plan, step, step.get("review_reason") or "",
-            messages or [], (step_tool_evidence or {}).get(step.get("id"), []),
             reasoning=reasoning,
-            planning_context=_planning_context_snapshot(plan),
             task_id=task_id,
             planner_model=planner_model,
         )
@@ -3372,60 +3370,32 @@ def _planning_context_snapshot(plan, state=None, messages=None):
 
 
 def _review_step(
-    plan, step, result_text, messages, step_tool_evidence=None,
-    max_attempts=3, reasoning=True, revision_required=None,
-    planning_context=None, task_id=None, planner_model="bonsai2.5-27b",
+    plan, step, executor_report, max_attempts=3, reasoning=True,
+    revision_required=None, task_id=None, planner_model="bonsai2.5-27b",
 ):
-    # Planner gets a compact management snapshot, never the Executor's raw
-    # transcript, tool-result summaries, or failure-by-failure conversation.
-    # The complete goal and current plan remain visible so it can redirect
-    # subsequent stages when a partial result is worth accepting.
-    source_context = planning_context if isinstance(planning_context, dict) else {}
-    # The full goal is sent once below. The planning snapshot repeats both the
-    # goal and every step, while the raw plan also contains large Executor
-    # context packages and task prompts. Duplicating those fields can consume
-    # the model's generation budget before it can return a review decision.
-    review_context = {
-        key: source_context[key]
-        for key in ("revision_count", "stage_revision_history")
-        if key in source_context
-    }
+    # The review contract is deliberately small: original goal, stage outline,
+    # current stage expectation, and the Executor's report. Executor transcripts,
+    # tool history, verification artifacts, and prior-stage reports stay controller-side.
     review_plan = {
-        key: plan[key]
-        for key in ("version", "status", "current_step_id")
-        if key in plan
-    }
-    review_plan["steps"] = [
-        {
-            key: item[key]
-            for key in ("id", "description", "expected_result", "dependencies", "status", "review_reason")
-            if key in item
-        }
-        for item in plan.get("steps", [])
-        if isinstance(item, dict)
-    ]
-    payload = {
-        "original_user_task": plan.get("goal"),
-        "current_plan_and_stage_statuses": review_plan,
-        "completed_stage_results": [
+        "steps": [
             {
-                "step_id": item.get("id"),
-                "description": item.get("description"),
-                "expected_result": item.get("expected_result"),
-                "status": item.get("status"),
-                "accepted_result": item.get("review_reason"),
+                key: item[key]
+                for key in ("id", "description", "expected_result", "dependencies", "status")
+                if key in item
             }
             for item in plan.get("steps", [])
-            if isinstance(item, dict) and item.get("status") == "completed"
-        ],
+            if isinstance(item, dict)
+        ]
+    }
+    payload = {
+        "original_user_task": plan.get("goal"),
+        "plan": review_plan,
         "current_stage": {
             "description": step.get("description"),
             "expected_result": step.get("expected_result"),
-            "executor_instruction": step.get("task_prompt"),
         },
-        "executor_report": str(result_text or ""),
+        "executor_report": str(executor_report or ""),
         "task_project_root": _task_project_root(task_id) if task_id else None,
-        "planning_context": review_context,
         "revision_required": revision_required,
     }
     planner_messages = [
@@ -6469,10 +6439,8 @@ class Agent:
                         state["phase"] = "stage_review_pending"
                         save_checkpoint(state)
                         decision = _review_step(
-                            plan, active_step, model_result, messages,
-                            step_evidence,
+                            plan, active_step, model_result,
                             reasoning=reasoning,
-                            planning_context=_planning_context_snapshot(plan, state, messages),
                             task_id=task_id,
                             planner_model=state.get("planner_model") or "bonsai2.5-27b",
                         )
@@ -6596,8 +6564,7 @@ class Agent:
                             # this stage, or replan if no viable stage-level route exists.
                             try:
                                 decision = _review_step(
-                                    plan, active_step, model_result, messages,
-                                    state.get("step_tool_evidence", {}).get(active_step["id"], []),
+                                    plan, active_step, model_result,
                                     reasoning=reasoning,
                                     revision_required=(
                                         f"Этап {active_step['id']} уже получил три продолжения без принятого результата. "
@@ -6628,8 +6595,7 @@ class Agent:
                             if revision_count > 3:
                                 try:
                                     decision = _review_step(
-                                        plan, active_step, model_result, messages,
-                                        state.get("step_tool_evidence", {}).get(active_step["id"], []),
+                                        plan, active_step, model_result,
                                         reasoning=reasoning,
                                         revision_required=(
                                             f"Для этапа {active_step['id']} уже использованы три пересмотра. "
@@ -6760,8 +6726,7 @@ class Agent:
                                 set_activity("Анализирую неудачу и пересматриваю план")
                                 try:
                                     decision = _review_step(
-                                        plan, active_step, model_result, messages,
-                                        state.get("step_tool_evidence", {}).get(active_step["id"], []),
+                                        plan, active_step, model_result,
                                         reasoning=reasoning,
                                         revision_required=(
                                             f"Этап {active_step['id']} не выполнен за 3 попытки. "
