@@ -6337,6 +6337,15 @@ class Agent:
                 state["messages"] = messages
                 resuming_stage_review = isinstance(state.get("pending_stage_review"), dict)
                 if resuming_stage_review:
+                    pending_review = state["pending_stage_review"]
+                    pending_step = current_step(plan)
+                    if (
+                        not pending_step
+                        or pending_review.get("step_id") != pending_step.get("id")
+                        or not isinstance(pending_review.get("report"), str)
+                        or not pending_review.get("report").strip()
+                    ):
+                        raise ValueError("Checkpoint stage-review receipt does not match the current stage")
                     # The Executor report is already durable in the checkpoint.
                     # Re-enter the review path directly; never ask Executor to repeat the stage.
                     assistant_message = {"role": "assistant", "content": str(state["pending_stage_review"].get("report") or "")}
