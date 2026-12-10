@@ -198,6 +198,9 @@ def test_resume_retries_pending_stage_review_without_rerunning_executor(tmp_path
     core.db.init_db()
     conversation = core.db.create_conversation("Stage review recovery")
     task = core.db.create_task(conversation["id"], "Выполни задачу в два этапа")
+    # Exercise the Planner-Executor path explicitly; this short test prompt may
+    # otherwise be classified as Direct and receive the synthetic simple_action stage.
+    monkeypatch.setattr(core, "classify_execution_mode", lambda *_args, **_kwargs: "planned")
 
     plan = {"steps": [
         {"id": "step_1", "description": "Первый этап", "expected_result": "Первый результат"},
