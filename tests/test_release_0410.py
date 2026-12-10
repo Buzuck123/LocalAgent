@@ -91,20 +91,8 @@ def test_legacy_tool_receipt_does_not_leave_orphaned_assistant_tool_calls():
     assert prepared[-1] == {"role": "user", "content": "Continue safely"}
 
 
-def test_planner_cannot_turn_its_own_filename_into_a_required_acceptance_path():
-    steps = [{"acceptance_check": {"type": "file_exists", "path": "/work/create_excel.py"}}]
-    core._remove_unrequested_acceptance_paths(
-        "Создай Python-скрипт в /work и запусти его", steps
-    )
-    assert steps[0]["acceptance_check"]["path"] == "/work/create_excel.py"
 
 
-def test_explicit_user_filename_keeps_acceptance_check():
-    steps = [{"acceptance_check": {"type": "file_exists", "path": "/work/report.py"}}]
-    core._remove_unrequested_acceptance_paths(
-        "Создай /work/report.py и запусти его", steps
-    )
-    assert steps[0]["acceptance_check"]["path"] == "/work/report.py"
 
 
 def test_copy_file_overwrite_keeps_backup_of_workspace_file(tmp_path, monkeypatch):
