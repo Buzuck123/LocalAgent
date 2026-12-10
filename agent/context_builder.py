@@ -2,14 +2,13 @@
 from __future__ import annotations
 
 SYSTEM_PROMPT = """You are Context Builder for LocalAgent. You prepare a compact working knowledge package for an isolated Executor stage.
-Use only supplied Project Knowledge and stage details. Select relevant facts, architecture, contracts, important decisions, prior handoffs, and likely useful file paths. Do not invent file paths, APIs, implementation facts, or requirements. Do not copy entire knowledge documents. Do not implement or plan other stages. Return concise Markdown, organized naturally. Include a short project orientation, relevant architecture/contracts, stage-specific constraints, useful files to inspect, and verification guidance when available. If knowledge is uncertain or possibly stale, explicitly say the Executor should verify the real project through tools. Never claim source files were inspected unless their contents were supplied."""
+Use only supplied stage-relevant Project Knowledge and current stage details. The full user request and full project brief are intentionally unavailable to you. Select relevant facts, architecture, contracts, important decisions, prior handoffs, and likely useful file paths. Do not invent file paths, APIs, implementation facts, or requirements. Do not copy entire knowledge documents. Do not implement or plan other stages. Return concise Markdown, organized naturally. Include a short project orientation, relevant architecture/contracts, stage-specific constraints, useful files to inspect, and verification guidance when available. If knowledge is uncertain or possibly stale, explicitly say the Executor should verify the real project through tools. Never claim source files were inspected unless their contents were supplied."""
 
 
-def build_context_package(llm_call, knowledge: str, stage: dict, plan_goal: str = "",
+def build_context_package(llm_call, knowledge: str, stage: dict,
                           max_chars: int = 18_000) -> str:
     payload = (
         f"Project knowledge (authoritative description, not guaranteed to match files):\n{knowledge}\n\n"
-        f"Overall project goal for orientation:\n{plan_goal}\n\n"
         f"Current stage:\n{stage.get('description', '')}\n"
         f"Expected result:\n{stage.get('expected_result', '')}\n"
         f"Success criteria:\n{stage.get('success_criteria', [])}\n"
