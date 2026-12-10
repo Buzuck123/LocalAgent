@@ -54,11 +54,13 @@ def test_stage_reviewer_receives_success_evidence_once_and_keeps_recent_errors(m
         step_tool_evidence=[{"tool_name": "terminal", "result_summary": "verified"}],
         planning_context={"recent_dialogue": [{"role": "user", "content": "duplicate"}], "steps": []},
     )
-    recent = captured["payload"]["recent_interaction"]
-    assert len(recent) == 1
-    assert recent[0]["role"] == "tool_error"
-    assert "missing file" in recent[0]["error"]
-    assert "recent_dialogue" not in captured["payload"]["planning_context"]
+    payload = captured["payload"]
+    assert "recent_interaction" not in payload
+    assert "recent_dialogue" not in payload["planning_context"]
+    assert payload["executor_report"] == "The latest attempt needs another check."
+    assert payload["current_stage"]["expected_result"] == "Result"
+    assert "verified" not in json.dumps(payload, ensure_ascii=False)
+    assert "missing file" not in json.dumps(payload, ensure_ascii=False)
 
 
 def test_pause_report_shows_question_and_explains_how_to_answer(monkeypatch):
@@ -267,12 +269,13 @@ def test_stage_reviewer_ignores_successful_plain_terminal_transcript_and_keeps_f
         {"id": "step_1", "expected_result": "Done", "success_criteria": ["Done"]},
         "Need another check.", messages,
     )
-    recent = captured["payload"]["recent_interaction"]
-    assert len(recent) == 1
-    assert recent[0]["role"] == "tool_error"
-    assert "traceback" in recent[0]["error"]
-    assert "generated output" not in recent[0]["error"]
-    assert "exit_code" not in json.dumps(recent, ensure_ascii=False)
+    payload = captured["payload"]
+    serialized = json.dumps(payload, ensure_ascii=False)
+    assert "recent_interaction" not in payload
+    assert "generated output" not in serialized
+    assert "traceback" not in serialized
+    assert "exit_code" not in serialized
+    assert payload["executor_report"] == "Need another check."
 
 
 def test_tool_result_retrieval_preserves_safe_json_fragments_without_false_redaction():
