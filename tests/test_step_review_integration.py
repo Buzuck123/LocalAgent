@@ -127,7 +127,7 @@ def test_plan_revision_preserves_completed_progress(tmp_path, monkeypatch):
             system = "\n".join(str(m.get("content", "")) for m in messages if isinstance(m, dict) and m.get("role") == "system")
             if "Create a concise execution plan" in system:
                 return {"message": {"content": json.dumps(initial_plan, ensure_ascii=False)}}
-            if "Prepare a concrete execution instruction" in system:
+            if core.STEP_TASK_PROMPT_SYSTEM in system:
                 return {"message": {"content": json.dumps({
                     "task_prompt": "Выполни текущий этап и оцени результат."
                 }, ensure_ascii=False)}}
