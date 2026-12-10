@@ -2607,13 +2607,13 @@ Do not include task_prompt, plan_update, or question in this first response. The
 - You may accept a stage when the Executor produced a useful, usable partial result even if it does not perfectly match every expectation. Explain the gap and update the next stage or remaining plan so the project moves forward from the actual state. Do not demand perfection when adapting the plan is more sensible.
 - Evaluate completion against the current stage only, not the whole project. Work performed for later stages does not by itself satisfy the current stage.
 - Judge the stage semantically from the Executor report and relevant project state. Do not use a formal machine acceptance_check or tool-history gate.
-- Evidence marked `task_level_before_planning` records real successful actions from before this plan existed. Use it to understand what has already been done and avoid repeating it, but do not treat it alone as proof that the current stage is complete; inspect the actual outputs and compare them with the current stage criteria.
-- continue_step means continue the same stage in the same Executor context; task_prompt contains only the additional clarification/instruction and is required.
-- revise_step means replace the current stage approach. Provide a revised task_prompt. The controller restores the Git checkpoint from before this stage and starts a fresh Executor context. Consider previous stage instructions and attempts supplied in planning_context; do not repeat a failed approach.
+- Evidence marked `task_level_before_planning` records real successful actions from before this plan existed. Use it to understand what has already been done and avoid repeating it, but do not treat it alone as proof that the current stage is complete; inspect the actual outputs and compare them with the current stage expectation.
+- continue means continue the same stage in the same Executor context; task_prompt contains only the additional clarification/instruction and is required.
+- revise_stage means replace the current stage approach. Provide a revised task_prompt. The controller restores the Git checkpoint from before this stage and starts a fresh Executor context. Consider previous stage instructions and attempts supplied in planning_context; do not repeat a failed approach.
 - revise_plan means the current route is no longer suitable or the remaining plan needs restructuring. Return ONLY the remaining stages as short strings in plan_update.steps. Do not repeat completed work. Preserve the original user goal. The Python controller assigns ids and defaults; do not generate metadata. If no stage is completed yet, do not return a one-stage plan: choose continue/revise_stage for a single remaining action, or return at least two genuinely necessary stages.
 - When useful, split an oversized current stage into smaller stages. Reconsider all remaining work, not just the last action.
-- If revision_required asks for a stage-level change, choose revise_step or revise_plan as instructed. If it explicitly requires a plan revision, choose revise_plan and make the new route meaningfully different from the unsuccessful one.
-- question means reasonable alternatives and a meaningfully revised route have been exhausted. Explain the obstacle and ask the user one specific question. The controller pauses the task in the `question` step state.
+- If revision_required asks for a stage-level change, choose revise_stage or revise_plan as instructed. If it explicitly requires a plan revision, choose revise_plan and make the new route meaningfully different from the unsuccessful one.
+- blocked means reasonable alternatives and a meaningfully revised route have been exhausted. Explain the obstacle and ask the user one specific question. The controller pauses the task in the `question` step state.
 - Never claim an action occurred unless evidence shows it.
 """
 
@@ -3126,7 +3126,7 @@ def _validate_revision_size_for_plan(plan, decision):
     # remaining stage, a single alternative action is a legitimate revision.
     if remaining_count >= 2 and len(steps) < 2:
         raise ValueError(
-            "A one-stage plan is not launched. Choose continue_step for one remaining action, "
+            "A one-stage plan is not launched. Choose continue for one remaining action, "
             "or provide at least two necessary stages."
         )
 
