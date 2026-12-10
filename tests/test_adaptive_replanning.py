@@ -48,7 +48,9 @@ def test_planner_revise_plan_uses_separate_followup(monkeypatch):
     )
     assert decision["decision"] == "revise_plan"
     assert len(decision["plan_update"]["steps"]) == 2
-    assert decision["plan_update"]["steps"][0]["id"] == "revised_step_1"\n    assert decision["plan_update"]["steps"][1]["id"] == "revised_step_2"\n    assert decision["plan_update"]["steps"][1]["dependencies"] == ["revised_step_1"]
+    assert decision["plan_update"]["steps"][0]["id"] == "revised_step_1"
+    assert decision["plan_update"]["steps"][1]["id"] == "revised_step_2"
+    assert decision["plan_update"]["steps"][1]["dependencies"] == ["revised_step_1"]
     assert len(calls) == 2
 
 
