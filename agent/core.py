@@ -4987,6 +4987,7 @@ class Agent:
             "model_context_confirmed": bool(selected_profile.get("runtime_context_confirmed", False)),
             "model_num_predict": selected_profile.get("num_predict"),
             "activity": "Подготовка задачи",
+            "prepare_step_prompts": True,
         }
         db.update_task(task["id"], checkpoint_json=json.dumps(initial_checkpoint, ensure_ascii=False))
         control = TaskControl()
@@ -5649,7 +5650,7 @@ class Agent:
             # instruction before the isolated Executor context is created.
             default_planned = checkpoint.get("execution_mode", "planned") != "simple"
             prepare_step_prompts = checkpoint.get(
-                "prepare_step_prompts", True
+                "prepare_step_prompts", False
             )
             fast_python_workflow = _is_bounded_python_script_workflow(task.get("user_message", ""))
             # A saved Planner plan must still be reviewed after recovery.
