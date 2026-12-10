@@ -210,201 +210,65 @@ def _model_visible_tool_content(tool_name: str, content: str) -> str:
 
 
 def _sanitize_messages_for_ollama(messages: list[dict], tool_definitions=None) -> list[dict]:
-    """Strip tool calls not allowed by the active call's catalog and controller-only fields."""
-    active_definitions = tool_definitions if isinstance(tool_definitions, list) else TOOL_DEFINITIONS
+    """Prepare current-protocol messages for the active provider."""
+    definitions = tool_definitions if isinstance(tool_definitions, list) else TOOL_DEFINITIONS
     schemas = {
-        item.get("function", {}).get("name"): item.get("function", {}).get("parameters", {})
-        for item in active_definitions
+        item["function"]["name"]: item["function"].get("parameters", {})
+        for item in definitions
         if isinstance(item, dict) and isinstance(item.get("function"), dict)
+        and isinstance(item["function"].get("name"), str)
     }
-    active_names = set(schemas)
     sanitized = []
+    internal_fields = {
+        "_event_id", "_localagent_internal", "operation_id", "process_id",
+        "pool", "process_pool", "shell_id", "cursor",
+    }
     for source in messages:
         if not isinstance(source, dict):
             continue
-        message = {
-            key: value for key, value in source.items()
-            if key not in {"_event_id", "_localagent_internal", "operation_id", "process_id", "pool", "process_pool", "shell_id", "cursor"}
-        }
-        role = message.get("role")
-        if role == "assistant" and isinstance(message.get("tool_calls"), list):
-            active_calls = []
+        message = {key: value for key, value in source.items() if key not in internal_fields}
+        if message.get("role") == "assistant" and isinstance(message.get("tool_calls"), list):
+            calls = []
             for raw_call in message["tool_calls"]:
                 if not isinstance(raw_call, dict):
                     continue
                 call = dict(raw_call)
                 function = dict(call.get("function") or {})
                 name = str(function.get("name") or "")
-                if name not in active_names:
+                if name not in schemas:
                     continue
-                raw_arguments = function.get("arguments", {})
-                if isinstance(raw_arguments, str):
+                arguments = function.get("arguments", {})
+                if isinstance(arguments, str):
                     try:
-                        raw_arguments = json.loads(raw_arguments)
+                        arguments = json.loads(arguments)
                     except json.JSONDecodeError:
                         continue
-                if isinstance(raw_arguments, dict):
-                    properties = schemas.get(name, {}).get("properties", {})
-                    function["arguments"] = {
-                        key: value for key, value in raw_arguments.items()
-                        if key in properties
-                    }
+                if not isinstance(arguments, dict):
+                    continue
+                properties = schemas[name].get("properties", {})
+                function["arguments"] = {
+                    key: value for key, value in arguments.items() if key in properties
+                }
                 call["function"] = function
-                active_calls.append(call)
-            if active_calls:
-                message["tool_calls"] = active_calls
+                calls.append(call)
+            if calls:
+                message["tool_calls"] = calls
             else:
                 message.pop("tool_calls", None)
-                if not message.get("content"):
-                    message["content"] = (
-                        "A previous action from an older checkpoint was recorded. "
-                        "Continue using the currently available tools."
-                    )
-        elif role == "tool":
+        elif message.get("role") == "tool":
             name = str(message.get("tool_name") or "")
-            content = message.get("content", "")
-            if isinstance(content, str):
-                try:
-                    payload = json.loads(content)
-                except json.JSONDecodeError:
-                    payload = None
-                if (
-                    isinstance(payload, dict)
-                    and isinstance(payload.get("result"), dict)
-                    and "_terminal_text" in payload["result"]
-                ):
-                    terminal_result = payload["result"]
-                    message["content"] = _terminal_receipt_text(
-                        terminal_result, payload.get("result_id")
-                    )
-                elif (
-                    isinstance(payload, dict)
-                    and isinstance(payload.get("result"), dict)
-                    and isinstance(payload.get("ok"), bool)
-                ):
-                    message["content"] = _model_visible_tool_content(name, content)
-                elif name in {"terminal_start", "terminal_poll", "terminal_input", "terminal_interrupt", "terminal_resize"}:
-                    message["content"] = "Legacy terminal control result omitted; continue with the current terminal interface."
-            if name not in active_names:
-                legacy_content = (
-                    "Earlier checkpoint result from a retired internal tool interface; the old tool call was not replayed:\n"
-                    + str(message.get("content") or "")
-                )
-                # A retired receipt cannot be correlated with the preceding
-                # assistant tool calls: it has no compatible tool name/call id.
-                # Never leave those calls attached to an assistant message when
-                # converting the receipt to assistant text, because providers
-                # reject an assistant(tool_calls) turn without matching tool
-                # results. Preserve the intent as text and require a fresh
-                # observation before the model decides whether to retry.
-                if (
-                    sanitized
-                    and sanitized[-1].get("role") == "assistant"
-                    and isinstance(sanitized[-1].get("tool_calls"), list)
-                ):
-                    previous = sanitized[-1]
-                    previous_calls = previous["tool_calls"]
-                    receipt_call_id = message.get("tool_call_id")
-                    matched_call_ids = {
-                        str(call.get("id"))
-                        for call in previous_calls
-                        if isinstance(call, dict)
-                        and receipt_call_id
-                        and str(call.get("id") or "") == str(receipt_call_id)
-                    }
-                    matched_intents = []
-                    for call in previous_calls:
-                        if not isinstance(call, dict) or str(call.get("id") or "") not in matched_call_ids:
-                            continue
-                        function = call.get("function")
-                        if not isinstance(function, dict):
-                            continue
-                        name = str(function.get("name") or "")
-                        if name not in active_names:
-                            continue
-                        arguments = function.get("arguments", {})
-                        if isinstance(arguments, str):
-                            try:
-                                arguments = json.loads(arguments)
-                            except json.JSONDecodeError:
-                                arguments = {}
-                        if isinstance(arguments, dict):
-                            matched_intents.append(
-                                f"{name}({json.dumps(arguments, ensure_ascii=False, default=str)})"
-                            )
-                    supported_calls = [
-                        call for call in previous_calls
-                        if isinstance(call, dict)
-                        and isinstance(call.get("function"), dict)
-                        and str(call["function"].get("name") or "") in active_names
-                        and str(call.get("id") or "") not in matched_call_ids
-                    ]
-                    previous["tool_calls"] = supported_calls
-                    previous_content = str(previous.get("content") or "").strip()
-                    if matched_intents:
-                        previous_content = "\n\n".join(
-                            part for part in (
-                                previous_content,
-                                "Supported intent from the old tool call (not replayed): "
-                                + "; ".join(matched_intents),
-                            ) if part
-                        )
-                    unresolved = (
-                        f"{len(previous_calls) - len(supported_calls)} retired tool request(s) "
-                        "were removed from this legacy turn. Their receipt is preserved below; "
-                        "inspect the current environment before deciding whether to retry."
-                    )
-                    receipt_text = "\n\n".join(
-                        part for part in (unresolved, legacy_content) if part
-                    )
-                    if supported_calls:
-                        # Keep only the calls whose receipts can still be matched.
-                        # Retired receipt evidence is attached as text, but active
-                        # calls remain pending for their corresponding tool replies.
-                        previous["content"] = "\n\n".join(
-                            part for part in (previous_content, receipt_text) if part
-                        )
-                    else:
-                        previous.pop("tool_calls", None)
-                        previous["content"] = "\n\n".join(
-                            part for part in (previous_content, receipt_text) if part
-                        )
-                    # Attach the unmatched legacy receipt to its originating assistant
-                    # turn; emitting a second assistant message would break protocol order.
-                    continue
-                message["role"] = "assistant"
-                message.pop("tool_name", None)
-                message.pop("tool_call_id", None)
-                message.pop("name", None)
-                message["content"] = legacy_content
-        # Multiple retired receipts can become adjacent assistant notes after
-        # migration. Merge them to keep a valid provider message sequence.
-        if (
-            message.get("role") == "assistant"
-            and sanitized
-            and sanitized[-1].get("role") == "assistant"
-            and "tool_calls" not in sanitized[-1]
-            and "tool_calls" not in message
-        ):
-            previous_content = str(sanitized[-1].get("content") or "").strip()
-            current_content = str(message.get("content") or "").strip()
-            sanitized[-1]["content"] = "\n\n".join(
-                part for part in (previous_content, current_content) if part
-            )
-            continue
+            if name not in schemas:
+                raise ValueError(f"Checkpoint message references unknown current tool: {name!r}")
+            message["content"] = _model_visible_tool_content(name, str(message.get("content") or ""))
         sanitized.append(message)
     return sanitized
 
 
+
 def _sanitize_tool_result_archive_for_model(archive, raw_archive=None):
-    """Migrate older raw archives to a model-safe view while retaining originals."""
+    """Build a provider-safe view of current tool receipts without migrating old formats."""
     safe_archive = {}
     raw_copy = dict(raw_archive) if isinstance(raw_archive, dict) else {}
-    active_names = {
-        item.get("function", {}).get("name")
-        for item in TOOL_DEFINITIONS
-        if isinstance(item, dict)
-    }
     for result_id, value in (archive.items() if isinstance(archive, dict) else []):
         raw_copy.setdefault(result_id, value)
         try:
@@ -416,23 +280,18 @@ def _sanitize_tool_result_archive_for_model(archive, raw_archive=None):
             safe_archive[result_id] = json.dumps(payload, ensure_ascii=False, default=str)
             continue
         tool_name = str(payload.get("tool_name") or "")
-        content = payload.get("content")
-        if isinstance(content, str):
-            payload["content"] = _model_visible_tool_content(tool_name, content)
-        if tool_name not in active_names:
-            payload["tool_name"] = "legacy_result"
+        if tool_name:
+            payload["content"] = _model_visible_tool_content(tool_name, str(payload.get("content") or ""))
         arguments = payload.get("arguments")
         if isinstance(arguments, dict):
-            if tool_name in {"terminal_start", "terminal_poll", "terminal_input", "terminal_interrupt", "terminal_resize"}:
-                payload["arguments"] = {}
-            else:
-                payload["arguments"] = {
-                    key: item for key, item in arguments.items()
-                    if key not in {"operation_id", "process_id", "pool", "session", "cursor", "next_cursor"}
-                    and not key.startswith("_")
-                }
+            payload["arguments"] = {
+                key: item for key, item in arguments.items()
+                if key not in {"operation_id", "process_id", "pool", "session", "cursor", "next_cursor"}
+                and not key.startswith("_")
+            }
         safe_archive[result_id] = json.dumps(payload, ensure_ascii=False, default=str)
     return safe_archive, raw_copy
+
 
 
 def _store_tool_result(archive, result):
