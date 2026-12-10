@@ -2146,15 +2146,7 @@ def _dispatch_tool_for_task(name, arguments, task_id, idempotency_key=None,
                     "interrupted": result.get("interrupted", False),
                 }
         else:
-            # Only pre-0.6.0 checkpoints can reach this private legacy path. Relative
-            # paths were host workspace paths; task-scoped /work paths used task_id.
-            path_values = [value for key, value in arguments.items()
-                           if key in {"path", "source", "destination"} or key.endswith("_path")]
-            uses_legacy_work_path = any(
-                isinstance(value, str) and (value in {"/work", "work"} or value.startswith(("/work/", "work/")))
-                for value in path_values
-            )
-            result = dispatch_tool(name, arguments, **({"task_id": task_id} if uses_legacy_work_path else {}))
+            result = dispatch_tool(name, arguments)
         _record_tool_debug_trace(task_id, "tool_result", {
             "name": name, "duration_seconds": round(time.monotonic() - started, 3), "result": result,
         })
