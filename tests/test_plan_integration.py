@@ -97,7 +97,6 @@ def test_planner_review_accepts_and_checkpoints_stages(tmp_path, monkeypatch):
                     
                 }
                 if self.review_requests == 2:
-                    decision["final_answer"] = "Оба файла созданы и проверены."
                 return self._message(json.dumps(decision, ensure_ascii=False))
 
             # FakeRuntime is the source of truth for which actions have run.
