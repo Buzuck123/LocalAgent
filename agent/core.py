@@ -3053,84 +3053,59 @@ def _diagnose_tool_failure(tool_name, arguments, error_text, state, *, file_snap
 
 
 def _parse_plan_json(content):
-    """Parse a lightweight text plan; retain JSON support for old checkpoints/tests.
-
-    Planning deliberately uses a plain list instead of a strict schema. Python
-    supplies stable ids and conservative defaults after parsing.
-    """
+    """Parse a plain-text plan while preserving nested bullets inside each stage."""
     if not isinstance(content, str) or not content.strip():
         raise ValueError("Планировщик не вернул текст")
     content = content.strip()
     if content.startswith("```"):
         lines = content.splitlines()
-        if lines and lines[0].startswith("```"):
-            lines = lines[1:]
-        if lines and lines[-1].strip() == "```":
-            lines = lines[:-1]
+        if lines and lines[0].startswith("```"): lines = lines[1:]
+        if lines and lines[-1].strip() == "```": lines = lines[:-1]
         content = "\n".join(lines).strip()
-
-    # Backward compatibility: older models/prompts may still return JSON.
-    start = content.find("{")
-    end = content.rfind("}")
+    start, end = content.find("{"), content.rfind("}")
     if start >= 0 and end >= start and len(content[:start].strip()) <= 120:
-        try:
-            data = json.loads(content[start:end + 1])
-        except json.JSONDecodeError:
-            data = None
-        if isinstance(data, dict) and isinstance(data.get("steps"), list):
-            return data
-        if content.lstrip().startswith("{"):
-            raise ValueError("Некорректный JSON плана")
-
-    parsed = []
-    current = None
-    bullet = re.compile(r"^\s*(?:(?:[-*•])|(?:\d+[.)、]))\s+(.+?)\s*$")
+        try: data = json.loads(content[start:end + 1])
+        except json.JSONDecodeError: data = None
+        if isinstance(data, dict) and isinstance(data.get("steps"), list): return data
+        if content.lstrip().startswith("{"): raise ValueError("Некорректный JSON плана")
+    marker = re.compile(r"^(\\s*)(?:(?:[-*•])|(?:\\d+[.)、]))\\s+(.+?)\\s*$")
+    parsed, current = [], None
     for raw_line in content.splitlines():
-        line = raw_line.strip()
-        if not line:
-            continue
-        match = bullet.match(raw_line)
+        if not raw_line.strip(): continue
+        match = marker.match(raw_line)
         if match:
-            if current:
-                parsed.append(current)
-            current = match.group(1).strip()
-        elif current and (raw_line[:1].isspace() or not re.match(r"^\s*[^:]{1,50}:\s*$", raw_line)):
-            # Treat wrapped lines as continuation of the preceding item.
-            current = f"{current} {line}"
-        elif not current and line.endswith(":"):
+            indent = len(match.group(1).expandtabs(4))
+            text = match.group(2).strip()
+            if current is None or indent == 0:
+                if current is not None: parsed.append(current)
+                current = {"title": text, "details": []}
+            else:
+                current["details"].append(text)
             continue
-        elif not current:
-            current = line
+        stripped = raw_line.strip()
+        if current is None:
+            if stripped.endswith(":"): continue
+            current = {"title": stripped, "details": []}
+        elif raw_line[:1].isspace(): current["details"].append(stripped)
         else:
             parsed.append(current)
-            current = line
-    if current:
-        parsed.append(current)
-
-    # Ignore trivial headings and deduplicate repeated list entries.
+            current = {"title": stripped, "details": []}
+    if current is not None: parsed.append(current)
     cleaned = []
     for item in parsed:
-        item = re.sub(r"\s+", " ", item).strip(" .;\t")
-        if not item or item.lower() in {"plan", "execution plan", "план", "план выполнения"}:
-            continue
-        if not cleaned or item.casefold() != cleaned[-1].casefold():
-            cleaned.append(item)
-    if not cleaned:
-        raise ValueError("Не удалось выделить этапы из текстового плана")
-    has_list_markers = any(bullet.match(line) for line in content.splitlines())
+        title = re.sub(r"\\s+", " ", item["title"]).strip(" .;\\t")
+        if not title or title.casefold() in {"plan", "execution plan", "план", "план выполнения"}: continue
+        details = []
+        for detail in item["details"]:
+            detail = re.sub(r"\\s+", " ", detail).strip(" .;\\t")
+            if detail and (not details or detail.casefold() != details[-1].casefold()): details.append(detail)
+        description = title + ("\\n" + "\\n".join(f"- {detail}" for detail in details) if details else "")
+        if not cleaned or description.casefold() != cleaned[-1].casefold(): cleaned.append(description)
+    if not cleaned: raise ValueError("Не удалось выделить этапы из текстового плана")
+    has_list_markers = any(marker.match(line) for line in content.splitlines())
     if not has_list_markers and len(cleaned) == 1 and len(cleaned[0]) < 20:
-        raise ValueError("Ожидался краткий нумерованный или маркированный список этапов")
-    return {"steps": [
-        {
-            "id": f"step_{index}",
-            "description": item,
-            "expected_result": item,
-            "dependencies": [],
-        }
-        for index, item in enumerate(cleaned, start=1)
-    ]}
-
-
+        raise ValueError("Ожидался краткий нумерованный или маркированный список")
+    return {"steps": [{"id": f"step_{i}", "description": item, "expected_result": item, "dependencies": []} for i, item in enumerate(cleaned, 1)]}
 
 def _parse_step_task_json(content):
     if not isinstance(content, str):
@@ -5641,52 +5616,8 @@ class Agent:
                             attachments=task.get("attachments", []),
                             model=checkpoint.get("planner_model") or "bonsai2.5-27b",
                         )
-                        if not plan.get("planner_fallback") and not task.get("project_id"):
-                            project_id = str(uuid.uuid4())
-                            project_name = _project_display_name(plan, task.get("user_message") or "")
-                            project_directory = _workspace_directory_name(
-                                project_name, project_id, fallback="project"
-                            )
-                            project_root = f"/host-workspace/projects/{project_directory}"
-                            db.create_project(
-                                name=project_name,
-                                root_path=str(Path(settings.workspace_path) / "work" / "projects" / project_directory),
-                                container_root=project_root, project_id=project_id,
-                            )
-                            db.assign_task_project(task_id, project_id)
-                            task["project_id"] = project_id
-                            # The first Planner plan initializes the persistent project knowledge.
-                            initial_docs = {
-                                "project_brief.md": (
-                                    "# Project Brief\\n\\n## Goal and Requirements\\n"
-                                    + str(task.get("user_message") or "").strip()
-                                    + "\\n\\n## Initial Plan\\n"
-                                    + "\\n".join(f"- {step.get('description', '')}: {step.get('expected_result', '')}"
-                                                for step in plan.get("steps", []))
-                                    + "\\n"
-                                ),
-                                "architecture.md": (
-                                    "# Architecture Map\\n\\nArchitecture will be refined from accepted implementation stages.\\n"
-                                ),
-                                "contracts.md": (
-                                    "# Implementation Contracts\\n\\nNo implementation contracts have been verified yet.\\n"
-                                ),
-                                "decisions.md": (
-                                    "# Important Decisions\\n\\nSignificant decisions will be recorded by the Planner after accepted stages.\\n"
-                                ),
-                            }
-                            project_knowledge.initialize(
-                                str(Path(settings.workspace_path) / "work" / "projects" / project_directory),
-                                initial_docs,
-                            )
-                            from .sandbox_manager import sandbox_manager
-                            import shlex
-                            mkdir_result = sandbox_manager.execute(
-                                cid, f"mkdir -p -- {shlex.quote(project_root)}", timeout=30, output_limit=1000
-                            )
-                            if mkdir_result.get("exit_code") != 0:
-                                raise RuntimeError(f"Unable to initialize Project Root {project_root}: {mkdir_result}")
-                            _git_task_checkpoint(cid, task_id, "Initialize Project Knowledge and first plan")
+                        # Only an explicitly selected Project owns a shared project root.
+                        # Otherwise _task_project_root() creates the standalone /tasks root.
                         if plan.get("planner_fallback"):
                             # A failed/one-stage plan is not launched as Plan.
                             # Keep the normal Direct placeholder for checkpoint compatibility.
@@ -5728,7 +5659,7 @@ class Agent:
             # generation keep that behavior for compatibility.
             default_planned = checkpoint.get("execution_mode", "planned") != "simple"
             prepare_step_prompts = checkpoint.get(
-                "prepare_step_prompts", False
+                "prepare_step_prompts", True
             )
             fast_python_workflow = _is_bounded_python_script_workflow(task.get("user_message", ""))
             # A saved Planner plan must still be reviewed after recovery.
@@ -6057,12 +5988,6 @@ class Agent:
                                 "expected_result": active_step["expected_result"],
                                 "dependencies": active_step.get("dependencies", []),
                                                 },
-                            "remaining_plan_for_orientation": [
-                                {"id": step["id"], "description": step["description"], "status": step["status"]}
-                                for step in plan["steps"]
-                                if step["status"] != "completed" and step["id"] != active_step["id"]
-                            ],
-                            "execution_guidance": "Keep current_step as the main focus, while allowing efficient overlapping work. Report any meaningful results beyond it for reconciliation.",
                         }
                         last_error = None
                         set_activity(f"Готовлю инструкции для этапа: {active_step['description']}")
@@ -6127,13 +6052,13 @@ class Agent:
                         )
                     if task.get("project_id"):
                         try:
-                            knowledge_text = project_knowledge.collect_context_sources(_task_project_root(task_id))
+                            knowledge_text = project_knowledge.collect_executor_context_sources(_task_knowledge_host_root(task_id))
                             active_stage_for_context["context_package"] = build_context_package(
                                 lambda prompt_messages, prompt_tools=None: _client_chat(
                                     prompt_messages, prompt_tools, reasoning=reasoning,
                                     model=state.get("planner_model") or "bonsai2.5-27b",
                                 ),
-                                knowledge_text, active_stage_for_context, plan.get("goal", ""),
+                                knowledge_text, active_stage_for_context,
                             )
                         except Exception as context_exc:
                             logger.warning("Context Package generation failed; Executor will receive stage-only context: %s", context_exc)
