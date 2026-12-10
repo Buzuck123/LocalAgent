@@ -94,9 +94,7 @@ def test_planner_review_accepts_and_checkpoints_stages(tmp_path, monkeypatch):
                 decision = {
                     "decision": "accept",
                     "reason": "Результат этапа подтверждён",
-                    
                 }
-                if self.review_requests == 2:
                 return self._message(json.dumps(decision, ensure_ascii=False))
 
             # FakeRuntime is the source of truth for which actions have run.
