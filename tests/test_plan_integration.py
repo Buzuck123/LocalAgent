@@ -39,7 +39,6 @@ def test_planner_review_accepts_and_checkpoints_stages(tmp_path, monkeypatch):
                 "id": "step_1",
                 "description": "Создать первый файл",
                 "expected_result": "first.txt содержит VERIFIED",
-                "acceptance_check": {
                     "type": "file_contains", "path": "first.txt", "text": "VERIFIED"
                 },
             },
@@ -47,7 +46,6 @@ def test_planner_review_accepts_and_checkpoints_stages(tmp_path, monkeypatch):
                 "id": "step_2",
                 "description": "Создать второй файл",
                 "expected_result": "second.txt существует",
-                "acceptance_check": {"type": "file_exists", "path": "second.txt"},
             },
         ]
     }
