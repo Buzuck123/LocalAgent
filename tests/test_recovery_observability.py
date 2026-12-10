@@ -33,10 +33,9 @@ def test_tool_activity_label_shows_safe_path_but_not_file_contents():
     assert "PRIVATE CONTENT MUST NOT APPEAR" not in label
 
 
-def test_execution_alias_uses_unified_runner(monkeypatch):
+def test_task_entry_point_uses_unified_runner(monkeypatch):
     agent = core.Agent()
     calls = []
     monkeypatch.setattr(agent, "_run_unified_task", lambda task_id, control: calls.append(task_id))
     agent._run_task("unified-task", core.TaskControl())
-    agent._run_autonomous_task("compat-task", core.TaskControl())
-    assert calls == ["unified-task", "compat-task"]
+    assert calls == ["unified-task"]
