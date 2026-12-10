@@ -67,6 +67,30 @@ def test_text_plan_is_normalized_without_acceptance_criteria():
     assert all("success_criteria" not in step for step in plan["steps"])
 
 
+def test_nested_plan_bullets_are_details_not_separate_stages():
+    response = """1. Исследование и подготовка
+   - Изучить требования и ограничения
+   - Подготовить окружение
+2. Разработка ядра
+   - Реализовать игровой цикл
+   - Добавить обработку ввода
+3. Игровая логика
+   - Добавить противников
+   - Реализовать волны
+4. Интерфейс
+   - Сделать HUD
+   - Добавить меню
+5. Проверка
+   - Запустить тесты
+   - Проверить сборку"""
+    parsed = core._parse_plan_json(response)
+    assert len(parsed["steps"]) == 5
+    assert "Изучить требования" in parsed["steps"][0]["description"]
+    assert "Подготовить окружение" in parsed["steps"][0]["description"]
+    assert "Реализовать игровой цикл" in parsed["steps"][1]["description"]
+    assert "Добавить противников" in parsed["steps"][2]["description"]
+    assert "Запустить тесты" in parsed["steps"][4]["description"]
+
 def test_plan_context_keeps_current_focus_without_rigid_stage_lock():
     plan = create_plan("Подготовить проект", [
         {"id": "stage_1", "description": "Создать структуру", "expected_result": "Каталоги созданы"},
