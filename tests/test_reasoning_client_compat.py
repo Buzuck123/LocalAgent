@@ -29,3 +29,13 @@ def test_client_with_reasoning_parameter_receives_selected_mode(monkeypatch):
     core._client_chat([{"role": "user", "content": "test"}], None, reasoning=False)
 
     assert calls == [False]
+
+
+def test_executor_reasoning_fallback_only_for_empty_length_completion():
+    from agent.core import _assistant_response_has_usable_output
+
+    assert not _assistant_response_has_usable_output({"content": "", "thinking": "long reasoning"})
+    assert _assistant_response_has_usable_output({
+        "content": "", "tool_calls": [{"id": "call_1"}]
+    })
+    assert _assistant_response_has_usable_output({"content": "report"})
