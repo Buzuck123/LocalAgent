@@ -366,7 +366,8 @@ class LlamaCppClient:
         return safe
 
     def chat(self, messages: list[dict], tools: list[dict] | None = None,
-             reasoning: bool = True, model: str | None = None) -> dict:
+             reasoning: bool = True, model: str | None = None,
+             parent_request_id: str | None = None) -> dict:
         # Keep the same serialized request semantics as OllamaClient. In
         # particular, cancel_generation closes the active HTTP response.
         with self._request_lock:
@@ -411,7 +412,10 @@ class LlamaCppClient:
             if not reasoning:
                 payload["reasoning_effort"] = "none"
 
+            request_id = uuid.uuid4().hex
             db.record_debug_trace(task_id, "llm_request", {
+                "request_id": request_id,
+                "parent_request_id": parent_request_id,
                 "model": selected,
                 "reasoning_requested": bool(reasoning),
                 "model_profile": self.model_profile(selected),
@@ -426,7 +430,6 @@ class LlamaCppClient:
                 "provider": "llama_cpp",
             })
             started = time.monotonic()
-            request_id = uuid.uuid4().hex
             req = Request(self._url("/chat/completions"), data=json.dumps(payload).encode("utf-8"),
                           headers={"Content-Type": "application/json", "Accept": "text/event-stream"})
             message = {"role": "assistant", "content": ""}
@@ -442,7 +445,7 @@ class LlamaCppClient:
                 "context_used_tokens": estimated_prompt_tokens, "num_ctx": int(context_limit),
                 "num_predict": max_output_tokens,
                 "model": selected, "started_at": time.time(),
-                "request_id": request_id,
+                "request_id": request_id, "parent_request_id": parent_request_id,
             }
             try:
                 response = self.opener.open(req, timeout=settings.llama_cpp_timeout)
@@ -531,6 +534,7 @@ class LlamaCppClient:
                 prompt_tokens = int(usage.get("prompt_tokens") or estimated_prompt_tokens)
                 self.last_generation_stats = {
                     "active": False, "model": selected, "request_id": request_id,
+                    "parent_request_id": parent_request_id,
                     "eval_count": completion_tokens, "prompt_eval_count": prompt_tokens,
                     "tokens_per_second": round(completion_tokens / elapsed, 2) if completion_tokens else None,
                     "elapsed_seconds": round(elapsed, 2), "usage": usage,
@@ -549,6 +553,8 @@ class LlamaCppClient:
                     "finish_reason": finish_reason,
                 }
                 db.record_debug_trace(task_id, "llm_response", {
+                    "request_id": request_id,
+                    "parent_request_id": parent_request_id,
                     "model": selected, "message": message,
                     "usage": usage, "finish_reason": finish_reason, "provider": "llama_cpp",
                 })
@@ -558,20 +564,40 @@ class LlamaCppClient:
                     "debug_llm_thinking", getattr(settings, "debug_llm_thinking", False)
                 ):
                     db.record_debug_trace(task_id, "llm_thinking", {
+                        "request_id": request_id,
+                        "parent_request_id": parent_request_id,
                         "model": selected, "thinking": message["thinking"], "provider": "llama_cpp",
                     }, thinking=True)
                 return result
             except HTTPError as exc:
                 detail = exc.read().decode("utf-8", errors="replace")[:2000]
-                self.last_generation_stats = {"active": False, "error": detail, "model": selected}
+                self.last_generation_stats = {"active": False, "error": detail, "model": selected,
+                                               "request_id": request_id, "parent_request_id": parent_request_id}
+                db.record_debug_trace(task_id, "llm_error", {
+                    "request_id": request_id, "parent_request_id": parent_request_id,
+                    "model": selected, "error_type": type(exc).__name__,
+                    "error": detail, "provider": "llama_cpp",
+                })
                 raise RuntimeError(f"llama.cpp HTTP {exc.code}: {detail}") from exc
             except (URLError, TimeoutError, OSError) as exc:
-                self.last_generation_stats = {"active": False, "error": str(exc), "model": selected}
+                self.last_generation_stats = {"active": False, "error": str(exc), "model": selected,
+                                               "request_id": request_id, "parent_request_id": parent_request_id}
+                db.record_debug_trace(task_id, "llm_error", {
+                    "request_id": request_id, "parent_request_id": parent_request_id,
+                    "model": selected, "error_type": type(exc).__name__,
+                    "error": str(exc)[:2000], "provider": "llama_cpp",
+                })
                 if response is not None:
                     self._recovery_required = True
                 raise RuntimeError(f"llama.cpp request failed: {exc}") from exc
             except Exception as exc:
-                self.last_generation_stats = {"active": False, "error": str(exc)[:2000], "model": selected}
+                self.last_generation_stats = {"active": False, "error": str(exc)[:2000], "model": selected,
+                                               "request_id": request_id, "parent_request_id": parent_request_id}
+                db.record_debug_trace(task_id, "llm_error", {
+                    "request_id": request_id, "parent_request_id": parent_request_id,
+                    "model": selected, "error_type": type(exc).__name__,
+                    "error": str(exc)[:2000], "provider": "llama_cpp",
+                })
                 if response is not None and not isinstance(exc, HTTPError):
                     self._recovery_required = True
                 raise
