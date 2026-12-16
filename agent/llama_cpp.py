@@ -406,6 +406,10 @@ class LlamaCppClient:
             if tools:
                 payload["tools"] = tools
                 payload["tool_choice"] = "auto"
+            # Preserve the Router's configured reasoning effort for normal calls.
+            # A per-request "none" override is used only for explicit fallback calls.
+            if not reasoning:
+                payload["reasoning_effort"] = "none"
 
             db.record_debug_trace(task_id, "llm_request", {
                 "model": selected,
@@ -413,6 +417,7 @@ class LlamaCppClient:
                 "model_profile": self.model_profile(selected),
                 "generation_parameters": {
                     "stream": True, "max_tokens": max_output_tokens,
+                    "reasoning_effort": "none" if not reasoning else "router_default",
                     "request_options_sent": True,
                 },
                 "messages": self._trace_safe_messages(model_messages),
