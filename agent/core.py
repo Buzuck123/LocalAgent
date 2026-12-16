@@ -2217,9 +2217,9 @@ def _executor_chat_with_reasoning_fallback(messages, tools=None, *, reasoning=Tr
     """
     response = _client_chat(messages, tools, reasoning=reasoning, model=model)
     message = response.get("message", {}) if isinstance(response, dict) else {}
+    stats = getattr(_task_client(), "last_generation_stats", {}) or {}
     finish_reason = response.get("finish_reason") if isinstance(response, dict) else None
     if finish_reason is None:
-        stats = getattr(_task_client(), "last_generation_stats", {}) or {}
         finish_reason = stats.get("finish_reason")
 
     if _executor_needs_reasoning_fallback(response, message, reasoning, stats):
