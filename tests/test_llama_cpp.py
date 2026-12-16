@@ -98,7 +98,11 @@ def test_streaming_openai_tool_call_is_normalized(monkeypatch):
     opener = FakeOpener(response)
     client = LlamaCppClient()
     client.opener = opener
-    monkeypatch.setattr(client, "_current_task_id", lambda: None, raising=False)
+    monkeypatch.setattr("agent.llama_cpp._current_task_id", lambda: "task-1")
+    trace_events = []
+    monkeypatch.setattr("agent.llama_cpp.db.record_debug_trace",
+                        lambda task_id, event_type, payload, **kwargs: trace_events.append(
+                            (event_type, dict(payload))) or "trace-event")
 
     result = client.chat([{"role": "user", "content": "show cwd"}], tools=[{
         "type": "function",
@@ -119,6 +123,11 @@ def test_streaming_openai_tool_call_is_normalized(monkeypatch):
     assert sent_payload["max_tokens"] == 32768
     assert client.last_generation_stats["num_predict"] == 32768
     assert client.last_generation_stats["current_prompt_tokens"] == 120
+    request_event = next(payload for event, payload in trace_events if event == "llm_request")
+    response_event = next(payload for event, payload in trace_events if event == "llm_response")
+    assert request_event["request_id"] == response_event["request_id"]
+    assert request_event["request_id"] == client.last_generation_stats["request_id"]
+    assert request_event["parent_request_id"] is None
 
 
 
