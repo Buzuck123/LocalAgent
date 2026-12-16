@@ -148,6 +148,17 @@ def _assistant_response_has_usable_output(message: Any) -> bool:
     return isinstance(tool_calls, list) and bool(tool_calls)
 
 
+def _executor_needs_reasoning_fallback(response, assistant_message, reasoning, generation_stats=None) -> bool:
+    """Retry only a reasoning-enabled, length-truncated response with no output."""
+    if not reasoning or _assistant_response_has_usable_output(assistant_message):
+        return False
+    stats = generation_stats if isinstance(generation_stats, dict) else {}
+    finish_reason = (
+        response.get("finish_reason") if isinstance(response, dict) else None
+    ) or stats.get("finish_reason")
+    return str(finish_reason or "").lower() == "length"
+
+
 def _normalize_terminal_text(value) -> str:
     """Normalize PTY line endings without adding shell/controller formatting."""
     return str(value or "").replace("\r\n", "\n")
@@ -2211,7 +2222,7 @@ def _executor_chat_with_reasoning_fallback(messages, tools=None, *, reasoning=Tr
         stats = getattr(_task_client(), "last_generation_stats", {}) or {}
         finish_reason = stats.get("finish_reason")
 
-    if reasoning and finish_reason == "length" and not _assistant_response_has_usable_output(message):
+    if _executor_needs_reasoning_fallback(response, message, reasoning, stats):
         stats = getattr(_task_client(), "last_generation_stats", {}) or {}
         fallback_info = {
             "model": (response.get("model") if isinstance(response, dict) else None) or model,
