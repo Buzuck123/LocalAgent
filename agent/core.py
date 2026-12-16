@@ -2237,7 +2237,6 @@ def _executor_chat_with_reasoning_fallback(messages, tools=None, *, reasoning=Tr
         stats = getattr(_task_client(), "last_generation_stats", {}) or {}
         parent_request_id = stats.get("request_id")
         fallback_info = {
-            "request_id": None,
             "parent_request_id": parent_request_id,
             "model": (response.get("model") if isinstance(response, dict) else None) or model,
             "finish_reason": finish_reason,
