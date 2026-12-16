@@ -368,3 +368,70 @@ def test_qwen_standalone_audio_is_not_attached(tmp_path):
     }], "qwen3.5:9b")
     assert not any(part.get("type") == "input_audio" for part in result[0]["content"])
     assert any("не поддерживает анализ аудио" in part.get("text", "") for part in result[0]["content"])
+
+
+def test_reasoning_false_sends_per_request_none_override(monkeypatch):
+    class FakeResponse:
+        def __iter__(self):
+            chunk = {"choices": [{"delta": {"content": "Done"}, "finish_reason": "stop"}]}
+            return iter([
+                ("data: " + json.dumps(chunk) + "\\n\\n").encode(),
+                b"data: [DONE]\\n\\n",
+            ])
+
+        def close(self):
+            pass
+
+    class FakeOpener:
+        def __init__(self):
+            self.payload = None
+
+        def open(self, request, timeout=None):
+            self.payload = json.loads(request.data.decode("utf-8"))
+            return FakeResponse()
+
+    client = LlamaCppClient()
+    opener = FakeOpener()
+    client.opener = opener
+
+    result = client.chat(
+        [{"role": "user", "content": "continue"}],
+        reasoning=False,
+        model="bonsai2.5-27b",
+    )
+
+    assert result["message"]["content"] == "Done"
+    assert opener.payload["reasoning_effort"] == "none"
+
+
+def test_reasoning_true_leaves_router_reasoning_effort_unchanged(monkeypatch):
+    class FakeResponse:
+        def __iter__(self):
+            chunk = {"choices": [{"delta": {"content": "Done"}, "finish_reason": "stop"}]}
+            return iter([
+                ("data: " + json.dumps(chunk) + "\\n\\n").encode(),
+                b"data: [DONE]\\n\\n",
+            ])
+
+        def close(self):
+            pass
+
+    class FakeOpener:
+        def __init__(self):
+            self.payload = None
+
+        def open(self, request, timeout=None):
+            self.payload = json.loads(request.data.decode("utf-8"))
+            return FakeResponse()
+
+    client = LlamaCppClient()
+    opener = FakeOpener()
+    client.opener = opener
+
+    client.chat(
+        [{"role": "user", "content": "continue"}],
+        reasoning=True,
+        model="bonsai2.5-27b",
+    )
+
+    assert "reasoning_effort" not in opener.payload
