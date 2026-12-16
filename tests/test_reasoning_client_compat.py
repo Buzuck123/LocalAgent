@@ -32,10 +32,17 @@ def test_client_with_reasoning_parameter_receives_selected_mode(monkeypatch):
 
 
 def test_executor_reasoning_fallback_only_for_empty_length_completion():
-    from agent.core import _assistant_response_has_usable_output
+    from agent.core import _executor_needs_reasoning_fallback
 
-    assert not _assistant_response_has_usable_output({"content": "", "thinking": "long reasoning"})
-    assert _assistant_response_has_usable_output({
-        "content": "", "tool_calls": [{"id": "call_1"}]
-    })
-    assert _assistant_response_has_usable_output({"content": "report"})
+    assert _executor_needs_reasoning_fallback(
+        {"finish_reason": "length"}, {"content": "", "thinking": "long reasoning"}, True, {}
+    ) is True
+    assert _executor_needs_reasoning_fallback(
+        {"finish_reason": "length"}, {"content": "", "tool_calls": [{"id": "call_1"}]}, True, {}
+    ) is False
+    assert _executor_needs_reasoning_fallback(
+        {"finish_reason": "stop"}, {"content": ""}, True, {"finish_reason": "length"}
+    ) is False
+    assert _executor_needs_reasoning_fallback(
+        {"finish_reason": "length"}, {"content": ""}, False, {}
+    ) is False
