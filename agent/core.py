@@ -2170,7 +2170,8 @@ def _dispatch_tool_for_task(name, arguments, task_id, idempotency_key=None,
         raise
 
 
-def _client_chat(messages, tools=None, reasoning=True, model=None, target_client=None):
+def _client_chat(messages, tools=None, reasoning=True, model=None, target_client=None,
+                 parent_request_id=None):
     """Call the configured client, retaining compatibility with older adapters.
 
     Providers that support per-request reasoning control receive the flag.
@@ -2196,6 +2197,16 @@ def _client_chat(messages, tools=None, reasoning=True, model=None, target_client
         supports_model = True
     kwargs = {}
     if supports_reasoning: kwargs["reasoning"] = reasoning
+    try:
+        params = inspect.signature(chat_method).parameters.values()
+        supports_parent_request_id = any(
+            x.name == "parent_request_id" or x.kind == inspect.Parameter.VAR_KEYWORD
+            for x in params
+        )
+    except (TypeError, ValueError):
+        supports_parent_request_id = False
+    if supports_parent_request_id and parent_request_id:
+        kwargs["parent_request_id"] = parent_request_id
     model_override = model or _CURRENT_MODEL_OVERRIDE.get()
     if supports_model and model_override: kwargs["model"] = model_override
     response = chat_method(messages, tools, **kwargs)
@@ -2224,7 +2235,10 @@ def _executor_chat_with_reasoning_fallback(messages, tools=None, *, reasoning=Tr
 
     if _executor_needs_reasoning_fallback(response, message, reasoning, stats):
         stats = getattr(_task_client(), "last_generation_stats", {}) or {}
+        parent_request_id = stats.get("request_id")
         fallback_info = {
+            "request_id": None,
+            "parent_request_id": parent_request_id,
             "model": (response.get("model") if isinstance(response, dict) else None) or model,
             "finish_reason": finish_reason,
             "eval_count": response.get("eval_count") if isinstance(response, dict) else stats.get("eval_count"),
@@ -2237,7 +2251,10 @@ def _executor_chat_with_reasoning_fallback(messages, tools=None, *, reasoning=Tr
             db.record_debug_trace(_CURRENT_MODEL_TASK_ID.get(), "executor_reasoning_fallback", fallback_info)
         except Exception:
             logger.debug("Could not record Executor reasoning fallback trace", exc_info=True)
-        return _client_chat(messages, tools, reasoning=False, model=model)
+        return _client_chat(
+            messages, tools, reasoning=False, model=model,
+            parent_request_id=parent_request_id,
+        )
 
     return response
 
