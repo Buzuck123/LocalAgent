@@ -2160,11 +2160,11 @@ def _dispatch_tool_for_task(name, arguments, task_id, idempotency_key=None,
 
 
 def _client_chat(messages, tools=None, reasoning=True, model=None, target_client=None):
-    """Call the configured client, retaining compatibility with older test/client adapters.
+    """Call the configured client, retaining compatibility with older adapters.
 
-    The production OllamaClient accepts ``reasoning``. Older fake clients and
-    third-party adapters may expose only ``chat(messages, tools=None)``; for
-    those, omit the optional keyword instead of failing the whole task.
+    Providers that support per-request reasoning control receive the flag.
+    Older fake clients and third-party adapters may expose only
+    ``chat(messages, tools=None)``; omit the optional keyword for those.
     """
     chat_method = (target_client or _task_client()).chat
     try:
