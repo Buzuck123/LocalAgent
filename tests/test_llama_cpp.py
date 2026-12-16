@@ -375,8 +375,8 @@ def test_reasoning_false_sends_per_request_none_override(monkeypatch):
         def __iter__(self):
             chunk = {"choices": [{"delta": {"content": "Done"}, "finish_reason": "stop"}]}
             return iter([
-                ("data: " + json.dumps(chunk) + "\\n\\n").encode(),
-                b"data: [DONE]\\n\\n",
+                ("data: " + json.dumps(chunk) + "\n\n").encode(),
+                b"data: [DONE]\n\n",
             ])
 
         def close(self):
@@ -409,8 +409,8 @@ def test_reasoning_true_leaves_router_reasoning_effort_unchanged(monkeypatch):
         def __iter__(self):
             chunk = {"choices": [{"delta": {"content": "Done"}, "finish_reason": "stop"}]}
             return iter([
-                ("data: " + json.dumps(chunk) + "\\n\\n").encode(),
-                b"data: [DONE]\\n\\n",
+                ("data: " + json.dumps(chunk) + "\n\n").encode(),
+                b"data: [DONE]\n\n",
             ])
 
         def close(self):
