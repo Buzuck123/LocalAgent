@@ -2197,6 +2197,40 @@ def _client_chat(messages, tools=None, reasoning=True, model=None, target_client
     return response
 
 
+def _executor_chat_with_reasoning_fallback(messages, tools=None, *, reasoning=True, model=None):
+    """Retry an empty Executor generation once with model reasoning disabled.
+
+    Only a completed length-limited response with neither text nor tool calls is
+    eligible. No tool has run at this point, so replaying the same checkpointed
+    request cannot duplicate an action.
+    """
+    response = _client_chat(messages, tools, reasoning=reasoning, model=model)
+    message = response.get("message", {}) if isinstance(response, dict) else {}
+    finish_reason = response.get("finish_reason") if isinstance(response, dict) else None
+    if finish_reason is None:
+        stats = getattr(_task_client(), "last_generation_stats", {}) or {}
+        finish_reason = stats.get("finish_reason")
+
+    if reasoning and finish_reason == "length" and not _assistant_response_has_usable_output(message):
+        stats = getattr(_task_client(), "last_generation_stats", {}) or {}
+        fallback_info = {
+            "model": (response.get("model") if isinstance(response, dict) else None) or model,
+            "finish_reason": finish_reason,
+            "eval_count": response.get("eval_count") if isinstance(response, dict) else stats.get("eval_count"),
+            "elapsed_seconds": stats.get("elapsed_seconds"),
+            "thinking_chars": len(str(message.get("thinking") or "")) if isinstance(message, dict) else 0,
+            "request_id": stats.get("request_id"),
+            "reasoning_fallback": "none",
+        }
+        try:
+            db.record_debug_trace(_CURRENT_MODEL_TASK_ID.get(), "executor_reasoning_fallback", fallback_info)
+        except Exception:
+            logger.debug("Could not record Executor reasoning fallback trace", exc_info=True)
+        return _client_chat(messages, tools, reasoning=False, model=model)
+
+    return response
+
+
 ASK_MODEL_NAME = getattr(settings, "llama_cpp_aux_model", "gemma4-12b")
 
 
@@ -6340,7 +6374,7 @@ class Agent:
                     response = {"message": assistant_message}
                 else:
                     try:
-                        response = _client_chat(
+                        response = _executor_chat_with_reasoning_fallback(
                             _messages_with_tool_scope(messages, current_tools),
                             current_tools,
                             reasoning=reasoning,
