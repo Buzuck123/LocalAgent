@@ -527,13 +527,14 @@ def tools_for_task(goal: str, step_description: str = "", *, project_context_ena
 
 
 def _run_internal_tool(name, args, result_archive, tool_definitions=None,
-                      context_messages=None, context_limit=None, model=None):
+                      context_messages=None, context_limit=None, model=None, response_reserve_tokens=None):
     definitions = TOOL_DEFINITIONS if tool_definitions is None else tool_definitions
     validate_tool_call(name, args, definitions)
     if name != "get_tool_result":
         return None
     available_chars = _remaining_context_char_budget(
         context_messages or [], context_limit, model, target_ratio=0.80,
+        response_reserve_tokens=response_reserve_tokens,
     )
     try:
         requested = max(1, int(args.get("length", 1_000_000)))
@@ -542,7 +543,7 @@ def _run_internal_tool(name, args, result_archive, tool_definitions=None,
     length = min(requested, max(1, available_chars))
     return retrieve_tool_result_fragment(result_archive, args.get("result_id"), args.get("start", 0), length)
 
-def _remaining_context_char_budget(messages, context_limit, model=None, *, target_ratio=0.80):
+def _remaining_context_char_budget(messages, context_limit, model=None, *, target_ratio=0.80, response_reserve_tokens=None):
     """Estimate safe room for an additional result, including tool schemas."""
     try:
         limit = max(1, int(context_limit or settings.ollama_context_fallback))
@@ -550,8 +551,12 @@ def _remaining_context_char_budget(messages, context_limit, model=None, *, targe
         limit = int(settings.ollama_context_fallback)
     schema = {"role": "system", "content": json.dumps(TOOL_DEFINITIONS, ensure_ascii=False, default=str)}
     used = estimate_tokens([*(messages or []), schema], model=model)
-    # Keep room for the next assistant turn and tokenizer-estimation error.
-    return max(0, int(limit * target_ratio) - used - 512) * 2
+    # Reserve the configured generation allowance plus a safety margin.
+    try:
+        response_reserve = max(512, int(response_reserve_tokens or 0))
+    except (TypeError, ValueError):
+        response_reserve = 512
+    return max(0, int(limit * target_ratio) - used - response_reserve) * 2
 
 
 def _terminal_output_mode(command):
@@ -5959,6 +5964,7 @@ class Agent:
                                     context_messages=messages,
                                     context_limit=(_CURRENT_MODEL_CONTEXT.get() or checkpoint.get("model_num_ctx") or settings.ollama_context_fallback),
                                     model=(state.get("executor_model") or checkpoint.get("model")),
+                                    response_reserve_tokens=checkpoint.get("model_num_predict"),
                                 )
                                 if name == "get_tool_result" and isinstance(result, dict) and _restore_full_tool_result(messages, result):
                                     result = {"ok": True, "restored": True, "result_id": result.get("result_id"),
@@ -5971,6 +5977,7 @@ class Agent:
                                             _CURRENT_MODEL_CONTEXT.get() or checkpoint.get("model_num_ctx") or settings.ollama_context_fallback,
                                             state.get("executor_model") or checkpoint.get("model"),
                                             target_ratio=0.80,
+                                            response_reserve_tokens=checkpoint.get("model_num_predict"),
                                         ) // 2)
                                     result = _dispatch_tool_for_task(
                                         name, args, task_id, operation_id,
@@ -6192,7 +6199,10 @@ class Agent:
                                     command_text = str(args.get("command") or terminal_payload.get("_terminal_command") or "")
                                     mode, fixed_limit = _terminal_output_mode(command_text)
                                     context_limit = (_CURRENT_MODEL_CONTEXT.get() or checkpoint.get("model_num_ctx") or settings.ollama_context_fallback)
-                                    available_chars = _remaining_context_char_budget(messages, context_limit, selected_model, target_ratio=0.80)
+                                    available_chars = _remaining_context_char_budget(
+                                        messages, context_limit, selected_model, target_ratio=0.80,
+                                        response_reserve_tokens=checkpoint.get("model_num_predict"),
+                                    )
                                     output_limit = min(fixed_limit, available_chars) if fixed_limit is not None else available_chars
                                     terminal_payload["_terminal_text"] = compact_tool_output(full_output, output_limit, mode)
                                     if len(full_output) > output_limit:
