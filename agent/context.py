@@ -261,6 +261,12 @@ def compact_tool_output(text: str, max_chars: int, mode: str = "unknown") -> str
     return result if len(result) <= limit else result[:limit - 80].rstrip() + "\n...[обрезано]..."
 
 
+def _is_protected_user_message(message: dict[str, Any]) -> bool:
+    """Protect real task-user messages, but keep tool-generated media with its receipt."""
+    return (message.get("role") == "user"
+            and not str(message.get("_event_id") or "").startswith("tool-operation:"))
+
+
 def _interaction_units(messages: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
     """Group assistant tool calls with their result(s) into indivisible units."""
     units: list[list[dict[str, Any]]] = []
@@ -319,19 +325,19 @@ def compact_messages(
     goal_message = None
     goal_index = None
     for index, message in enumerate(non_system):
-        if message.get("role") == "user" and goal_event_id and message.get("_event_id") == goal_event_id:
+        if _is_protected_user_message(message) and goal_event_id and message.get("_event_id") == goal_event_id:
             goal_message, goal_index = dict(message), index
             break
     if goal_message is None:
         for index, message in enumerate(non_system):
-            if message.get("role") == "user" and message.get("content") == goal:
+            if _is_protected_user_message(message) and message.get("content") == goal:
                 goal_message, goal_index = dict(message), index
                 break
     if goal_message is None and goal:
         # Planner-Executor stage prompts are structured JSON user messages; the
         # stage instruction is embedded in the JSON rather than equal to goal.
         for index, message in enumerate(non_system):
-            if message.get("role") == "user" and str(goal) in str(message.get("content") or ""):
+            if _is_protected_user_message(message) and str(goal) in str(message.get("content") or ""):
                 goal_message, goal_index = dict(message), index
                 break
     if goal_message is None:
@@ -340,7 +346,7 @@ def compact_messages(
     elif goal_index is not None:
         non_system.pop(goal_index)
 
-    eligible = [m for m in non_system if m.get("role") != "user"]
+    eligible = [m for m in non_system if not _is_protected_user_message(m)]
     units = _interaction_units(eligible)
     keep_count = max(0, int(keep_recent))
     archived_units = units[:-keep_count] if keep_count else units
@@ -351,18 +357,18 @@ def compact_messages(
         if isinstance(m, dict) and m.get("_event_id")
     }
     # All user messages are protected, including clarifications and media receipts.
-    recent = [m for m in non_system if m.get("role") == "user" or m.get("_event_id") in retained_ids]
+    recent = [m for m in non_system if _is_protected_user_message(m) or m.get("_event_id") in retained_ids]
 
     prior = [dict(m) for m in (prior_archived_messages or []) if isinstance(m, dict)]
     # Migrate user messages archived by older compaction versions back into the
     # live context. They are protected from truncation in the current task.
-    legacy_user_messages = [m for m in prior if m.get("role") == "user"
+    legacy_user_messages = [m for m in prior if _is_protected_user_message(m)
                             and (not goal_event_id or m.get("_event_id") != goal_event_id)
                             and m.get("content") != goal
                             and not str(m.get("content") or "").startswith(
                                 "Уточнение планировщика для продолжения того же этапа:"
                             )]
-    prior = [m for m in prior if m.get("role") != "user"]
+    prior = [m for m in prior if not _is_protected_user_message(m)]
     ensure_event_ids(legacy_user_messages)
     recent, _ = deduplicate_event_ids(legacy_user_messages + recent)
     factual_history = prior + archived
@@ -372,7 +378,7 @@ def compact_messages(
         factual_history = [m for m in factual_history if m.get("_event_id") != goal_event_id]
     else:
         factual_history = [m for m in factual_history if not (
-            m.get("role") == "user" and m.get("content") == goal
+            _is_protected_user_message(m) and m.get("content") == goal
         )]
     history_lines: list[str] = []
     for message in factual_history[-160:]:
