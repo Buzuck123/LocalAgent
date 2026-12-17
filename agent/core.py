@@ -606,7 +606,7 @@ def _restore_full_tool_result(messages, retrieval):
     """Replace the original compact receipt once the complete archived result is restored."""
     if not isinstance(retrieval, dict) or not retrieval.get("ok"):
         return False
-    if retrieval.get("start") != 0 or retrieval.get("has_more"):
+    if int(retrieval.get("start") or 0) != 0 or retrieval.get("has_more"):
         return False
     result_id = retrieval.get("result_id")
     try:
@@ -631,6 +631,7 @@ def _restore_full_tool_result(messages, retrieval):
             message["tool_name"] = archived.get("tool_name") or message.get("tool_name")
             if isinstance(internal, dict):
                 internal["_full_output_restored"] = True
+                internal["output_truncated"] = False
             return True
     return False
 
