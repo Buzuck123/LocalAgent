@@ -6055,12 +6055,12 @@ class Agent:
                                             args["length"] = min(requested_length, file_chars)
                                     if result is None:
                                         result = _dispatch_tool_for_task(
-                                        name, args, task_id, operation_id,
-                                        context_messages=messages,
-                                        main_model=(str(state.get("executor_model") or "qwen3.5:9b") if state.get("execution_mode") != "simple" else str(checkpoint.get("model") or getattr(settings, "model", ""))),
-                                        context_limit=budget_context_limit,
-                                        response_reserve_tokens=budget_predict,
-                                    )
+                                            name, args, task_id, operation_id,
+                                            context_messages=messages,
+                                            main_model=(str(state.get("executor_model") or "qwen3.5:9b") if state.get("execution_mode") != "simple" else str(checkpoint.get("model") or getattr(settings, "model", ""))),
+                                            context_limit=budget_context_limit,
+                                            response_reserve_tokens=budget_predict,
+                                        )
                         except (TerminalDiagnosticLLMUnavailable, TerminalRecoveryPending):
                             raise
                         except ToolReceiptError:
