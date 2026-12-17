@@ -163,7 +163,9 @@ def _message_summary(message: dict[str, Any]) -> list[str]:
     if role == "system":
         return []
     if role == "user":
-        rows = ["Сообщение пользователя (сохранено как факт диалога): " + _short(message.get("content", ""), 1600)]
+        is_tool_media = str(message.get("_event_id") or "").startswith("tool-operation:")
+        label = "Медиа-результат инструмента" if is_tool_media else "Сообщение пользователя (сохранено как факт диалога)"
+        rows = [label + ": " + _short(message.get("content", ""), 1600 if not is_tool_media else 500)]
         attachments = message.get("attachments", [])
         if isinstance(attachments, list) and attachments:
             refs = []
@@ -172,7 +174,7 @@ def _message_summary(message: dict[str, Any]) -> list[str]:
                     continue
                 refs.append({key: item.get(key) for key in ("name", "kind", "path", "source") if item.get(key) is not None})
             if refs:
-                rows.append("Вложения пользовательского сообщения: " + _short(refs, 600))
+                rows.append(("Вложения результата инструмента: " if is_tool_media else "Вложения пользовательского сообщения: ") + _short(refs, 600))
         return rows
     if role == "assistant" and message.get("tool_calls"):
         rows = []
