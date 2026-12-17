@@ -6523,7 +6523,7 @@ class Agent:
                         previous_summary="",
                         keep_recent=keep_recent,
                         max_summary_chars=summary_char_budget,
-                        prior_archived_messages=prior_archive,
+                        prior_event_messages=prior_archive,
                         goal_event_id=task.get("initial_message_event_id"),
                     )
                     projected_after = estimate_tokens(
@@ -6537,7 +6537,7 @@ class Agent:
                             previous_summary="",
                             keep_recent=keep_recent,
                             max_summary_chars=reduced_budget,
-                            prior_archived_messages=prior_archive,
+                            prior_event_messages=prior_archive,
                             goal_event_id=task.get("initial_message_event_id"),
                         )
                     summary_model = str(state.get("context_summary_model") or selected_model)
