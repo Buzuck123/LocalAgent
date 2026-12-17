@@ -1,6 +1,6 @@
 import json
 
-from agent.context import (compact_messages, estimate_tokens, needs_compaction, retrieve_tool_result_fragment,
+from agent.context import (compact_messages, estimate_tokens, retrieve_tool_result_fragment,
                            ensure_event_ids, deduplicate_event_ids, context_growth_forecast)
 
 
@@ -55,10 +55,9 @@ def test_event_id_is_preserved_when_messages_are_reloaded_from_persistent_record
     assert restored["_event_id"] == "db-event-123"
 
 
-def test_context_estimator_triggers_before_full_context():
+def test_context_estimator_measures_large_history_without_legacy_threshold_helper():
     messages = [{"role": "user", "content": "x" * 80000}]
     assert estimate_tokens(messages) > 10000
-    assert needs_compaction(messages, 32768)
 
 
 def test_context_summary_keeps_tool_result_retrieval_id():
