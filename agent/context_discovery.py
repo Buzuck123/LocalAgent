@@ -15,9 +15,16 @@ def discover_context(llm_call, knowledge: str, query: str, *, max_chars: int | N
     if not content:
         raise ValueError("Context Discovery returned no relevant knowledge")
     if token_budget is not None:
+        if int(token_budget) <= 0:
+            raise ValueError("No Executor context budget remains for Context Discovery")
         from .context import estimate_tokens
         content = content[:max(256, int(token_budget) * 3)]
         while content and estimate_tokens([{"role": "user", "content": content}], model=model) > token_budget:
-            content = content[:max(128, int(len(content) * 0.85))].rstrip()
+            new_length = max(1, int(len(content) * 0.85))
+            if new_length >= len(content):
+                new_length = len(content) - 1
+            content = content[:new_length].rstrip()
+        if estimate_tokens([{"role": "user", "content": content}], model=model) > token_budget:
+            raise ValueError("Context output cannot fit the allocated token budget")
         return content
     return content[:max_chars].rstrip() if max_chars is not None else content
