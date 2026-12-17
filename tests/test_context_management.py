@@ -383,6 +383,18 @@ def test_full_tool_result_replaces_compact_receipt_in_place():
     assert messages[0]["_event_id"] == "tool-operation:abc"
 
 
+def test_event_archive_scopes_history_without_cross_stage_retrieval():
+    from agent.context import append_event_archive, latest_archived_messages
+    archive = []
+    first = [{"role": "tool", "tool_name": "terminal", "content": "stage one", "_event_id": "event-1"}]
+    second = [{"role": "tool", "tool_name": "terminal", "content": "stage two", "_event_id": "event-2"}]
+    append_event_archive(archive, first, scope_id="stage-one")
+    append_event_archive(archive, second, scope_id="stage-two")
+    assert [m["content"] for m in latest_archived_messages(archive, scope_id="stage-one")] == ["stage one"]
+    assert [m["content"] for m in latest_archived_messages(archive, scope_id="stage-two")] == ["stage two"]
+    assert len(archive) == 2
+
+
 def test_context_builder_reprompts_when_output_exceeds_executor_token_budget():
     from agent.context import estimate_tokens
     from agent.context_builder import build_context_package
