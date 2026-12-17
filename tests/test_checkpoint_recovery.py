@@ -511,9 +511,9 @@ def test_receipt_failure_does_not_advance_checkpoint_or_repeat_tool(monkeypatch)
         # Match the current sandbox dispatch contract.
         dispatched.append((name, args))
         return {
-            "path": "result.txt",
-            "bytes_written": 4,
-            "overwritten": False,
+            "command": args["command"],
+            "exit_code": 0,
+            "timed_out": False,
         }
 
     monkeypatch.setattr(core, "dispatch_tool", dispatch)
