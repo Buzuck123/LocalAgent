@@ -6178,6 +6178,17 @@ class Agent:
                             parsed_content = json.loads(content)
                             if isinstance(parsed_content, dict):
                                 parsed_content["result_id"] = result_id
+                                if name == "terminal" and isinstance(parsed_content.get("result"), dict):
+                                    terminal_payload = parsed_content["result"]
+                                    full_output = str(terminal_payload.get("_terminal_output") or terminal_payload.get("_terminal_text") or "")
+                                    command_text = str(args.get("command") or terminal_payload.get("_terminal_command") or "")
+                                    mode, fixed_limit = _terminal_output_mode(command_text)
+                                    context_limit = (_CURRENT_MODEL_CONTEXT.get() or checkpoint.get("model_num_ctx") or settings.ollama_context_fallback)
+                                    available_chars = _remaining_context_char_budget(messages, context_limit, selected_model, target_ratio=0.80)
+                                    output_limit = min(fixed_limit, available_chars) if fixed_limit is not None else available_chars
+                                    terminal_payload["_terminal_text"] = compact_tool_output(full_output, output_limit, mode)
+                                    # The full transcript is already in raw_tool_result_archive and tool_result_archive.
+                                    terminal_payload.pop("_terminal_output", None)
                                 if name == "ask_model" and isinstance(result, dict):
                                     try:
                                         limit_chars = max(0, int(result.get("_model_visible_limit_chars", 0)))
