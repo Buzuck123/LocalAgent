@@ -593,7 +593,7 @@ def _terminal_output_mode(command):
         return any(re.search(pattern, part) for part in segments)
     if matches(r"^(?:sudo\s+)?(?:apt(-get)?|dnf|yum|pacman|apk|brew|choco|winget)\s+(?:install|add)\b|^(?:python(?:\d+(?:\.\d+)?)?\s+-m\s+)?pip3?\s+install\b|^(?:pipx|conda|mamba)\s+install\b|^(?:uv\s+(?:pip\s+install|add|sync)|poetry\s+install|npm\s+(?:install|i|ci)|pnpm\s+(?:add|install)|yarn\s+(?:add|install)|cargo\s+(?:add|install)|go\s+install)\b"):
         return "install", 1200
-    if matches(r"^(?:pytest|python\s+-m\s+unittest|unittest|tox|nox|jest|vitest|mocha|ctest|cargo\s+test|go\s+test|dotnet\s+test|npm\s+test|pnpm\s+test)\b"):
+    if matches(r"^(?:pytest|python\s+-m\s+(?:pytest|unittest)|unittest|tox|nox|jest|vitest|mocha|ctest|make\s+test|cargo\s+test|go\s+test|dotnet\s+test|npm\s+(?:test|run\s+test)|pnpm\s+(?:test|run\s+test)|yarn\s+test)\b"):
         return "tests", 2200
     if matches(r"^(?:make|cmake|ninja|gcc|g\+\+|clang|rustc|cargo\s+build|go\s+build|dotnet\s+build|msbuild|gradle|mvn\s+(?:package|compile)|python\s+-m\s+build|npm\s+run\s+build|pnpm\s+build|tsc|webpack|vite\s+build|swift\s+build)\b"):
         return "compile", 2600
