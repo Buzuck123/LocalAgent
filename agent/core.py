@@ -1974,7 +1974,8 @@ def _resume_pending_terminal_diagnostic(task_id, conversation_id, pending):
 
 
 def _dispatch_tool_for_task(name, arguments, task_id, idempotency_key=None,
-                            context_messages=None, main_model=None, context_limit=None):
+                            context_messages=None, main_model=None, context_limit=None,
+                            response_reserve_tokens=None):
     if name == "ask_model":
         _record_tool_debug_trace(task_id, "tool_call", {"name": name, "arguments": arguments})
         started = time.monotonic()
@@ -1988,6 +1989,7 @@ def _dispatch_tool_for_task(name, arguments, task_id, idempotency_key=None,
                 context_messages=context_messages or [],
                 main_model=main_model or settings.model,
                 context_limit=context_limit or settings.ollama_context_fallback,
+                response_reserve_tokens=response_reserve_tokens,
             )
             _record_tool_debug_trace(task_id, "tool_result", {
                 "name": name, "duration_seconds": round(time.monotonic() - started, 3),
@@ -2407,7 +2409,7 @@ def _executor_chat_with_reasoning_fallback(messages, tools=None, *, reasoning=Tr
 ASK_MODEL_NAME = getattr(settings, "llama_cpp_aux_model", "gemma4-12b")
 
 
-def _ask_model_tool(arguments, *, conversation_id, context_messages, main_model, context_limit):
+def _ask_model_tool(arguments, *, conversation_id, context_messages, main_model, context_limit, response_reserve_tokens=None):
     """Run a one-shot, history-free auxiliary-model request and budget its receipt."""
     if not isinstance(arguments, dict):
         raise ValueError("ask_model arguments must be an object")
@@ -2560,7 +2562,7 @@ def _ask_model_tool(arguments, *, conversation_id, context_messages, main_model,
                 elif kind == "audio":
                     media_tokens += max(1024, int(float(attachment.get("duration_seconds") or 30) * 100))
         used += media_tokens
-        reserve = max(1024, min(2048, int(limit * 0.20)))
+        reserve = max(512, int(response_reserve_tokens or 2048))
         safety_margin = max(512, int(limit * 0.02))
         output_budget = max(0, int(limit * 0.80) - used - reserve - safety_margin)
         # Use a conservative character ratio for mixed Russian prose and source code.
@@ -6083,6 +6085,7 @@ class Agent:
                                         context_messages=messages,
                                         main_model=(str(state.get("executor_model") or "qwen3.5:9b") if state.get("execution_mode") != "simple" else str(checkpoint.get("model") or getattr(settings, "model", ""))),
                                         context_limit=budget_context_limit,
+                                        response_reserve_tokens=budget_predict,
                                     )
                         except (TerminalDiagnosticLLMUnavailable, TerminalRecoveryPending):
                             raise
