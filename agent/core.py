@@ -560,6 +560,38 @@ def _run_internal_tool(name, args, result_archive, tool_definitions=None,
     return candidate
 
 
+def _estimate_context_media_tokens(messages):
+    """Estimate non-text attachment tokens omitted by the ordinary message estimator."""
+    total = 0
+    for message in messages or []:
+        if not isinstance(message, dict):
+            continue
+        attachments = message.get("attachments", [])
+        for attachment in attachments if isinstance(attachments, list) else []:
+            if not isinstance(attachment, dict):
+                continue
+            kind = attachment.get("kind")
+            if kind == "image":
+                path = Path(str(attachment.get("path") or ""))
+                try:
+                    from PIL import Image
+                    with Image.open(path) as image_file:
+                        total += max(1024, ((image_file.width + 27) // 28) * ((image_file.height + 27) // 28) * 2)
+                except Exception:
+                    total += 1120
+            elif kind == "audio":
+                try:
+                    total += max(1024, int(float(attachment.get("duration_seconds") or 30) * 100))
+                except (TypeError, ValueError):
+                    total += 3000
+            elif kind == "video":
+                try:
+                    total += int(attachment.get("frame_count") or 60) * 300 + 3000
+                except (TypeError, ValueError):
+                    total += 21000
+    return total
+
+
 def _remaining_context_token_budget(messages, context_limit, model=None, *, target_ratio=0.80, response_reserve_tokens=None):
     """Return exact estimated token room for one more tool result under a target ratio."""
     try:
@@ -567,7 +599,7 @@ def _remaining_context_token_budget(messages, context_limit, model=None, *, targ
     except (TypeError, ValueError):
         limit = int(settings.ollama_context_fallback)
     schema = {"role": "system", "content": json.dumps(TOOL_DEFINITIONS, ensure_ascii=False, default=str)}
-    used = estimate_tokens([*(messages or []), schema], model=model)
+    used = estimate_tokens([*(messages or []), schema], model=model) + _estimate_context_media_tokens(messages)
     try:
         response_reserve = max(512, int(response_reserve_tokens or 0))
     except (TypeError, ValueError):
