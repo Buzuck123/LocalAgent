@@ -701,89 +701,14 @@ def _dispatch_tool_impl(name: str, arguments: dict[str, Any], *, task_id: str | 
     raise ValueError(f"Unknown tool: {name}")
 
 
-_LEGACY_CHECKPOINT_TOOL_NAMES = {
-    "calculate", "list_files", "read_file", "copy_file",
-    "create_directory", "write_file", "edit_file", "move_file",
-    "delete_file", "delete_directory", "publish_workspace_file",
-    "terminal_start", "terminal_poll", "terminal_input", "terminal_resize",
-    "run_python", "read_output_file", "open_web_page", "web_search", "open_browser_page",
-}
-
-
-def _dispatch_legacy_checkpoint_tool(name: str, arguments: dict[str, Any], *,
-                                     task_id: str | None = None,
-                                     conversation_id: str | None = None,
-                                     idempotency_key: str | None = None) -> dict:
-    """Resume old persisted tool calls without advertising legacy schemas to the model."""
-    if name == "run_python":
-        return {"ok": False, "error": "Legacy run_python was removed. Continue the task with the terminal tool."}
-    if name == "read_output_file":
-        return {"ok": False, "error": "Legacy read_output_file was removed. Inspect the file with terminal commands."}
-    if name in {"open_web_page", "web_search", "open_browser_page"}:
-        return {"ok": False, "error": "Legacy external web tools were retired. Use terminal with the in-container web-search CLI or Playwright."}
-    if name == "terminal_start":
-        from .sandbox_manager import sandbox_manager
-        return sandbox_manager.start_operation(conversation_id, arguments.get("command"),
-            arguments.get("timeout"), idempotency_key=idempotency_key)
-    if name == "terminal_poll":
-        from .sandbox_manager import sandbox_manager
-        return sandbox_manager.get_operation(conversation_id, arguments.get("operation_id"),
-            cursor=arguments.get("cursor", 0), max_output_chars=arguments.get("max_output_chars", 65536),
-            wait_timeout=arguments.get("wait_timeout", 0))
-    if name == "terminal_input":
-        from .sandbox_manager import sandbox_manager
-        return sandbox_manager.send_operation_input(conversation_id, arguments.get("operation_id"),
-            arguments.get("input", ""), arguments.get("sendline", True))
-    if name == "terminal_interrupt":
-        from .sandbox_manager import sandbox_manager
-        return sandbox_manager.interrupt_operation(conversation_id, arguments.get("operation_id"))
-    if name == "terminal_resize":
-        from .sandbox_manager import sandbox_manager
-        return sandbox_manager.resize_terminal(conversation_id, arguments.get("rows", 24), arguments.get("cols", 80))
-    if name == "calculate":
-        return safe_calculate(arguments.get("expression"))
-    if name == "list_files":
-        return list_workspace_files(arguments.get("path", "."), task_id=task_id)
-    if name == "read_file":
-        return read_workspace_file(arguments.get("path"), task_id=task_id)
-    if name == "copy_file":
-        return copy_workspace_file(arguments.get("source"), arguments.get("destination"),
-                                   arguments.get("overwrite", False), task_id=task_id)
-    if name == "create_directory":
-        return create_directory(arguments.get("path"), task_id=task_id)
-    if name == "write_file":
-        path = arguments.get("path")
-        overwrite = arguments.get("overwrite", False)
-        if "overwrite" not in arguments and _work_path_suffix(path) is not None:
-            overwrite = True
-        return write_workspace_file(path, arguments.get("content"), overwrite, task_id=task_id)
-    if name == "edit_file":
-        return edit_workspace_file(arguments.get("path"), arguments.get("old_text"),
-                                    arguments.get("new_text"), task_id=task_id)
-    if name == "move_file":
-        return move_workspace_file(arguments.get("source"), arguments.get("destination"),
-                                   arguments.get("overwrite", False), task_id=task_id)
-    if name == "delete_file":
-        return delete_workspace_file(arguments.get("path"), task_id=task_id)
-    if name == "delete_directory":
-        return delete_workspace_directory(arguments.get("path"), task_id=task_id)
-    if name == "publish_workspace_file":
-        return publish_workspace_file(arguments.get("source_path"), arguments.get("destination_path"),
-                                      arguments.get("overwrite", False), task_id=task_id)
-    raise ValueError(f"Unsupported legacy checkpoint tool: {name}")
-
-
 def dispatch_tool(name: str, arguments: dict[str, Any], *, task_id: str | None = None,
                   conversation_id: str | None = None, idempotency_key: str | None = None) -> dict:
     token = _CURRENT_TASK_ID.set(task_id)
     try:
-        if name in _LEGACY_CHECKPOINT_TOOL_NAMES:
-            return _dispatch_legacy_checkpoint_tool(
-                name, arguments, task_id=task_id, conversation_id=conversation_id,
-                idempotency_key=idempotency_key,
-            )
-        return _dispatch_tool_impl(name, arguments, task_id=task_id, conversation_id=conversation_id,
-                                   idempotency_key=idempotency_key)
+        return _dispatch_tool_impl(
+            name, arguments, task_id=task_id, conversation_id=conversation_id,
+            idempotency_key=idempotency_key,
+        )
     finally:
         _CURRENT_TASK_ID.reset(token)
 
