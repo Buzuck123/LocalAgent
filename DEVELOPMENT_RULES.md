@@ -14,7 +14,7 @@ These rules are binding for future LocalAgent development.
 
 - Never choose the amount of uncompressed history by a fixed number of messages or tool calls. Calculate it from the active model's context limit, compaction threshold, response reserve, and measured token cost of complete logical interactions.
 - A tool call, its result(s), and tool-generated media form one indivisible interaction for compaction.
-- Keep the event archive append-only. Every source event has a stable event ID; storing a revised representation appends a new version instead of overwriting the old one.
+- Keep the task event archive append-only across stage transitions. Every source event has a stable event ID and an Executor-context scope; storing a revised representation appends a new version instead of overwriting the old one. Context compaction may only read events from its own scope, so a new/revised stage cannot inherit prior-stage observations.
 - Every condensation must be an explicit event containing the IDs of all source events and earlier condensation events it supersedes, the summary, and its insertion offset. Never silently delete source events.
 - Full tool output remains retrievable. Restoring a complete result replaces the compact receipt for the same source event; it does not create a second logical interaction.
 - Summarization is a separate model role, selectable independently from Planner and Executor and pinned per task. The deterministic factual projection remains the fallback if the selected summarization model fails or produces a larger result.
