@@ -15,7 +15,7 @@ def test_context_compaction_keeps_system_goal_and_recent_tool_pair():
         {"role": "assistant", "content": "current answer"},
     ]
     compacted, summary, archived = compact_messages(
-        messages, goal="current task", prior_archived_messages=[
+        messages, goal="current task", prior_event_messages=[
             {"role": "tool", "tool_name": "list_files", "content": json.dumps({"ok": True, "result": {"entries": ["prior.txt"]}})}
         ], previous_summary="stale next_actions: build the whole project now", keep_recent=2
     )
@@ -130,7 +130,7 @@ def test_compaction_rebuilds_from_raw_archive_across_multiple_compactions():
         {"role": "assistant", "content": "Continuing."},
     ]
     _, summary, _ = compact_messages(
-        messages, goal="Create inventory", prior_archived_messages=prior, keep_recent=1
+        messages, goal="Create inventory", prior_event_messages=prior, keep_recent=1
     )
     assert "verified.csv" in summary
     assert "Keep the SKU column unchanged" in summary
