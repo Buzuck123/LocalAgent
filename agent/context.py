@@ -237,7 +237,7 @@ def compact_tool_output(text: str, max_chars: int, mode: str = "unknown") -> str
     if limit < 300:
         return value[:limit] + "\n[вывод сокращён; полный результат доступен через get_tool_result]"
     lines = value.splitlines()
-    patterns = r"(?i)(error|fatal|failed|failure|exception|traceback|warning|ошибк|сбой|не удалось|предупрежден|успешно|success|installed|already satisfied|built target|build complete|passed|skipped|collected|tests? ran|итог|завершен|exit code)"
+    patterns = r"(?i)(error|fatal|failed|failure|exception|traceback|warning|ошибк|сбой|не удалось|предупрежден|успешно|success|installed|already satisfied|built target|build complete|passed|skipped|collected|tests? ran|итог|завершен|exit code|https?://|title|url|snippet|search result)"
     important, seen = [], set()
     for index, line in enumerate(lines):
         if re.search(patterns, line):
