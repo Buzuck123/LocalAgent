@@ -2562,12 +2562,13 @@ def _ask_model_tool(arguments, *, conversation_id, context_messages, main_model,
                     media_tokens += max(1024, int(float(attachment.get("duration_seconds") or 30) * 100))
         used += media_tokens
         reserve = max(1024, min(2048, int(limit * 0.20)))
-        output_budget = max(0, limit - used - reserve)
-        # Leave room for JSON/tool-message overhead and estimation error.
-        max_visible_chars = output_budget * 2
+        safety_margin = max(512, int(limit * 0.02))
+        output_budget = max(0, int(limit * 0.80) - used - reserve - safety_margin)
+        # Use a conservative character ratio for mixed Russian prose and source code.
+        max_visible_chars = int(output_budget * 1.5)
     except Exception:
-        output_budget = 1024
-        max_visible_chars = 3072
+        output_budget = 512
+        max_visible_chars = 768
 
     if max_visible_chars < 256:
         return {
@@ -6082,11 +6083,7 @@ class Agent:
                                         name, args, task_id, operation_id,
                                         context_messages=messages,
                                         main_model=(str(state.get("executor_model") or "qwen3.5:9b") if state.get("execution_mode") != "simple" else str(checkpoint.get("model") or getattr(settings, "model", ""))),
-                                        context_limit=(
-                                            _CURRENT_MODEL_CONTEXT.get()
-                                            or checkpoint.get("model_num_ctx")
-                                            or settings.ollama_context_fallback
-                                        ),
+                                        context_limit=budget_context_limit,
                                     )
                         except (TerminalDiagnosticLLMUnavailable, TerminalRecoveryPending):
                             raise
