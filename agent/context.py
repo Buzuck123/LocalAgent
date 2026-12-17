@@ -93,17 +93,15 @@ def calculate_recent_interaction_count(messages: list[dict[str, Any]], context_l
         and not _is_protected_user_message(message)
     ])
     usable = max(0, int(context_limit * compaction_threshold) - max(0, int(response_reserve_tokens)))
-    budget = max(512, int(usable * min(0.40, max(0.05, recent_fraction))))
+    budget = min(usable, max(256, int(usable * min(0.40, max(0.05, recent_fraction))))) if usable else 0
     kept = 0
     used = 0
     for unit in reversed(units):
         cost = estimate_tokens(unit, model=model)
-        if kept and used + cost > budget:
+        if used + cost > budget:
             break
         used += cost
         kept += 1
-        if used >= budget:
-            break
     return kept, budget
 
 
