@@ -23,7 +23,12 @@ def build_context_package(llm_call, knowledge: str, stage: dict,
         from .context import estimate_tokens
         content = content[:max(256, min(max_chars, int(token_budget) * 3))]
         while content and estimate_tokens([{"role": "user", "content": content}], model=model) > token_budget:
-            content = content[:max(128, int(len(content) * 0.85))].rstrip()
+            new_length = max(1, int(len(content) * 0.85))
+            if new_length >= len(content):
+                new_length = len(content) - 1
+            content = content[:new_length].rstrip()
+        if estimate_tokens([{"role": "user", "content": content}], model=model) > token_budget:
+            raise ValueError("Context output cannot fit the allocated token budget")
         if not content:
             raise ValueError("Context Package cannot fit the allocated Executor context budget")
     elif len(content) > max_chars:
