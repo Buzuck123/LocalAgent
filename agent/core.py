@@ -33,9 +33,12 @@ from .orchestration import (
     ToolContractError, validate_tool_call, classify_failure,
     append_execution_event, update_task_state, tool_call_fingerprint, should_block_repeated_call,
 )
-from .context import (compact_messages, CONTEXT_SUMMARY_MARKER,
-                      retrieve_tool_result_fragment, ensure_event_ids,
-                      deduplicate_event_ids, context_growth_forecast, estimate_tokens, compact_tool_output)
+from .context import (
+    compact_messages, CONTEXT_SUMMARY_MARKER, retrieve_tool_result_fragment,
+    ensure_event_ids, deduplicate_event_ids, context_growth_forecast, estimate_tokens,
+    compact_tool_output, calculate_recent_interaction_count, append_event_archive,
+    latest_archived_messages, append_condensation_event,
+)
 from .terminal_diagnostics import build_diagnostic_context
 from .planning import (
     create_plan,
@@ -707,52 +710,6 @@ def _restore_full_tool_result(messages, retrieval):
                 internal["output_truncated"] = False
             return True
     return False
-
-def _compact_legacy_terminal_receipts(messages, context_limit, model, response_reserve_tokens=None):
-    """Migrate old checkpoints whose retained terminal messages still embed full output."""
-    targets = []
-    for message in messages or []:
-        if not isinstance(message, dict) or message.get("role") != "tool":
-            continue
-        if message.get("tool_name") not in _TERMINAL_CONTROL_TOOLS:
-            continue
-        internal = message.get("_localagent_internal")
-        if isinstance(internal, dict) and internal.get("_terminal_output") is not None and internal.get("result_id"):
-            # compact_messages shallow-copies message dictionaries; copy nested
-            # receipt metadata before mutation so retries see the untouched source.
-            internal = dict(internal)
-            message["_localagent_internal"] = internal
-            targets.append((message, internal))
-    if not targets:
-        return messages
-    target_ids = {id(message) for message, _ in targets}
-    budget_messages = []
-    for message in messages:
-        if id(message) in target_ids:
-            clone = dict(message)
-            clone["content"] = ""
-            budget_messages.append(clone)
-        else:
-            budget_messages.append(message)
-    available = int(_remaining_context_token_budget(
-        budget_messages, context_limit, model, target_ratio=0.80,
-        response_reserve_tokens=response_reserve_tokens,
-    ) * 1.5)
-    remaining_slots = len(targets)
-    for message, internal in targets:
-        full_output = str(internal.get("_terminal_output") or "")
-        mode, fixed_limit = _terminal_output_mode(internal.get("_terminal_command"))
-        share = max(0, available // max(1, remaining_slots))
-        limit = min(fixed_limit, share) if fixed_limit is not None else share
-        clipped = compact_tool_output(full_output, limit, mode)
-        truncated = bool(internal.get("output_truncated")) or len(full_output) > limit
-        internal["_terminal_text"] = clipped
-        internal["output_truncated"] = truncated
-        internal.pop("_terminal_output", None)
-        message["content"] = _terminal_receipt_text(internal, internal.get("result_id"))
-        available = max(0, available - len(message["content"]))
-        remaining_slots -= 1
-    return messages
 
 def _goal_requires_action(goal):
     """Conservative host-side guard for clear imperative/action requests."""
@@ -5609,7 +5566,7 @@ class Agent:
                 "reasoning": reasoning,
                 "activity": checkpoint.get("activity", "Подготовка выполнения"),
                 "context_summary": checkpoint.get("context_summary", ""),
-                "archived_messages": checkpoint.get("archived_messages", []),
+                "event_archive": checkpoint.get("event_archive", []) if isinstance(checkpoint.get("event_archive", []), list) else [],
                 "context_compactions": int(checkpoint.get("context_compactions", 0) or 0),
                 "tool_failure_history": checkpoint.get("tool_failure_history", []),
                 "tool_result_archive": tool_result_archive,
@@ -5644,7 +5601,7 @@ class Agent:
                         {"role": "system", "content": SYSTEM_PROMPT},
                         {"role": "user", "content": str(task.get("user_message") or "")},
                     ]
-                    state["archived_messages"] = []
+                    state["event_archive"] = []
                     state["context_summary"] = ""
                     state["context_compactions"] = 0
                     state["tool_result_archive"] = {}
@@ -6535,42 +6492,58 @@ class Agent:
                         compaction_threshold = min(0.95, max(0.50, float(stored_threshold) / 100.0))
                 except (TypeError, ValueError):
                     logger.warning("Invalid context compaction threshold; using 80%%")
+                # The event log is append-only. Every source event has a stable ID;
+                # condensations explicitly list the IDs replaced in the active view.
+                event_archive = state.setdefault("event_archive", [])
+                ensure_event_ids(messages)
+                append_event_archive(event_archive, messages)
+                if event_archive:
+                    state["event_archive"] = event_archive
                 if context_stats["projected_ratio"] >= compaction_threshold:
-                    archive = state.setdefault("archived_messages", [])
-                    prior_archive = list(archive) if isinstance(archive, list) else []
-                    # Budget the compacted projection from the selected context,
-                    # not from a fixed 24k-character summary. Re-run deterministic
-                    # compaction with a smaller recent tail until it fits.
+                    current_ids = {
+                        item.get("_event_id") for item in messages
+                        if isinstance(item, dict) and item.get("_event_id")
+                    }
+                    prior_archive = [
+                        item for item in latest_archived_messages(event_archive)
+                        if item.get("_event_id") not in current_ids
+                    ]
                     target_tokens = max(1024, int(num_ctx * 0.65))
                     summary_char_budget = max(1800, min(9000, int(target_tokens * 1.65)))
-                    compacted = None
-                    summary = ""
-                    archived = []
-                    for keep_recent in (24, 16, 12, 8):
+                    keep_recent, recent_budget_tokens = calculate_recent_interaction_count(
+                        messages, num_ctx, compaction_threshold, selected_model,
+                        response_reserve_tokens=model_predict,
+                    )
+                    compacted, summary, archived = compact_messages(
+                        messages,
+                        goal=(task["user_message"] if state.get("execution_mode") == "simple" else str((current_step(plan) or {}).get("task_prompt") or (current_step(plan) or {}).get("description") or "Текущий этап")),
+                        previous_summary="",
+                        keep_recent=keep_recent,
+                        max_summary_chars=summary_char_budget,
+                        prior_archived_messages=prior_archive,
+                        goal_event_id=task.get("initial_message_event_id"),
+                    )
+                    projected_after = estimate_tokens(
+                        [*compacted, tool_budget_message], model=selected_model
+                    ) + int(model_predict or 0)
+                    if projected_after > target_tokens:
+                        reduced_budget = max(1200, int(summary_char_budget * target_tokens / projected_after * 0.90))
                         compacted, summary, archived = compact_messages(
                             messages,
                             goal=(task["user_message"] if state.get("execution_mode") == "simple" else str((current_step(plan) or {}).get("task_prompt") or (current_step(plan) or {}).get("description") or "Текущий этап")),
                             previous_summary="",
                             keep_recent=keep_recent,
-                            max_summary_chars=summary_char_budget,
+                            max_summary_chars=reduced_budget,
                             prior_archived_messages=prior_archive,
                             goal_event_id=task.get("initial_message_event_id"),
                         )
-                        compacted = _compact_legacy_terminal_receipts(
-                            compacted, num_ctx, selected_model, response_reserve_tokens=model_predict,
-                        )
-                        projected_after = estimate_tokens(
-                            [*compacted, tool_budget_message], model=selected_model
-                        ) + int(model_predict or 0)
-                        if projected_after <= target_tokens:
-                            break
-                        summary_char_budget = max(1200, int(summary_char_budget * 0.70))
-                    # Do not let a second LLM summarization silently expand the
-                    # compacted context. Accept it only when materially smaller.
+                    summary_model = db.get_app_setting(
+                        "context_summary_model_" + str(active_llm_provider),
+                        state.get("context_summary_model") or state.get("executor_model") or selected_model,
+                    )
                     llm_summary = _compact_context_summary_with_llm(
                         task["user_message"] if state.get("execution_mode") == "simple" else str((current_step(plan) or {}).get("task_prompt") or (current_step(plan) or {}).get("description") or "Текущий этап"),
-                        summary, reasoning=reasoning,
-                        model=(state.get("executor_model") if state.get("execution_mode") != "simple" else None),
+                        summary, reasoning=reasoning, model=summary_model,
                     )
                     if llm_summary and estimate_tokens(
                         [{"role": "system", "content": llm_summary}], model=selected_model
@@ -6578,13 +6551,24 @@ class Agent:
                         [{"role": "system", "content": summary}], model=selected_model
                     ):
                         summary = llm_summary
-                        state["context_compaction_mode"] = "llm_smaller"
+                        state["context_compaction_mode"] = "llm_summary"
                     else:
                         state["context_compaction_mode"] = "deterministic"
-                    if isinstance(archive, list):
-                        # Merge by stable event ID with latest representation winning.
-                        merged_archive, _ = deduplicate_event_ids(archive + archived)
-                        archive[:] = merged_archive
+                    forgotten_ids = [
+                        str(item.get("_event_id")) for item in archived
+                        if isinstance(item, dict) and item.get("_event_id")
+                    ]
+                    append_condensation_event(
+                        event_archive, forgotten_ids, summary, len(event_archive),
+                    )
+                    state["event_archive"] = event_archive
+                    state["last_condensation"] = {
+                        "forgotten_event_ids": forgotten_ids,
+                        "summary_offset": len(event_archive) - 1,
+                        "summary_model": summary_model,
+                        "recent_interactions_kept": keep_recent,
+                        "recent_uncompressed_budget_tokens": recent_budget_tokens,
+                    }
                     summary_message = next((m for m in compacted if isinstance(m, dict) and m.get("role") == "system" and str(m.get("content", "")).startswith(CONTEXT_SUMMARY_MARKER)), None)
                     if summary_message is not None:
                         summary_message["content"] = CONTEXT_SUMMARY_MARKER + "\n" + summary
@@ -6820,7 +6804,7 @@ class Agent:
                                 # tool/context archives before the next stage.
                                 messages = [{"role": "system", "content": SYSTEM_PROMPT}]
                                 state["messages"] = messages
-                                state["archived_messages"] = []
+                                state["event_archive"] = []
                                 state["context_summary"] = ""
                                 state["context_compactions"] = 0
                                 state["tool_result_archive"] = {}
@@ -6979,7 +6963,7 @@ class Agent:
                                 state.setdefault("step_tool_failures", {}).pop(active_step["id"], None)
                                 # Planner keeps the concise failed-attempt receipt above;
                                 # Executor starts with no transcript, archives or stale errors.
-                                state["archived_messages"] = []
+                                state["event_archive"] = []
                                 state["context_summary"] = ""
                                 state["context_compactions"] = 0
                                 state["tool_result_archive"] = {}
@@ -7184,7 +7168,7 @@ class Agent:
                             # all previous plan-version context from the active workspace.
                             messages = [{"role": "system", "content": SYSTEM_PROMPT}]
                             state["messages"] = messages
-                            state["archived_messages"] = []
+                            state["event_archive"] = []
                             state["context_summary"] = ""
                             state["context_compactions"] = 0
                             state["tool_result_archive"] = {}
