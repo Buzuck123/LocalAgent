@@ -385,3 +385,34 @@ def test_full_tool_result_replaces_compact_receipt_in_place():
     assert len(messages) == 1
     assert messages[0]["content"] == "FULL OUTPUT WITH ALL ERRORS"
     assert messages[0]["_event_id"] == "tool-operation:abc"
+
+
+def test_context_builder_uses_executor_token_budget():
+    from agent.context import estimate_tokens
+    from agent.context_builder import build_context_package
+    package = build_context_package(
+        lambda messages, tools=None: {"message": {"content": "architecture detail " * 2000}},
+        "project knowledge", {"description": "stage", "task_prompt": "inspect"},
+        max_chars=100000, token_budget=256,
+    )
+    assert estimate_tokens([{"role": "user", "content": package}]) <= 256
+
+
+def test_context_discovery_uses_remaining_executor_token_budget():
+    from agent.context import estimate_tokens
+    from agent.context_discovery import discover_context
+    answer = discover_context(
+        lambda messages, tools=None: {"message": {"content": "relevant contract detail " * 2000}},
+        "project knowledge", "what contract matters?", token_budget=256,
+    )
+    assert estimate_tokens([{"role": "user", "content": answer}]) <= 256
+
+
+def test_terminal_output_classes_have_distinct_limits():
+    from agent.core import _terminal_output_mode
+    assert _terminal_output_mode("pip install requests") == ("install", 1800)
+    assert _terminal_output_mode("cmake --build .") == ("compile", 3400)
+    assert _terminal_output_mode("pytest -q") == ("tests", 2800)
+    assert _terminal_output_mode("web-search local llm agents") == ("web", 2400)
+    assert _terminal_output_mode("cat huge.log") == ("file", None)
+    assert _terminal_output_mode("custom-command --verbose") == ("unknown", None)
