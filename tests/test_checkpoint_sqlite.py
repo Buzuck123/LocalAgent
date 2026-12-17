@@ -52,8 +52,7 @@ def test_sqlite_checkpoint_survives_agent_restart_without_replaying_tool(
             "index": 0,
             "name": "terminal",
             "arguments": {
-                "path": "result.txt",
-                "content": "test",
+                "command": "printf test > result.txt",
             },
         },
     }
@@ -140,8 +139,7 @@ def test_sqlite_resume_uses_saved_tool_result_without_reexecution(
                     "function": {
                         "name": "terminal",
                         "arguments": {
-                            "path": "result.txt",
-                            "content": "test",
+                            "command": "printf test > result.txt",
                         },
                     }
                 }],
