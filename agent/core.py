@@ -572,11 +572,10 @@ def _model_context_budget(model, checkpoint=None):
     cached = cache.get(cache_key) if isinstance(cache, dict) and cache_key else None
     if isinstance(cached, dict):
         profile = cached
-    else:
+    elif model and checkpoint.get("model") and str(model) != str(checkpoint.get("model")):
         try:
-            if model:
-                raw_profile = _task_client().model_profile(str(model)) or {}
-                profile = {key: raw_profile.get(key) for key in ("runtime_context_limit", "num_ctx", "num_predict")}
+            raw_profile = _task_client().model_profile(str(model)) or {}
+            profile = {key: raw_profile.get(key) for key in ("runtime_context_limit", "num_ctx", "num_predict")}
         except Exception:
             profile = {}
         if cache_key and isinstance(cache, dict):
