@@ -6195,10 +6195,10 @@ class Agent:
                             parsed_content = json.loads(content)
                             if isinstance(parsed_content, dict):
                                 parsed_content["result_id"] = result_id
-                                if name == "terminal" and isinstance(parsed_content.get("result"), dict):
+                                if name in {"terminal", "terminal_start", "terminal_poll", "terminal_input", "terminal_resize"} and isinstance(parsed_content.get("result"), dict):
                                     terminal_payload = parsed_content["result"]
                                     full_output = str(terminal_payload.get("_terminal_output") or terminal_payload.get("_terminal_text") or "")
-                                    command_text = str(args.get("command") or terminal_payload.get("_terminal_command") or "")
+                                    command_text = str(terminal_payload.get("_terminal_command") or args.get("command") or "")
                                     mode, fixed_limit = _terminal_output_mode(command_text)
                                     context_limit = (_CURRENT_MODEL_CONTEXT.get() or checkpoint.get("model_num_ctx") or settings.ollama_context_fallback)
                                     available_chars = _remaining_context_char_budget(
