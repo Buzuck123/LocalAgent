@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
+import hashlib
 from typing import Any, Callable
 
 CONTEXT_SUMMARY_MARKER = "[LOCAL_AGENT_CONTEXT_SUMMARY]"
@@ -16,26 +17,94 @@ PLAN_CONTEXT_MARKER = "[LOCAL_AGENT_PLAN_CONTEXT]"
 
 
 def ensure_event_ids(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Assign IDs once, deriving legacy tool-result identity from its durable result ID."""
+    """Assign a stable identity to every non-system message in the current event stream."""
     for message in messages:
         if not isinstance(message, dict) or message.get("role") == "system":
             continue
-        if isinstance(message.get("_event_id"), str) and message.get("_event_id"):
-            continue
-        if message.get("role") == "tool":
-            internal = message.get("_localagent_internal")
-            result_id = internal.get("result_id") if isinstance(internal, dict) else None
-            if not result_id:
-                try:
-                    payload = json.loads(str(message.get("content") or ""))
-                    result_id = payload.get("result_id") if isinstance(payload, dict) else None
-                except (TypeError, json.JSONDecodeError):
-                    result_id = None
-            if isinstance(result_id, str) and result_id:
-                message["_event_id"] = f"tool-result:{result_id}"
-                continue
-        message["_event_id"] = uuid.uuid4().hex
+        if not isinstance(message.get("_event_id"), str) or not message["_event_id"]:
+            message["_event_id"] = uuid.uuid4().hex
     return messages
+
+
+def append_event_archive(event_archive: list[dict[str, Any]], messages: list[dict[str, Any]]) -> int:
+    """Append immutable message versions to the event log, preserving explicit event identity."""
+    known_versions = {
+        (item.get("event_id"), item.get("version_hash"))
+        for item in event_archive if isinstance(item, dict) and item.get("type") == "message"
+    }
+    added = 0
+    ensure_event_ids(messages)
+    for message in messages:
+        if not isinstance(message, dict) or message.get("role") == "system":
+            continue
+        event_id = str(message["_event_id"])
+        serialized = json.dumps(message, ensure_ascii=False, sort_keys=True, default=str)
+        version_hash = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+        key = (event_id, version_hash)
+        if key in known_versions:
+            continue
+        event_archive.append({
+            "archive_id": uuid.uuid4().hex,
+            "type": "message",
+            "event_id": event_id,
+            "version_hash": version_hash,
+            "message": json.loads(serialized),
+        })
+        known_versions.add(key)
+        added += 1
+    return added
+
+
+def latest_archived_messages(event_archive: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return the latest immutable version of each source event for summarization."""
+    latest: dict[str, dict[str, Any]] = {}
+    for item in event_archive or []:
+        if not isinstance(item, dict) or item.get("type") != "message":
+            continue
+        event_id = item.get("event_id")
+        message = item.get("message")
+        if isinstance(event_id, str) and isinstance(message, dict):
+            latest[event_id] = dict(message)
+    return list(latest.values())
+
+
+def append_condensation_event(event_archive: list[dict[str, Any]], forgotten_event_ids: list[str],
+                              summary: str, summary_offset: int) -> dict[str, Any]:
+    """Record an OpenHands-style condensation event without deleting source events."""
+    event = {
+        "archive_id": uuid.uuid4().hex,
+        "type": "condensation",
+        "forgotten_event_ids": list(dict.fromkeys(str(item) for item in forgotten_event_ids if item)),
+        "summary": str(summary or ""),
+        "summary_offset": max(0, int(summary_offset)),
+    }
+    event_archive.append(event)
+    return event
+
+
+def calculate_recent_interaction_count(messages: list[dict[str, Any]], context_limit: int,
+                                        compaction_threshold: float, model: str | None = None,
+                                        response_reserve_tokens: int = 0,
+                                        recent_fraction: float = 0.25) -> tuple[int, int]:
+    """Choose the recent uncompressed tail by token cost, not by a fixed interaction count."""
+    units = _interaction_units([
+        message for message in messages
+        if isinstance(message, dict) and message.get("role") != "system"
+        and not _is_protected_user_message(message)
+    ])
+    usable = max(0, int(context_limit * compaction_threshold) - max(0, int(response_reserve_tokens)))
+    budget = max(512, int(usable * min(0.40, max(0.05, recent_fraction))))
+    kept = 0
+    used = 0
+    for unit in reversed(units):
+        cost = estimate_tokens(unit, model=model)
+        if kept and used + cost > budget:
+            break
+        used += cost
+        kept += 1
+        if used >= budget:
+            break
+    return kept, budget
 
 
 def deduplicate_event_ids(messages: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
@@ -320,9 +389,6 @@ def compact_messages(
     ]
     non_system = [
         dict(m) for m in messages if isinstance(m, dict) and m.get("role") != "system"
-        and not (m.get("role") == "user" and str(m.get("content") or "").startswith(
-            "Уточнение планировщика для продолжения того же этапа:"
-        ))
     ]
     goal_message = None
     goal_index = None
@@ -362,17 +428,7 @@ def compact_messages(
     recent = [m for m in non_system if _is_protected_user_message(m) or m.get("_event_id") in retained_ids]
 
     prior = [dict(m) for m in (prior_archived_messages or []) if isinstance(m, dict)]
-    # Migrate user messages archived by older compaction versions back into the
-    # live context. They are protected from truncation in the current task.
-    legacy_user_messages = [m for m in prior if _is_protected_user_message(m)
-                            and (not goal_event_id or m.get("_event_id") != goal_event_id)
-                            and m.get("content") != goal
-                            and not str(m.get("content") or "").startswith(
-                                "Уточнение планировщика для продолжения того же этапа:"
-                            )]
     prior = [m for m in prior if not _is_protected_user_message(m)]
-    ensure_event_ids(legacy_user_messages)
-    recent, _ = deduplicate_event_ids(legacy_user_messages + recent)
     factual_history = prior + archived
     ensure_event_ids(factual_history)
     factual_history, _ = deduplicate_event_ids(factual_history)
