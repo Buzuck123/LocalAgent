@@ -362,8 +362,7 @@ def test_completed_journal_operation_resumes_without_dispatch(monkeypatch):
                     "function": {
                         "name": "terminal",
                         "arguments": {
-                            "path": "result.txt",
-                            "content": "test",
+                            "command": "printf test > result.txt",
                         },
                     }
                 }],
