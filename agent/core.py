@@ -567,11 +567,20 @@ def _model_context_budget(model, checkpoint=None):
     fallback_context = checkpoint.get("model_num_ctx") or settings.ollama_context_fallback
     fallback_predict = checkpoint.get("model_num_predict")
     profile = {}
-    try:
-        if model:
-            profile = _task_client().model_profile(str(model)) or {}
-    except Exception:
-        profile = {}
+    cache = checkpoint.setdefault("model_context_profiles", {})
+    cache_key = str(model or "")
+    cached = cache.get(cache_key) if isinstance(cache, dict) and cache_key else None
+    if isinstance(cached, dict):
+        profile = cached
+    else:
+        try:
+            if model:
+                raw_profile = _task_client().model_profile(str(model)) or {}
+                profile = {key: raw_profile.get(key) for key in ("runtime_context_limit", "num_ctx", "num_predict")}
+        except Exception:
+            profile = {}
+        if cache_key and isinstance(cache, dict):
+            cache[cache_key] = profile
     try:
         context_limit = int(profile.get("runtime_context_limit") or profile.get("num_ctx") or fallback_context)
     except (TypeError, ValueError):
