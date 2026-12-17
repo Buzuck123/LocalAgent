@@ -101,6 +101,20 @@ def calculate_recent_interaction_count(messages: list[dict[str, Any]], context_l
     used = 0
     for unit in reversed(units):
         cost = estimate_tokens(unit, model=model)
+        for message in unit:
+            attachments = message.get("attachments", []) if isinstance(message, dict) else []
+            for attachment in attachments if isinstance(attachments, list) else []:
+                if not isinstance(attachment, dict):
+                    continue
+                kind = str(attachment.get("kind") or "").lower()
+                cost += 1120 if kind == "image" else 3000 if kind in {"audio", "video"} else 0
+            content = message.get("content") if isinstance(message, dict) else None
+            if isinstance(content, list):
+                for part in content:
+                    if not isinstance(part, dict):
+                        continue
+                    part_type = str(part.get("type") or "").lower()
+                    cost += 1120 if part_type in {"image", "image_url", "input_image"} else 3000 if part_type in {"audio", "input_audio", "video"} else 0
         if used + cost > budget:
             break
         used += cost
