@@ -927,11 +927,14 @@ def _guard_loaded_file_context(result: dict[str, Any], messages: list[dict[str, 
                     prior_media_tokens += int(history_attachment.get("frame_count") or 60) * 300 + 3000
         base_tokens += prior_media_tokens
         kind = result.get("kind")
+        visual_tokens = 0
+        visuals = []
         if kind == "text":
             loaded_tokens = estimate_tokens([{"role": "user", "content": str(result.get("extracted_text") or "")}], model=model)
             visuals = result.get("_model_attachments", [])
             if isinstance(visuals, list):
-                loaded_tokens += sum(1120 for item in visuals if isinstance(item, dict) and item.get("kind") == "image")
+                visual_tokens = sum(1120 for item in visuals if isinstance(item, dict) and item.get("kind") == "image")
+                loaded_tokens += visual_tokens
         elif kind == "image":
             attachment = result.get("_model_attachment") if isinstance(result.get("_model_attachment"), dict) else {}
             image_path = Path(str(attachment.get("path") or ""))
@@ -956,6 +959,14 @@ def _guard_loaded_file_context(result: dict[str, Any], messages: list[dict[str, 
         # Check the model context first so the caller gets the most relevant
         # reason when both the model window and the file-input budget are exceeded.
         projected = base_tokens + loaded_tokens + reserve
+        # If a document's visual pages would break the 80% budget, preserve its text
+        # and omit the optional images rather than rejecting the entire file.
+        if kind == "text" and visual_tokens and projected > target_limit - safety_margin:
+            result["_model_attachments"] = []
+            result["note"] = (str(result.get("note") or "").strip() +
+                              " Визуальные страницы/изображения не приложены, чтобы сохранить контекст в пределах 80%; извлечённый текст сохранён.").strip()
+            loaded_tokens -= visual_tokens
+            projected = base_tokens + loaded_tokens + reserve
         # Keep file payloads below the same 80% target as ordinary Executor context.
         if projected > target_limit - safety_margin:
             return {
