@@ -5545,6 +5545,10 @@ class Agent:
                 "execution_mode": checkpoint.get("execution_mode", "planned"),
                 "planner_model": checkpoint.get("planner_model") or "bonsai2.5-27b",
                 "executor_model": checkpoint.get("executor_model") or "qwen3.5:9b",
+                "context_summary_model": checkpoint.get("context_summary_model") or db.get_app_setting(
+                    "context_summary_model_" + str(checkpoint.get("provider") or active_llm_provider),
+                    checkpoint.get("executor_model") or checkpoint.get("model") or "qwen3.5:9b",
+                ),
                 "executor_stage_id": checkpoint.get("executor_stage_id"),
                 "stage_revision_history": checkpoint.get("stage_revision_history", {}) if isinstance(checkpoint.get("stage_revision_history", {}), dict) else {},
                 "stage_revision_counts": checkpoint.get("stage_revision_counts", {}) if isinstance(checkpoint.get("stage_revision_counts", {}), dict) else {},
@@ -5924,7 +5928,7 @@ class Agent:
                                 ),
                                 knowledge_text, active_stage_for_context,
                                 max_chars=1_000_000,
-                                token_budget=max(256, int(executor_context_limit * 0.20)),
+                                token_budget=max(1, int(executor_context_limit * 0.20)),
                                 model=executor_model,
                             )
                         except Exception as context_exc:
@@ -6536,10 +6540,7 @@ class Agent:
                             prior_archived_messages=prior_archive,
                             goal_event_id=task.get("initial_message_event_id"),
                         )
-                    summary_model = db.get_app_setting(
-                        "context_summary_model_" + str(active_llm_provider),
-                        state.get("context_summary_model") or state.get("executor_model") or selected_model,
-                    )
+                    summary_model = str(state.get("context_summary_model") or selected_model)
                     llm_summary = _compact_context_summary_with_llm(
                         task["user_message"] if state.get("execution_mode") == "simple" else str((current_step(plan) or {}).get("task_prompt") or (current_step(plan) or {}).get("description") or "Текущий этап"),
                         summary, reasoning=reasoning, model=summary_model,
@@ -6553,10 +6554,17 @@ class Agent:
                         state["context_compaction_mode"] = "llm_summary"
                     else:
                         state["context_compaction_mode"] = "deterministic"
-                    forgotten_ids = [
-                        str(item.get("_event_id")) for item in archived
-                        if isinstance(item, dict) and item.get("_event_id")
-                    ]
+                    forgotten_ids = list(dict.fromkeys([
+                        *[
+                            str(item.get("_event_id")) for item in prior_archive + archived
+                            if isinstance(item, dict) and item.get("_event_id")
+                        ],
+                        *[
+                            str(item.get("archive_id")) for item in event_archive
+                            if isinstance(item, dict) and item.get("type") == "condensation"
+                            and item.get("archive_id")
+                        ],
+                    ]))
                     append_condensation_event(
                         event_archive, forgotten_ids, summary, len(event_archive),
                     )
