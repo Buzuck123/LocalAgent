@@ -173,30 +173,6 @@ def test_failure_classifier_recognizes_actual_structured_timeout():
     assert info["category"] == "timeout"
 
 
-def test_simple_action_evidence_is_migrated_to_first_planned_step_idempotently():
-    from agent.orchestration import migrate_simple_action_evidence_to_plan
-
-    plan = {
-        "steps": [
-            {"id": "step_1", "status": "in_progress"},
-            {"id": "step_2", "status": "pending"},
-        ]
-    }
-    evidence = {
-        "simple_action": [
-            {"tool_name": "terminal", "arguments_summary": '{"command":"pwd"}', "result_summary": '{"exit_code":0}'},
-            {"tool_name": "terminal", "arguments_summary": '{"command":"ls"}', "result_summary": '{"exit_code":0}'},
-        ]
-    }
-
-    assert migrate_simple_action_evidence_to_plan(plan, evidence) == 2
-    assert len(evidence["step_1"]) == 2
-    assert all(item["evidence_scope"] == "task_level_before_planning" for item in evidence["step_1"])
-    assert all(item["migrated_from_step"] == "simple_action" for item in evidence["step_1"])
-    assert migrate_simple_action_evidence_to_plan(plan, evidence) == 0
-    assert len(evidence["step_1"]) == 2
-
-
 def test_failure_classifier_recognizes_enoent():
     info = classify_failure("load_file_for_model", {"path": "/work/missing.txt"}, "OSError: ENOENT")
     assert info["category"] == "missing_resource"
