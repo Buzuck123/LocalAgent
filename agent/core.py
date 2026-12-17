@@ -693,10 +693,10 @@ def _compact_legacy_terminal_receipts(messages, context_limit, model, response_r
             budget_messages.append(clone)
         else:
             budget_messages.append(message)
-    available = _remaining_context_char_budget(
+    available = int(_remaining_context_token_budget(
         budget_messages, context_limit, model, target_ratio=0.80,
         response_reserve_tokens=response_reserve_tokens,
-    )
+    ) * 1.5)
     remaining_slots = len(targets)
     for message, internal in targets:
         full_output = str(internal.get("_terminal_output") or "")
@@ -6091,10 +6091,10 @@ class Agent:
                                     if name == "discover_project_context":
                                         args = dict(args)
                                         discovery_limit, discovery_predict = _model_context_budget(budget_model, checkpoint)
-                                        args["_context_budget_tokens"] = int(max(0, _remaining_context_char_budget(
+                                        args["_context_budget_tokens"] = _remaining_context_token_budget(
                                             messages, discovery_limit, budget_model,
                                             target_ratio=0.80, response_reserve_tokens=discovery_predict,
-                                        ) / 1.5))
+                                        )
                                     elif name == "load_file_for_model":
                                         args = dict(args)
                                         file_chars = _remaining_context_char_budget(
