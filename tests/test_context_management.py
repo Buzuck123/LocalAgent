@@ -413,6 +413,8 @@ def test_terminal_output_classes_have_distinct_limits():
     assert _terminal_output_mode("pip install requests") == ("install", 1200)
     assert _terminal_output_mode("cmake --build .") == ("compile", 2600)
     assert _terminal_output_mode("pytest -q") == ("tests", 2200)
+    assert _terminal_output_mode("cd /tmp && python -m pytest -q") == ("tests", 2200)
+    assert _terminal_output_mode('grep "pip install" requirements.txt') == ("unknown", None)
     assert _terminal_output_mode("web-search local llm agents") == ("web", 1800)
     assert _terminal_output_mode("cat huge.log") == ("file", None)
     assert _terminal_output_mode("custom-command --verbose") == ("unknown", None)
