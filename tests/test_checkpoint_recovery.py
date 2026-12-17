@@ -341,62 +341,6 @@ def test_journal_running_operation_is_not_repeated(monkeypatch):
     assert any(u.get("status") == "interrupted" for u in updates)
 
 
-def test_journal_running_operation_is_not_repeated(monkeypatch):
-    checkpoint = {
-        "version": 4,
-        "round": 0,
-        "phase": "tool_running",
-        "messages": [{"role": "user", "content": "Создай файл"}],
-        "pending_calls": [{
-            "name": "terminal",
-            "arguments": {"command": "printf test > result.txt"},
-        }],
-        "next_tool_index": 0,
-        "current_tool": {
-            "index": 0,
-            "name": "terminal",
-            "arguments": {"command": "printf test > result.txt"},
-            "operation_id": "op-running-test",
-        },
-    }
-    task = {
-        "id": "task-journal-running",
-        "conversation_id": "conversation-1",
-        "user_message": "Создай файл",
-        "checkpoint_json": json.dumps(checkpoint),
-    }
-    updates = []
-    dispatched = []
-
-    monkeypatch.setattr(core.db, "get_task", lambda task_id: task)
-    monkeypatch.setattr(
-        core.db,
-        "update_task",
-        lambda task_id, **fields: updates.append(fields),
-    )
-    monkeypatch.setattr(
-        core.db,
-        "get_tool_operation",
-        lambda operation_id: {
-            "operation_id": operation_id,
-            "task_id": task["id"],
-            "tool_name": "terminal",
-            "status": "running",
-            "result_json": None,
-        },
-    )
-    monkeypatch.setattr(
-        core,
-        "dispatch_tool",
-        lambda name, args: dispatched.append((name, args)),
-    )
-
-    make_agent()._run_task(task["id"], core.TaskControl())
-
-    assert dispatched == []
-    assert any(u.get("status") == "interrupted" for u in updates)
-
-
 def test_completed_journal_operation_resumes_without_dispatch(monkeypatch):
     expected_result = {
         "command": "printf test > result.txt",
