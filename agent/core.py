@@ -590,13 +590,13 @@ def _model_context_budget(model, checkpoint=None):
 def _terminal_output_mode(command):
     text = str(command or "").lower()
     if re.search(r"\b(apt(-get)?\s+install|pip3?\s+install|npm\s+(install|i|ci)\b|pnpm\s+(add|install)|yarn\s+(add|install)|poetry\s+install|uv\s+sync|cargo\s+add|go\s+get)\b", text):
-        return "install", 1800
+        return "install", 1200
     if re.search(r"\b(pytest|unittest|tox|nox|jest|vitest|mocha|cargo\s+test|go\s+test|npm\s+test|pnpm\s+test)\b", text):
-        return "tests", 2800
+        return "tests", 2200
     if re.search(r"\b(make|cmake|ninja|gcc|g\+\+|clang|cargo\s+build|go\s+build|npm\s+run\s+build|pnpm\s+build|tsc|webpack|vite\s+build)\b", text):
-        return "compile", 3400
+        return "compile", 2600
     if re.search(r"\b(web-search|curl|wget|lynx|links)\b", text):
-        return "web", 2400
+        return "web", 1800
     if re.search(r"\b(cat|less|more|head|tail|sed|awk|grep|rg|find)\b", text):
         return "file", None
     return "unknown", None
