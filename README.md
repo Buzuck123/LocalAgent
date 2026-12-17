@@ -8,10 +8,11 @@ LocalAgent is a local AI agent with switchable Ollama and llama.cpp providers, a
 
 ## Planner–Executor experiment (0.9.0-exp-planner-executor)
 
-When Plan mode is selected, the experimental branch uses two model roles:
+When Plan mode is selected, the experimental branch uses three model roles:
 
 - **Planner:** `bonsai2.5-27b` creates self-contained stages and owns the full user goal, current plan, accepted stage results, and review decisions.
 - **Executor:** `qwen3.5:9b` receives only the current stage specification and its inputs. Each new or revised stage starts with a fresh Executor context; a `continue_step` keeps the same stage context and replaces the previous Planner clarification in the single stage-instruction message.
+- **Summarizer:** independently selected model compresses history when needed. It has no authority over task execution and its output is used only when it is smaller than the deterministic factual projection.
 - After each Executor report, Planner may accept the result, continue the same stage, revise the stage, revise the remaining plan, or ask the user for input. Verification suggestions (file presence/non-empty checks, syntax/build/tests, and table/database structure) are advisory guidance for Planner, not controller acceptance gates.
 - Three unsuccessful continuations prompt a stage revision. After three stage revisions, the route is replanned. After three unsuccessful plan revisions, the task pauses with a concrete blocker report.
 - Each task's project files belong under `/host-workspace/work/<task-id>/`. LocalAgent creates Git checkpoints there; choosing `revise_step` restores that task's last pre-stage checkpoint. Git rollback is confined to that exact task directory.
