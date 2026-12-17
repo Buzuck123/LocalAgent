@@ -29,9 +29,9 @@ The interface now provides independent Planner and Executor model selectors for 
 - Cancel closes the active Ollama stream and independently interrupts the remote terminal process; unconfirmed remote cancellation is reported as interrupted, not cancelled.
 - The shared Xray proxy is started/reconnected to the configured network and its DNS, SOCKS5 handshake and Privoxy egress are probed from the sandbox before network-dependent terminal commands; recognized mid-command proxy/DNS failures trigger a bounded health recheck but never an automatic command replay.
 - The active Ollama model selects Direct vs Plan for new tasks, with a conservative fallback if its response is invalid or unavailable.
-- Context maintenance uses stable event IDs, deduplicates only repeated IDs around 50%, forecasts growth around 60%, and compacts around 70% while retaining archived source events.
+- Context maintenance uses stable event IDs, deduplicates only repeated IDs, records a growth forecast around 60%, and compacts around 80% (configurable from 50% to 95%) while retaining archived source events.
 - Optional Debug Trace and returned-thinking capture can be enabled from the UI; trace events are redacted and exportable per task.
-- Context compaction remains a deterministic factual projection with a durable raw archive; LLM rewriting of that summary is not yet enabled because it needs stronger preservation validation.
+- Context compaction builds a deterministic factual projection with a durable raw archive; an optional LLM pass may further compress that projection, while the deterministic version remains the fallback.
 - `load_file_for_model` is available when the model itself should inspect a file; terminal remains the interface for programmatic processing.
 
 ## What's new in 0.6.0
@@ -319,7 +319,7 @@ The diagnostic agent only reports back to the main agent when it performed a rec
 - The production LLM chooses Direct or Plan. Repeated tool failures trigger a second model decision; they do not automatically force Plan.
 - New plan stages use only `pending`, `in_progress`, `completed`, `skipped`, and `question`. A skipped stage is resolved. A question pauses the task and is resumed when the user replies. The final answer is outside the plan.
 - Ordinary stages do not require a fresh tool call solely to become completed. A declared machine-checkable `acceptance_check` remains a hard gate.
-- Context budgeting counts the active tool schema and reserves output tokens. Around 50%, only exact event-ID duplicates are removed from the working context; around 60%, the controller records a deterministic growth forecast; around 70%, the LLM compacts a factual summary. Original messages and tool results remain archived.
+- Context budgeting counts the active tool schema and reserves output tokens. Exact event-ID duplicates are removed during context maintenance; around 60%, the controller records a deterministic growth forecast; at the configured compaction threshold (80% by default), the controller compacts a factual summary. Original messages and tool results remain archived.
 - `load_file_for_model` estimates text and multimodal context cost before attaching content. If Ollama still reports context overflow, the failed payload is removed from the next model request and a clear retry/splitting instruction is returned.
 
 
