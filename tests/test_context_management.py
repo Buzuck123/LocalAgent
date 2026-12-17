@@ -457,3 +457,23 @@ def test_file_context_budget_can_exceed_old_fixed_32k_limit_when_window_allows()
         "qwen3.5:9b",
     )
     assert result["ok"] is True
+
+
+def test_get_tool_result_uses_remaining_token_budget():
+    import json
+    from agent import core
+    archive = {"large-result": "x" * 100000}
+    messages = [{"role": "user", "content": "current task"}]
+    context_limit = 32768
+    reserve = 4096
+    result = core._run_internal_tool(
+        "get_tool_result", {"result_id": "large-result", "start": 0, "length": 100000}, archive,
+        context_messages=messages, context_limit=context_limit, model=None,
+        response_reserve_tokens=reserve,
+    )
+    assert result["ok"] is True
+    assert result["has_more"] is True
+    assert len(result["content"]) < len(archive["large-result"])
+    available = core._remaining_context_token_budget(messages, context_limit, None, response_reserve_tokens=reserve)
+    returned_tokens = core.estimate_tokens([{"role": "tool", "content": json.dumps(result, ensure_ascii=False)}]) - 32
+    assert returned_tokens <= available
