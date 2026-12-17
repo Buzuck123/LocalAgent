@@ -270,10 +270,15 @@ class LlamaCppClient:
         return parts
 
     @staticmethod
-    def _safe_messages(messages: list[dict], model: str) -> list[dict]:
+    def _safe_messages(
+        messages: list[dict], model: str, tools: list[dict] | None = None,
+    ) -> list[dict]:
         from .core import _sanitize_messages_for_ollama, _prepare_messages_for_next_model_turn
+        # Diagnostic and other controller-owned calls may use a request-local
+        # tool catalog. Sanitize their receipts against that same catalog rather
+        # than the main agent's global TOOL_DEFINITIONS.
         sanitized = _prepare_messages_for_next_model_turn(
-            _sanitize_messages_for_ollama(messages)
+            _sanitize_messages_for_ollama(messages, tool_definitions=tools)
         )
         output = []
         system_parts: list[str] = []
@@ -373,7 +378,7 @@ class LlamaCppClient:
         with self._request_lock:
             self._recover_after_timeout()
             selected = model or db.get_app_setting("selected_llama_cpp_model", self.model)
-            model_messages = self._safe_messages(messages, selected)
+            model_messages = self._safe_messages(messages, selected, tools=tools)
             task_id = _current_task_id()
             from .core import _CURRENT_MODEL_CONTEXT
             context_limit = _CURRENT_MODEL_CONTEXT.get() or settings.llama_cpp_context
