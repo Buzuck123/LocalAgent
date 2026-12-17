@@ -3352,7 +3352,7 @@ def _build_tool_messages(tool_name: str, content: str) -> list[dict]:
     except (TypeError, json.JSONDecodeError):
         return [message]
     result = payload.get("result") if isinstance(payload, dict) else None
-    if tool_name == "terminal" and isinstance(result, dict) and "_terminal_text" in result:
+    if tool_name in _TERMINAL_CONTROL_TOOLS and isinstance(result, dict) and "_terminal_text" in result:
         # The tool message itself is the terminal screen transcript, not a JSON
         # wrapper. Keep operation/cursor/exit metadata only in the local checkpoint.
         internal = dict(result)
