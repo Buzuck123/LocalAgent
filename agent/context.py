@@ -310,7 +310,12 @@ def compact_messages(
         dict(m) for m in messages if isinstance(m, dict) and m.get("role") == "system"
         and not str(m.get("content", "")).startswith((CONTEXT_SUMMARY_MARKER, PLAN_CONTEXT_MARKER))
     ]
-    non_system = [dict(m) for m in messages if isinstance(m, dict) and m.get("role") != "system"]
+    non_system = [
+        dict(m) for m in messages if isinstance(m, dict) and m.get("role") != "system"
+        and not (m.get("role") == "user" and str(m.get("content") or "").startswith(
+            "Уточнение планировщика для продолжения того же этапа:"
+        ))
+    ]
     goal_message = None
     goal_index = None
     for index, message in enumerate(non_system):
@@ -353,7 +358,10 @@ def compact_messages(
     # live context. They are protected from truncation in the current task.
     legacy_user_messages = [m for m in prior if m.get("role") == "user"
                             and (not goal_event_id or m.get("_event_id") != goal_event_id)
-                            and m.get("content") != goal]
+                            and m.get("content") != goal
+                            and not str(m.get("content") or "").startswith(
+                                "Уточнение планировщика для продолжения того же этапа:"
+                            )]
     prior = [m for m in prior if m.get("role") != "user"]
     recent = legacy_user_messages + recent
     factual_history = prior + archived
