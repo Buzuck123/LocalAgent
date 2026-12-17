@@ -6,7 +6,7 @@ Use only supplied stage-relevant Project Knowledge and current stage details. Th
 
 
 def build_context_package(llm_call, knowledge: str, stage: dict,
-                          max_chars: int = 18_000) -> str:
+                          max_chars: int = 18_000, *, token_budget: int | None = None, model: str | None = None) -> str:
     payload = (
         f"Project knowledge (authoritative description, not guaranteed to match files):\n{knowledge}\n\n"
         f"Current stage:\n{stage.get('description', '')}\n"
@@ -19,6 +19,13 @@ def build_context_package(llm_call, knowledge: str, stage: dict,
     content = str((response.get("message") or {}).get("content") or "").strip()
     if not content:
         raise ValueError("Context Builder returned an empty Context Package")
-    if len(content) > max_chars:
+    if token_budget is not None:
+        from .context import estimate_tokens
+        content = content[:max(256, min(max_chars, int(token_budget) * 3))]
+        while content and estimate_tokens([{"role": "user", "content": content}], model=model) > token_budget:
+            content = content[:max(128, int(len(content) * 0.85))].rstrip()
+        if not content:
+            raise ValueError("Context Package cannot fit the allocated Executor context budget")
+    elif len(content) > max_chars:
         content = content[:max_chars].rstrip() + "\n\n[Context Package trimmed to its configured character budget.]"
     return content
