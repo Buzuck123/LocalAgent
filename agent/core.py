@@ -35,7 +35,7 @@ from .orchestration import (
 )
 from .context import (compact_messages, CONTEXT_SUMMARY_MARKER,
                       retrieve_tool_result_fragment, ensure_event_ids,
-                      deduplicate_event_ids, context_growth_forecast, estimate_tokens)
+                      deduplicate_event_ids, context_growth_forecast, estimate_tokens, compact_tool_output)
 from .terminal_diagnostics import build_diagnostic_context
 from .planning import (
     create_plan,
@@ -5764,12 +5764,17 @@ class Agent:
                     if task.get("project_id"):
                         try:
                             knowledge_text = project_knowledge.collect_executor_context_sources(_task_knowledge_host_root(task_id))
+                            executor_model = str(state.get("executor_model") or "qwen3.5:9b")
+                            executor_context_limit = int(checkpoint.get("executor_num_ctx") or checkpoint.get("model_num_ctx") or _CURRENT_MODEL_CONTEXT.get() or settings.ollama_context_fallback)
                             active_stage_for_context["context_package"] = build_context_package(
                                 lambda prompt_messages, prompt_tools=None: _client_chat(
                                     prompt_messages, prompt_tools, reasoning=reasoning,
                                     model=state.get("planner_model") or "bonsai2.5-27b",
                                 ),
                                 knowledge_text, active_stage_for_context,
+                                max_chars=1_000_000,
+                                token_budget=max(256, int(executor_context_limit * 0.20)),
+                                model=executor_model,
                             )
                         except Exception as context_exc:
                             logger.warning("Context Package generation failed; Executor will receive stage-only context: %s", context_exc)
@@ -6269,14 +6274,12 @@ class Agent:
                         model=selected_model,
                     )
                 context_stats = measure_context()
-                if context_stats["usage_ratio"] >= 0.50 or context_stats["projected_ratio"] >= 0.50:
-                    messages, duplicate_events_removed = deduplicate_event_ids(messages)
-                    if duplicate_events_removed:
-                        state["context_deduplicated_events"] = int(state.get("context_deduplicated_events", 0)) + duplicate_events_removed
-                        state["messages"] = messages
-                        save_checkpoint(state)
-                        # Recompute after safe ID-only deduplication; never compare event text.
-                        context_stats = measure_context()
+                messages, duplicate_events_removed = deduplicate_event_ids(messages)
+                if duplicate_events_removed:
+                    state["context_deduplicated_events"] = int(state.get("context_deduplicated_events", 0)) + duplicate_events_removed
+                    state["messages"] = messages
+                    save_checkpoint(state)
+                context_stats = measure_context()
                 state["context_stats"] = context_stats
                 if context_stats["usage_ratio"] >= 0.60 or context_stats["projected_ratio"] >= 0.60:
                     state["context_growth_forecast"] = {
@@ -6299,12 +6302,12 @@ class Agent:
                     # Budget the compacted projection from the selected context,
                     # not from a fixed 24k-character summary. Re-run deterministic
                     # compaction with a smaller recent tail until it fits.
-                    target_tokens = max(1024, int(num_ctx * 0.48))
+                    target_tokens = max(1024, int(num_ctx * 0.65))
                     summary_char_budget = max(1800, min(9000, int(target_tokens * 1.65)))
                     compacted = None
                     summary = ""
                     archived = []
-                    for keep_recent in (8, 5, 3, 1):
+                    for keep_recent in (24, 16, 12, 8):
                         compacted, summary, archived = compact_messages(
                             messages,
                             goal=(task["user_message"] if state.get("execution_mode") == "simple" else str((current_step(plan) or {}).get("task_prompt") or (current_step(plan) or {}).get("description") or "Текущий этап")),
@@ -6606,13 +6609,16 @@ class Agent:
                             count = int(attempts.get(active_step["id"], 0)) + 1
                             attempts[active_step["id"]] = count
                             if count <= 3:
-                                # Keep this exact Executor transcript; Planner's new
-                                # instruction is appended as a clarification only.
-                                messages.append({
-                                    "role": "user",
-                                    "content": "Уточнение планировщика для продолжения того же этапа:\n"
-                                               + decision["task_prompt"].strip(),
-                                })
+                                # Keep one current stage-instruction block; replace the prior continuation.
+                                stage_message = next((item for item in messages if isinstance(item, dict) and item.get("role") == "user" and '"stage_instruction"' in str(item.get("content") or "")), None)
+                                if stage_message is not None:
+                                    try:
+                                        stage_payload = json.loads(stage_message["content"])
+                                    except (TypeError, json.JSONDecodeError):
+                                        stage_payload = None
+                                    if isinstance(stage_payload, dict):
+                                        stage_payload["stage_instruction"] = str(active_step.get("task_prompt") or "") + "\n\nCurrent Planner continuation (replaces previous continuation):\n" + decision["task_prompt"].strip()
+                                        stage_message["content"] = json.dumps(stage_payload, ensure_ascii=False)
                                 state["messages"] = messages
                                 state["plan"] = plan
                                 state["phase"] = "loop"
