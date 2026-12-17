@@ -23,7 +23,7 @@ def test_context_compaction_keeps_system_goal_and_recent_tool_pair():
     assert any(m.get("role") == "user" and m.get("content") == "current task" for m in compacted)
     assert "prior.txt" in summary
     assert "stale next_actions" not in summary
-    assert "LOCAL_AGENT_CONTEXT_SUMMARY_V2" in summary
+    assert "LOCAL_AGENT_CONTEXT_SUMMARY_V3" in summary
     assert archived
     assert compacted[-1]["content"] == "current answer"
     assert not (compacted[-1].get("role") == "tool")
@@ -310,3 +310,41 @@ def test_context_forecast_reports_script_aware_estimator():
         model="qwen3.5:9b",
     )
     assert stats["estimate_kind"] == "conservative_script_aware_heuristic"
+
+
+def test_compaction_preserves_every_user_message_verbatim():
+    messages = [
+        {"role": "system", "content": "system"},
+        {"role": "user", "content": "initial goal"},
+        {"role": "assistant", "content": "old response"},
+        {"role": "user", "content": "IMPORTANT-CLARIFICATION-" + "x" * 5000},
+        {"role": "assistant", "content": "middle response"},
+        {"role": "user", "content": "latest clarification"},
+        {"role": "assistant", "content": "latest answer"},
+    ]
+    compacted, summary, archived = compact_messages(messages, goal="initial goal", keep_recent=1)
+    users = [m["content"] for m in compacted if m.get("role") == "user"]
+    assert users == ["initial goal", "IMPORTANT-CLARIFICATION-" + "x" * 5000, "latest clarification"]
+    assert "IMPORTANT-CLARIFICATION-" + "x" * 5000 not in summary
+    assert archived
+
+
+def test_compaction_counts_tool_call_and_result_as_one_recent_interaction():
+    call = {"role": "assistant", "tool_calls": [{"id": "c1", "function": {"name": "terminal", "arguments": {"command": "pytest"}}}], "_event_id": "call-1"}
+    result = {"role": "tool", "tool_name": "terminal", "content": "pytest: 2 failed", "_event_id": "result-1"}
+    messages = [{"role": "system", "content": "system"}, {"role": "user", "content": "goal"},
+                {"role": "assistant", "content": "old assistant"}, call, result,
+                {"role": "assistant", "content": "latest assistant"}]
+    compacted, _, archived = compact_messages(messages, goal="goal", keep_recent=1)
+    assert call in compacted and result in compacted
+    assert not any(m.get("content") == "old assistant" for m in compacted)
+    assert any(m.get("content") == "old assistant" for m in archived)
+
+
+def test_deduplication_prefers_newest_message_with_same_event_id():
+    messages = [{"role": "tool", "tool_name": "terminal", "content": "short receipt", "_event_id": "tool-operation:abc"},
+                {"role": "tool", "tool_name": "terminal", "content": "FULL RESTORED OUTPUT", "_event_id": "tool-operation:abc"}]
+    compacted, removed = deduplicate_event_ids(messages)
+    assert removed == 1
+    assert len(compacted) == 1
+    assert compacted[0]["content"] == "FULL RESTORED OUTPUT"
