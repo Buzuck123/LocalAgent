@@ -174,57 +174,6 @@ def classify_failure(tool_name: str, arguments: dict, error_text: str) -> dict:
 
 
 
-def migrate_simple_action_evidence_to_plan(plan: dict[str, Any], step_tool_evidence: dict[str, Any]) -> int:
-    """Carry successful pre-plan tool receipts into the first planned stage.
-
-    Receipts from ``simple_action`` are task-level observations, not proof that a
-    particular stage is complete. The explicit marker lets the reviewer distinguish
-    them from evidence generated while executing the new stage. The operation is
-    idempotent so a restored checkpoint cannot duplicate migrated receipts.
-    """
-    if not isinstance(plan, dict) or not isinstance(step_tool_evidence, dict):
-        return 0
-    steps = plan.get("steps")
-    if not isinstance(steps, list):
-        return 0
-    target = next(
-        (step for step in steps if isinstance(step, dict) and step.get("status") != "completed"),
-        None,
-    )
-    source = step_tool_evidence.get("simple_action")
-    if not target or target.get("id") == "simple_action" or not isinstance(source, list) or not source:
-        return 0
-
-    target_id = target.get("id")
-    if not isinstance(target_id, str) or not target_id:
-        return 0
-    destination = step_tool_evidence.setdefault(target_id, [])
-    if not isinstance(destination, list):
-        destination = []
-        step_tool_evidence[target_id] = destination
-
-    existing = {
-        json.dumps(item, ensure_ascii=False, sort_keys=True, default=str)
-        for item in destination if isinstance(item, dict)
-        and item.get("migrated_from_step") == "simple_action"
-    }
-    migrated = 0
-    for receipt in source:
-        if not isinstance(receipt, dict):
-            continue
-        item = dict(receipt)
-        item["migrated_from_step"] = "simple_action"
-        item["evidence_scope"] = "task_level_before_planning"
-        fingerprint = json.dumps(item, ensure_ascii=False, sort_keys=True, default=str)
-        if fingerprint in existing:
-            continue
-        destination.append(item)
-        existing.add(fingerprint)
-        migrated += 1
-    step_tool_evidence[target_id] = destination[-20:]
-    return migrated
-
-
 def tool_call_fingerprint(tool_name: str, arguments: dict[str, Any]) -> str:
     """Stable fingerprint for an exact tool call, independent of dict key order."""
     try:
@@ -235,17 +184,8 @@ def tool_call_fingerprint(tool_name: str, arguments: dict[str, Any]) -> str:
 
 
 def _json_arguments(value: Any) -> dict[str, Any]:
-    """Read argument snapshots from both current and legacy checkpoint entries."""
-    if isinstance(value, dict):
-        return value
-    if isinstance(value, str):
-        try:
-            parsed = json.loads(value)
-            if isinstance(parsed, dict):
-                return parsed
-        except (TypeError, json.JSONDecodeError):
-            pass
-    return {}
+    """Return the structured argument snapshot stored by the current event protocol."""
+    return value if isinstance(value, dict) else {}
 
 
 def _canonical_recovery_path(value):
