@@ -142,13 +142,6 @@ def context_growth_forecast(messages: list[dict[str, Any]], num_ctx: int, *,
     }
 
 
-def needs_compaction(messages: list[dict[str, Any]], num_ctx: int, threshold: float = 0.70,
-                     model: str | None = None) -> bool:
-    try:
-        budget = max(2048, int(num_ctx) * threshold)
-    except (TypeError, ValueError):
-        budget = 19660
-    return estimate_tokens(messages, model=model) >= budget
 
 
 def _short(value: Any, limit: int = 500) -> str:
