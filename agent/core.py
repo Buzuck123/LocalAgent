@@ -589,6 +589,15 @@ def _estimate_context_media_tokens(messages):
                     total += int(attachment.get("frame_count") or 60) * 300 + 3000
                 except (TypeError, ValueError):
                     total += 21000
+        if not attachments and isinstance(message.get("content"), list):
+            for part in message.get("content") or []:
+                if not isinstance(part, dict):
+                    continue
+                part_type = str(part.get("type") or "").lower()
+                if part_type in {"image", "image_url", "input_image"}:
+                    total += 1120
+                elif part_type in {"audio", "input_audio", "video"}:
+                    total += 3000
     return total
 
 
