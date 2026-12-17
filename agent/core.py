@@ -5974,13 +5974,13 @@ class Agent:
                                 if result is None:
                                     if name == "discover_project_context":
                                         args = dict(args)
-                                        args["_context_budget_tokens"] = max(0, _remaining_context_char_budget(
+                                        args["_context_budget_tokens"] = int(max(0, _remaining_context_char_budget(
                                             messages,
                                             _CURRENT_MODEL_CONTEXT.get() or checkpoint.get("model_num_ctx") or settings.ollama_context_fallback,
                                             state.get("executor_model") or checkpoint.get("model"),
                                             target_ratio=0.80,
                                             response_reserve_tokens=checkpoint.get("model_num_predict"),
-                                        ) // 1.5)
+                                        ) / 1.5))
                                     result = _dispatch_tool_for_task(
                                         name, args, task_id, operation_id,
                                         context_messages=messages,
