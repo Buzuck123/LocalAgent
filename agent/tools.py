@@ -679,13 +679,17 @@ def _dispatch_tool_impl(name: str, arguments: dict[str, Any], *, task_id: str | 
             str(checkpoint.get("planner_model") or "bonsai2.5-27b")
             if isinstance(checkpoint, dict) else "bonsai2.5-27b"
         )
+        executor_model = (
+            str(checkpoint.get("executor_model") or checkpoint.get("model") or planner_model)
+            if isinstance(checkpoint, dict) else planner_model
+        )
         answer = discover_context(
             lambda messages, tools=None: _client_chat(
                 messages, tools, reasoning=False, model=planner_model
             ),
             knowledge, str(arguments.get("query") or ""),
             token_budget=arguments.get("_context_budget_tokens"),
-            model=planner_model,
+            model=executor_model,
         )
         return {"ok": True, "project_id": current_task["project_id"], "answer": answer}
     if name == "terminal":
