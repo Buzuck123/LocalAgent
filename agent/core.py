@@ -964,7 +964,7 @@ def _guard_loaded_file_context(result: dict[str, Any], messages: list[dict[str, 
                     "Не удалось загрузить файл непосредственно в модель.\n"
                     "Причина: по консервативной оценке превышается доступное контекстное окно "
                     f"(текущая история и инструменты: около {base_tokens} токенов; "
-                    f"файл: около {loaded_tokens}; резерв ответа: {reserve}; лимит: {limit}).\n"
+                    f"файл: около {loaded_tokens}; резерв ответа: {reserve}; целевой лимит 80%: {target_limit}).\n"
                     + (
                         "Файл не был передан для анализа. Повтори вызов с меньшим length; для продолжения используй start=next_start."
                         if kind == "text" else
@@ -6051,7 +6051,7 @@ class Agent:
                                             try:
                                                 requested_length = max(1, int(args.get("length", 1_000_000)))
                                             except (TypeError, ValueError):
-                                                requested_length = 80000
+                                                requested_length = 1_000_000
                                             args["length"] = min(requested_length, file_chars)
                                     if result is None:
                                         result = _dispatch_tool_for_task(
