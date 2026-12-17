@@ -410,10 +410,10 @@ def test_context_discovery_uses_remaining_executor_token_budget():
 
 def test_terminal_output_classes_have_distinct_limits():
     from agent.core import _terminal_output_mode
-    assert _terminal_output_mode("pip install requests") == ("install", 1800)
-    assert _terminal_output_mode("cmake --build .") == ("compile", 3400)
-    assert _terminal_output_mode("pytest -q") == ("tests", 2800)
-    assert _terminal_output_mode("web-search local llm agents") == ("web", 2400)
+    assert _terminal_output_mode("pip install requests") == ("install", 1200)
+    assert _terminal_output_mode("cmake --build .") == ("compile", 2600)
+    assert _terminal_output_mode("pytest -q") == ("tests", 2200)
+    assert _terminal_output_mode("web-search local llm agents") == ("web", 1800)
     assert _terminal_output_mode("cat huge.log") == ("file", None)
     assert _terminal_output_mode("custom-command --verbose") == ("unknown", None)
 
