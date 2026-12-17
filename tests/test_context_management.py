@@ -17,7 +17,7 @@ def test_context_compaction_keeps_system_goal_and_recent_tool_pair():
     compacted, summary, archived = compact_messages(
         messages, goal="current task", prior_archived_messages=[
             {"role": "tool", "tool_name": "list_files", "content": json.dumps({"ok": True, "result": {"entries": ["prior.txt"]}})}
-        ], previous_summary="stale next_actions: build the whole project now", keep_recent=3
+        ], previous_summary="stale next_actions: build the whole project now", keep_recent=2
     )
     assert compacted[0]["content"] == "system prompt"
     assert any(m.get("role") == "user" and m.get("content") == "current task" for m in compacted)
@@ -335,7 +335,7 @@ def test_compaction_counts_tool_call_and_result_as_one_recent_interaction():
     messages = [{"role": "system", "content": "system"}, {"role": "user", "content": "goal"},
                 {"role": "assistant", "content": "old assistant"}, call, result,
                 {"role": "assistant", "content": "latest assistant"}]
-    compacted, _, archived = compact_messages(messages, goal="goal", keep_recent=1)
+    compacted, _, archived = compact_messages(messages, goal="goal", keep_recent=2)
     assert call in compacted and result in compacted
     assert not any(m.get("content") == "old assistant" for m in compacted)
     assert any(m.get("content") == "old assistant" for m in archived)
