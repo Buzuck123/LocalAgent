@@ -890,7 +890,6 @@ def _guard_loaded_file_context(result: dict[str, Any], messages: list[dict[str, 
         target_limit = int(limit * 0.80)
         tool_schema = {"role": "system", "content": json.dumps(TOOL_DEFINITIONS, ensure_ascii=False, default=str)}
         base_tokens = estimate_tokens([*messages, tool_schema], model=model)
-        from .attachments import MAX_MODEL_INPUT_TOKENS
         # Text estimation does not see Ollama's images[] payloads. Count media
         # already present in the conversation and prior load_file_for_model receipts.
         prior_media_tokens = 0
@@ -898,17 +897,7 @@ def _guard_loaded_file_context(result: dict[str, Any], messages: list[dict[str, 
         for history_message in messages:
             if not isinstance(history_message, dict):
                 continue
-            if history_message.get("role") == "tool" and history_message.get("tool_name") == "load_file_for_model":
-                try:
-                    receipt = json.loads(history_message.get("content") or "{}")
-                    loaded_result = receipt.get("result", {}) if isinstance(receipt, dict) else {}
-                    if isinstance(loaded_result, dict) and loaded_result.get("kind") == "text":
-                        prior_file_text_tokens += estimate_tokens(
-                            [{"role": "user", "content": str(loaded_result.get("extracted_text") or "")}],
-                            model=model,
-                        )
-                except Exception:
-                    pass
+
             history_attachments = history_message.get("attachments", [])
             for history_attachment in history_attachments if isinstance(history_attachments, list) else []:
                 if not isinstance(history_attachment, dict):
@@ -988,22 +977,7 @@ def _guard_loaded_file_context(result: dict[str, Any], messages: list[dict[str, 
                 "available_context_tokens": max(0, target_limit - base_tokens - reserve - safety_margin),
             }
 
-        if prior_file_text_tokens + prior_media_tokens + loaded_tokens > MAX_MODEL_INPUT_TOKENS:
-            return {
-                "ok": False,
-                "file_not_loaded": True,
-                "error": (
-                    f"Новое вложение требует примерно {loaded_tokens:,} токенов; ранее загруженные файлы/медиа требуют около {prior_file_text_tokens + prior_media_tokens:,}. "
-                    f"Суммарно это превышает бюджет входа файлов в {MAX_MODEL_INPUT_TOKENS:,} токенов. "
-                    + (
-                        "Файл не был передан частично; уменьши length и читай текст последовательными фрагментами через next_start."
-                        if kind == "text" else
-                        "Файл не был передан; уменьши визуальный/мультимодальный объём или раздели материалы на несколько запросов."
-                    )
-                ),
-                "input_budget_tokens": MAX_MODEL_INPUT_TOKENS,
-                "estimated_input_tokens": loaded_tokens,
-            }
+
         return result
     except Exception as exc:
         # If estimation itself fails, do not reject the file on a guess.
