@@ -445,3 +445,14 @@ def test_file_context_guard_drops_optional_visuals_before_rejecting_text(monkeyp
     assert result["ok"] is True
     assert result["_model_attachments"] == []
     assert "Визуальные страницы" in result["note"]
+
+
+def test_file_context_budget_can_exceed_old_fixed_32k_limit_when_window_allows():
+    from agent.core import _guard_loaded_file_context
+    result = _guard_loaded_file_context(
+        {"ok": True, "kind": "text", "name": "large-but-fitting.txt", "extracted_text": "x" * 150000},
+        [],
+        {"model_num_ctx": 100000, "model_num_predict": 4096},
+        "qwen3.5:9b",
+    )
+    assert result["ok"] is True
