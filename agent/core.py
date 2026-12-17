@@ -6202,7 +6202,7 @@ class Agent:
                                     mode, fixed_limit = _terminal_output_mode(command_text)
                                     context_limit = (_CURRENT_MODEL_CONTEXT.get() or checkpoint.get("model_num_ctx") or settings.ollama_context_fallback)
                                     available_chars = _remaining_context_char_budget(
-                                        messages, context_limit, selected_model, target_ratio=0.80,
+                                        messages, context_limit, (state.get("executor_model") or checkpoint.get("model")), target_ratio=0.80,
                                         response_reserve_tokens=checkpoint.get("model_num_predict"),
                                     )
                                     output_limit = min(fixed_limit, available_chars) if fixed_limit is not None else available_chars
