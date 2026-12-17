@@ -3566,8 +3566,7 @@ def _planning_context_snapshot(plan, state=None, messages=None):
             if content:
                 recent.append({"role": "user", "content": content[:1200]})
         elif role == "assistant" and message.get("tool_calls"):
-            # Keep only active tool names and schema-approved arguments; legacy
-            # terminal operation IDs and retired subtool calls stay controller-side.
+            # Keep only active tool names and schema-approved arguments; runtime operation IDs stay controller-side.
             visible_calls = _model_visible_tool_calls(message.get("tool_calls"))
             if visible_calls:
                 recent.append({"role": "assistant_tool_calls", "tool_calls": visible_calls})
@@ -6204,15 +6203,15 @@ class Agent:
 
                         tool_result_ok = False
                         tool_failure_info = None
-                        legacy_tool_ok = False
-                        legacy_failure_info = None
+                        tool_result_succeeded = False
+                        tool_failure_info = None
                         try:
                             parsed_tool_content = json.loads(content)
-                            legacy_tool_ok = (
+                            tool_result_succeeded = (
                                 isinstance(parsed_tool_content, dict)
                                 and parsed_tool_content.get("ok") is True
                             )
-                            if not legacy_tool_ok and not controller_blocked:
+                            if not tool_result_succeeded and not controller_blocked:
                                 failure_blob = (
                                     parsed_tool_content.get("error")
                                     or parsed_tool_content.get("result")
@@ -6223,23 +6222,23 @@ class Agent:
                                         failure_blob.get("error")
                                         or json.dumps(failure_blob, ensure_ascii=False, default=str)
                                     )
-                                legacy_failure_info = classify_failure(
+                                tool_failure_info = classify_failure(
                                     name, args, str(failure_blob)
                                 )
                         except (TypeError, json.JSONDecodeError):
-                            legacy_failure_info = classify_failure(name, args, content)
+                            tool_failure_info = classify_failure(name, args, content)
 
                         # Count every unsuccessful dispatch exactly once, regardless
                         # of whether it returned an error payload or raised an exception.
                         if step_id_at_tool_start is not None and not controller_blocked:
-                            if legacy_tool_ok:
+                            if tool_result_succeeded:
                                 step_tool_failures[step_id_at_tool_start] = 0
                             else:
                                 step_tool_failures[step_id_at_tool_start] = (
                                     int(step_tool_failures.get(step_id_at_tool_start, 0)) + 1
                                 )
 
-                        if legacy_tool_ok:
+                        if tool_result_succeeded:
                             state["unresolved_tool_contract_errors"] = []
 
                             history = state.setdefault("tool_failure_history", [])
@@ -6254,15 +6253,15 @@ class Agent:
                             del history[:-40]
                         if not controller_blocked:
                             update_task_state(state, tool_name=name, arguments=args, result=content,
-                                              success=legacy_tool_ok, failure=legacy_failure_info)
+                                              success=tool_result_succeeded, failure=tool_failure_info)
                         if controller_blocked:
                             pass
-                        elif legacy_tool_ok:
+                        elif tool_result_succeeded:
                             state["simple_consecutive_failures"] = 0
                             state["simple_last_plan_review_failure_count"] = 0
                             state.pop("simple_last_failure_signature", None)
                         else:
-                            failure_category = str((legacy_failure_info or {}).get("category") or "tool_failure")
+                            failure_category = str((tool_failure_info or {}).get("category") or "tool_failure")
                             failure_signature = f"{name}:{failure_category}"
                             if state.get("simple_last_failure_signature") == failure_signature:
                                 state["simple_consecutive_failures"] = int(state.get("simple_consecutive_failures", 0) or 0) + 1
@@ -6276,9 +6275,9 @@ class Agent:
                             detail=(
                                 _tool_activity_label(name, args) + " → заблокировано: активная terminal-операция"
                                 if controller_blocked else
-                                _tool_activity_label(name, args) + (" → подтверждено" if legacy_tool_ok else " → ошибка/неподтверждённый результат")
+                                _tool_activity_label(name, args) + (" → подтверждено" if tool_result_succeeded else " → ошибка/неподтверждённый результат")
                             ),
-                            status="blocked" if controller_blocked else ("succeeded" if legacy_tool_ok else "failed"),
+                            status="blocked" if controller_blocked else ("succeeded" if tool_result_succeeded else "failed"),
                         )
                         raw_archive = state.setdefault("raw_tool_result_archive", {})
                         visible_content = _model_visible_tool_content(name, content)
@@ -6836,13 +6835,6 @@ class Agent:
                             count = int(attempts.get(active_step["id"], 0)) + 1
                             attempts[active_step["id"]] = count
                             if count <= 3:
-                                # Migrate old checkpoints by removing accumulated Planner clarifications.
-                                messages = [item for item in messages if not (
-                                    isinstance(item, dict) and item.get("role") == "user"
-                                    and str(item.get("content") or "").startswith(
-                                        "Уточнение планировщика для продолжения того же этапа:"
-                                    )
-                                )]
                                 # Keep one current stage-instruction block; replace the prior continuation.
                                 stage_message = next((item for item in messages if isinstance(item, dict) and item.get("role") == "user" and '"stage_instruction"' in str(item.get("content") or "")), None)
                                 if stage_message is not None:
