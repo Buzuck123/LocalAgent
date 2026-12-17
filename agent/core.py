@@ -526,22 +526,80 @@ def tools_for_task(goal: str, step_description: str = "", *, project_context_ena
     return definitions
 
 
-def _run_internal_tool(name, args, result_archive, tool_definitions=None):
-    # Validate every model-proposed call against the same schema exposed to Ollama,
-    # including internal tools. This is a contract check, not a security boundary.
-    # An explicitly empty list means that this turn has no tools. Do not use
-    # truthiness here: falling back to the global registry silently re-enabled
-    # tools that were deliberately withheld for direct multimodal answers.
+def _run_internal_tool(name, args, result_archive, tool_definitions=None,
+                      context_messages=None, context_limit=None, model=None):
     definitions = TOOL_DEFINITIONS if tool_definitions is None else tool_definitions
     validate_tool_call(name, args, definitions)
     if name != "get_tool_result":
         return None
-    return retrieve_tool_result_fragment(
-        result_archive,
-        args.get("result_id"),
-        args.get("start", 0),
-        args.get("length", 4000),
+    available_chars = _remaining_context_char_budget(
+        context_messages or [], context_limit, model, target_ratio=0.80,
     )
+    try:
+        requested = max(1, int(args.get("length", 1_000_000)))
+    except (TypeError, ValueError):
+        requested = 1_000_000
+    length = min(requested, max(1, available_chars))
+    return retrieve_tool_result_fragment(result_archive, args.get("result_id"), args.get("start", 0), length)
+
+def _remaining_context_char_budget(messages, context_limit, model=None, *, target_ratio=0.80):
+    """Estimate safe room for an additional result, including tool schemas."""
+    try:
+        limit = max(1, int(context_limit or settings.ollama_context_fallback))
+    except (TypeError, ValueError):
+        limit = int(settings.ollama_context_fallback)
+    schema = {"role": "system", "content": json.dumps(TOOL_DEFINITIONS, ensure_ascii=False, default=str)}
+    used = estimate_tokens([*(messages or []), schema], model=model)
+    # Keep room for the next assistant turn and tokenizer-estimation error.
+    return max(0, int(limit * target_ratio) - used - 512) * 2
+
+
+def _terminal_output_mode(command):
+    text = str(command or "").lower()
+    if re.search(r"\b(apt(-get)?\s+install|pip3?\s+install|npm\s+(install|i)\b|pnpm\s+(add|install)|yarn\s+add|cargo\s+add|go\s+get)\b", text):
+        return "install", 1800
+    if re.search(r"\b(pytest|unittest|tox|nox|jest|vitest|mocha|cargo\s+test|go\s+test|npm\s+test|pnpm\s+test)\b", text):
+        return "tests", 2800
+    if re.search(r"\b(make|cmake|ninja|gcc|g\+\+|clang|cargo\s+build|go\s+build|npm\s+run\s+build|pnpm\s+build|tsc|webpack|vite\s+build)\b", text):
+        return "compile", 3400
+    if re.search(r"\b(web-search|curl|wget|lynx|links)\b", text):
+        return "web", 2400
+    if re.search(r"\b(cat|less|more|head|tail|sed|awk|grep|rg|find)\b", text):
+        return "file", None
+    return "unknown", None
+
+
+def _restore_full_tool_result(messages, retrieval):
+    """Replace the original compact receipt once the complete archived result is restored."""
+    if not isinstance(retrieval, dict) or not retrieval.get("ok"):
+        return False
+    if retrieval.get("start") != 0 or retrieval.get("has_more"):
+        return False
+    result_id = retrieval.get("result_id")
+    try:
+        archived = json.loads(str(retrieval.get("content") or ""))
+    except (TypeError, json.JSONDecodeError):
+        return False
+    if not isinstance(archived, dict) or not isinstance(archived.get("content"), str):
+        return False
+    for message in reversed(messages or []):
+        if not isinstance(message, dict) or message.get("role") != "tool":
+            continue
+        internal = message.get("_localagent_internal")
+        matched = isinstance(internal, dict) and internal.get("result_id") == result_id
+        if not matched:
+            try:
+                payload = json.loads(str(message.get("content") or ""))
+                matched = isinstance(payload, dict) and payload.get("result_id") == result_id
+            except (TypeError, json.JSONDecodeError):
+                matched = False
+        if matched:
+            message["content"] = archived["content"]
+            message["tool_name"] = archived.get("tool_name") or message.get("tool_name")
+            if isinstance(internal, dict):
+                internal["_full_output_restored"] = True
+            return True
+    return False
 
 def _goal_requires_action(goal):
     """Conservative host-side guard for clear imperative/action requests."""
@@ -5898,7 +5956,13 @@ class Agent:
                                 result = _run_internal_tool(
                                     name, args, state.setdefault("tool_result_archive", {}),
                                     tool_definitions=available_for_validation,
+                                    context_messages=messages,
+                                    context_limit=(_CURRENT_MODEL_CONTEXT.get() or checkpoint.get("model_num_ctx") or settings.ollama_context_fallback),
+                                    model=(state.get("executor_model") or checkpoint.get("model")),
                                 )
+                                if name == "get_tool_result" and isinstance(result, dict) and _restore_full_tool_result(messages, result):
+                                    result = {"ok": True, "restored": True, "result_id": result.get("result_id"),
+                                              "message": "Полный результат восстановлен и заменил сокращённую квитанцию в истории."}
                                 if result is None:
                                     result = _dispatch_tool_for_task(
                                         name, args, task_id, operation_id,
