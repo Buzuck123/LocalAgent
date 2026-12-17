@@ -5550,6 +5550,7 @@ class Agent:
                     checkpoint.get("executor_model") or checkpoint.get("model") or "qwen3.5:9b",
                 ),
                 "executor_stage_id": checkpoint.get("executor_stage_id"),
+                "executor_context_id": checkpoint.get("executor_context_id") or uuid.uuid4().hex,
                 "stage_revision_history": checkpoint.get("stage_revision_history", {}) if isinstance(checkpoint.get("stage_revision_history", {}), dict) else {},
                 "stage_revision_counts": checkpoint.get("stage_revision_counts", {}) if isinstance(checkpoint.get("stage_revision_counts", {}), dict) else {},
                 "round": round_index,
@@ -5604,7 +5605,7 @@ class Agent:
                         {"role": "system", "content": SYSTEM_PROMPT},
                         {"role": "user", "content": str(task.get("user_message") or "")},
                     ]
-                    state["event_archive"] = []
+                    state["executor_context_id"] = None
                     state["context_summary"] = ""
                     state["context_compactions"] = 0
                     state["tool_result_archive"] = {}
@@ -5907,6 +5908,7 @@ class Agent:
                 active_stage_for_context = current_step(plan) if state.get("execution_mode") != "simple" else None
                 if active_stage_for_context is not None and state.get("executor_stage_id") != active_stage_for_context.get("id"):
                     stage_id = active_stage_for_context["id"]
+                    state["executor_context_id"] = uuid.uuid4().hex
                     try:
                         git_receipt = _git_task_checkpoint(
                             cid, task_id, f"Before stage {stage_id}: {active_stage_for_context.get('description', '')[:100]}"
@@ -6499,7 +6501,8 @@ class Agent:
                 # condensations explicitly list the IDs replaced in the active view.
                 event_archive = state.setdefault("event_archive", [])
                 ensure_event_ids(messages)
-                appended_events = append_event_archive(event_archive, messages)
+                event_scope_id = state.get("executor_context_id")
+                appended_events = append_event_archive(event_archive, messages, scope_id=event_scope_id)
                 if appended_events:
                     state["event_archive"] = event_archive
                     state["messages"] = messages
@@ -6510,7 +6513,7 @@ class Agent:
                         if isinstance(item, dict) and item.get("_event_id")
                     }
                     prior_archive = [
-                        item for item in latest_archived_messages(event_archive)
+                        item for item in latest_archived_messages(event_archive, scope_id=event_scope_id)
                         if item.get("_event_id") not in current_ids
                     ]
                     target_tokens = max(1024, int(num_ctx * 0.65))
@@ -6574,6 +6577,7 @@ class Agent:
                     ]))
                     append_condensation_event(
                         event_archive, forgotten_ids, summary, len(event_archive),
+                        scope_id=event_scope_id,
                     )
                     state["event_archive"] = event_archive
                     state["last_condensation"] = {
@@ -6818,7 +6822,7 @@ class Agent:
                                 # tool/context archives before the next stage.
                                 messages = [{"role": "system", "content": SYSTEM_PROMPT}]
                                 state["messages"] = messages
-                                state["event_archive"] = []
+                                state["executor_context_id"] = None
                                 state["context_summary"] = ""
                                 state["context_compactions"] = 0
                                 state["tool_result_archive"] = {}
@@ -6970,7 +6974,7 @@ class Agent:
                                 state.setdefault("step_tool_failures", {}).pop(active_step["id"], None)
                                 # Planner keeps the concise failed-attempt receipt above;
                                 # Executor starts with no transcript, archives or stale errors.
-                                state["event_archive"] = []
+                                state["executor_context_id"] = None
                                 state["context_summary"] = ""
                                 state["context_compactions"] = 0
                                 state["tool_result_archive"] = {}
@@ -7175,7 +7179,7 @@ class Agent:
                             # all previous plan-version context from the active workspace.
                             messages = [{"role": "system", "content": SYSTEM_PROMPT}]
                             state["messages"] = messages
-                            state["event_archive"] = []
+                            state["executor_context_id"] = None
                             state["context_summary"] = ""
                             state["context_compactions"] = 0
                             state["tool_result_archive"] = {}
