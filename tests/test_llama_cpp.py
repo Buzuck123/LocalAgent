@@ -12,6 +12,51 @@ def test_model_profile_uses_configured_server_context():
     assert profile["source"] == "llama_cpp_config_fallback_unconfirmed"
 
 
+def test_diagnostic_tool_receipt_uses_request_local_tool_catalog():
+    diagnostic_tools = [{
+        "type": "function",
+        "function": {
+            "name": "get_additional_terminal_diagnostics",
+            "description": "Get a fresh terminal snapshot",
+            "parameters": {
+                "type": "object",
+                "properties": {"reason": {"type": "string"}},
+                "required": ["reason"],
+            },
+        },
+    }]
+    messages = [
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [{
+                "id": "call_diagnostic_snapshot",
+                "type": "function",
+                "function": {
+                    "name": "get_additional_terminal_diagnostics",
+                    "arguments": {"reason": "Check whether the operation is still running"},
+                },
+            }],
+        },
+        {
+            "role": "tool",
+            "tool_name": "get_additional_terminal_diagnostics",
+            "content": '{"ok": true, "operation_state": "running"}',
+        },
+    ]
+
+    result = LlamaCppClient._safe_messages(
+        messages, "bonsai", tools=diagnostic_tools,
+    )
+
+    assert result[0]["tool_calls"][0]["function"]["name"] == "get_additional_terminal_diagnostics"
+    assert result[1] == {
+        "role": "tool",
+        "content": '{"ok": true, "operation_state": "running"}',
+        "tool_call_id": "call_diagnostic_snapshot",
+    }
+
+
 def test_openai_tool_receipt_is_paired_with_call_id():
     messages = [
         {
@@ -98,20 +143,34 @@ def test_streaming_openai_tool_call_is_normalized(monkeypatch):
     opener = FakeOpener(response)
     client = LlamaCppClient()
     client.opener = opener
+    sanitizer_calls = []
+    original_safe_messages = client._safe_messages
+
+    def capture_safe_messages(messages, model, tools=None):
+        sanitizer_calls.append(tools)
+        return original_safe_messages(messages, model, tools=tools)
+
+    monkeypatch.setattr(client, "_safe_messages", capture_safe_messages)
     monkeypatch.setattr("agent.llama_cpp._current_task_id", lambda: "task-1")
     trace_events = []
     monkeypatch.setattr("agent.llama_cpp.db.record_debug_trace",
                         lambda task_id, event_type, payload, **kwargs: trace_events.append(
                             (event_type, dict(payload))) or "trace-event")
 
-    result = client.chat([{"role": "user", "content": "show cwd"}], tools=[{
+    request_tools = [{
         "type": "function",
         "function": {
             "name": "terminal",
             "description": "Run terminal",
             "parameters": {"type": "object", "properties": {"command": {"type": "string"}}},
         },
-    }], model="bonsai")
+    }]
+    result = client.chat(
+        [{"role": "user", "content": "show cwd"}],
+        tools=request_tools,
+        model="bonsai",
+    )
+    assert sanitizer_calls == [request_tools]
 
     assert result["message"]["tool_calls"][0]["id"] == "call_abc"
     assert result["message"]["tool_calls"][0]["function"]["arguments"] == {"command": "pwd"}
