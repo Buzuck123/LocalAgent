@@ -564,7 +564,7 @@ def _remaining_context_char_budget(messages, context_limit, model=None, *, targe
 def _model_context_budget(model, checkpoint=None):
     """Resolve context and generation limits for the model that will receive the next prompt."""
     checkpoint = checkpoint if isinstance(checkpoint, dict) else {}
-    fallback_context = checkpoint.get("model_num_ctx") or settings.ollama_context_fallback
+    fallback_context = checkpoint.get("model_num_ctx") or (settings.llama_cpp_context if checkpoint.get("provider") == "llama_cpp" else settings.ollama_context_fallback)
     fallback_predict = checkpoint.get("model_num_predict")
     profile = {}
     cache = checkpoint.setdefault("model_context_profiles", {})
@@ -589,7 +589,7 @@ def _model_context_budget(model, checkpoint=None):
 
 def _terminal_output_mode(command):
     text = str(command or "").lower()
-    if re.search(r"\b(apt(-get)?\s+install|pip3?\s+install|npm\s+(install|i)\b|pnpm\s+(add|install)|yarn\s+add|cargo\s+add|go\s+get)\b", text):
+    if re.search(r"\b(apt(-get)?\s+install|pip3?\s+install|npm\s+(install|i|ci)\b|pnpm\s+(add|install)|yarn\s+(add|install)|poetry\s+install|uv\s+sync|cargo\s+add|go\s+get)\b", text):
         return "install", 1800
     if re.search(r"\b(pytest|unittest|tox|nox|jest|vitest|mocha|cargo\s+test|go\s+test|npm\s+test|pnpm\s+test)\b", text):
         return "tests", 2800
@@ -644,7 +644,7 @@ def _compact_legacy_terminal_receipts(messages, context_limit, model, response_r
         if message.get("tool_name") not in _TERMINAL_CONTROL_TOOLS:
             continue
         internal = message.get("_localagent_internal")
-        if isinstance(internal, dict) and internal.get("_terminal_output") is not None:
+        if isinstance(internal, dict) and internal.get("_terminal_output") is not None and internal.get("result_id"):
             # compact_messages shallow-copies message dictionaries; copy nested
             # receipt metadata before mutation so retries see the untouched source.
             internal = dict(internal)
