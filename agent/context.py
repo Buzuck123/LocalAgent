@@ -38,35 +38,39 @@ def ensure_event_ids(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def deduplicate_event_ids(messages: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
-    """Remove repeated event IDs and exact duplicate system instructions.
+    """Deduplicate stable events, preferring the newest representation for an ID.
 
-    User/tool content is never compared: two independently-created events may
-    legitimately contain identical text. System instructions have no event ID,
-    so exact duplicate system messages are collapsed by content.
+    Newest wins so a restored full tool result can replace its compact receipt.
+    Text equality is never used as identity; identical independent user messages
+    remain distinct. Exact duplicate system instructions collapse to the first.
     """
-    seen: set[str] = set()
-    seen_system: set[str] = set()
+    last_index: dict[str, int] = {}
+    for index, message in enumerate(messages):
+        if not isinstance(message, dict) or message.get("role") == "system":
+            continue
+        event_id = message.get("_event_id")
+        if isinstance(event_id, str) and event_id:
+            last_index[event_id] = index
     result = []
+    seen_system: set[str] = set()
     removed = 0
-    for message in messages:
+    for index, message in enumerate(messages):
         if not isinstance(message, dict):
             result.append(message)
             continue
         if message.get("role") == "system":
             content = message.get("content")
+            if isinstance(content, str) and content in seen_system:
+                removed += 1
+                continue
             if isinstance(content, str):
-                if content in seen_system:
-                    removed += 1
-                    continue
                 seen_system.add(content)
             result.append(message)
             continue
         event_id = message.get("_event_id")
-        if isinstance(event_id, str) and event_id:
-            if event_id in seen:
-                removed += 1
-                continue
-            seen.add(event_id)
+        if isinstance(event_id, str) and event_id and last_index.get(event_id) != index:
+            removed += 1
+            continue
         result.append(message)
     return result, removed
 
@@ -223,19 +227,65 @@ def _message_summary(message: dict[str, Any]) -> list[str]:
     return []
 
 
-def _clip_recent_tool_output(messages: list[dict[str, Any]], max_chars: int = 4200) -> list[dict[str, Any]]:
-    clipped = []
-    for original in messages:
-        message = dict(original)
-        content = message.get("content")
-        if message.get("role") == "tool" and isinstance(content, str) and len(content) > max_chars:
-            message["content"] = (
-                content[: max_chars - 900]
-                + "\n...[результат сокращён для рабочего контекста; полная версия сохранена в архиве контрольной точки]...\n"
-                + content[-800:]
-            )
-        clipped.append(message)
-    return clipped
+def compact_tool_output(text: str, max_chars: int, mode: str = "unknown") -> str:
+    """Keep diagnostically useful lines from large output; the full version is archived."""
+    value = str(text or "").replace("\r\n", "\n")
+    limit = max(0, int(max_chars))
+    if len(value) <= limit:
+        return value
+    if limit < 300:
+        return value[:limit] + "\n[вывод сокращён; полный результат доступен через get_tool_result]"
+    lines = value.splitlines()
+    patterns = r"(?i)(error|fatal|failed|failure|exception|traceback|warning|ошибк|сбой|не удалось|предупрежден|успешно|success|installed|already satisfied|built target|build complete|passed|skipped|collected|tests? ran|итог|завершен|exit code)"
+    important, seen = [], set()
+    for index, line in enumerate(lines):
+        if re.search(patterns, line):
+            key = line.strip()
+            if key and key not in seen:
+                important.append((index, key))
+                seen.add(key)
+    marker = "\n...[средняя часть вывода сокращена; полный результат доступен через get_tool_result]...\n"
+    head_budget = max(100, int(limit * (0.25 if mode == "install" else 0.30)))
+    tail_budget = max(100, int(limit * 0.20))
+    head, tail = value[:head_budget], value[-tail_budget:]
+    remaining = max(0, limit - len(head) - len(tail) - len(marker))
+    selected = []
+    for _, line in important:
+        if line in head or line in tail or len(line) + 1 > remaining:
+            continue
+        selected.append(line)
+        remaining -= len(line) + 1
+    middle = "\n".join(selected)
+    result = head.rstrip() + marker + (middle + "\n" if middle else "") + tail.lstrip()
+    return result if len(result) <= limit else result[:limit - 80].rstrip() + "\n...[обрезано]..."
+
+
+def _interaction_units(messages: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """Group assistant tool calls with their result(s) into indivisible units."""
+    units: list[list[dict[str, Any]]] = []
+    index = 0
+    while index < len(messages):
+        message = messages[index]
+        unit = [message]
+        if isinstance(message, dict) and message.get("role") == "assistant" and message.get("tool_calls"):
+            index += 1
+            while index < len(messages):
+                candidate = messages[index]
+                if not isinstance(candidate, dict):
+                    break
+                if candidate.get("role") == "tool" or (
+                    candidate.get("role") == "user"
+                    and str(candidate.get("_event_id") or "").startswith("tool-operation:")
+                ):
+                    unit.append(candidate)
+                    index += 1
+                    continue
+                break
+            units.append(unit)
+            continue
+        units.append(unit)
+        index += 1
+    return units
 
 
 def compact_messages(
@@ -243,36 +293,27 @@ def compact_messages(
     *,
     goal: str,
     previous_summary: str = "",
-    keep_recent: int = 12,
+    keep_recent: int = 24,
     max_summary_chars: int = 24000,
     prior_archived_messages: list[dict[str, Any]] | None = None,
     goal_event_id: str | None = None,
 ) -> tuple[list[dict[str, Any]], str, list[dict[str, Any]]]:
-    """Return working messages, a factual summary, and newly archived messages.
+    """Compact old non-user interactions; preserve current-task user messages verbatim.
 
-    Prior summaries are intentionally not carried forward: older versions allowed an
-    LLM-written summary (including speculative next_actions) to become input to the
-    next summary, turning a lossy paraphrase into persistent instructions. The raw
-    archived transcript is retained in the checkpoint and is the source for rebuilding
-    the compact factual projection.
+    keep_recent counts logical interactions. An assistant tool call and its result(s)
+    are indivisible and are never split across the compacted/retained boundary.
     """
     ensure_event_ids(messages)
-    messages, _duplicate_count = deduplicate_event_ids(messages)
+    messages, _ = deduplicate_event_ids(messages)
     system_messages = [
-        dict(m) for m in messages
-        if isinstance(m, dict) and m.get("role") == "system"
+        dict(m) for m in messages if isinstance(m, dict) and m.get("role") == "system"
         and not str(m.get("content", "")).startswith((CONTEXT_SUMMARY_MARKER, PLAN_CONTEXT_MARKER))
     ]
     non_system = [dict(m) for m in messages if isinstance(m, dict) and m.get("role") != "system"]
-    # Keep the original request as a real user message even after old turns are
-    # compacted. Some chat templates (including Gemma) require a user turn; the
-    # request must not exist only as text embedded in a system summary.
     goal_message = None
     goal_index = None
     for index, message in enumerate(non_system):
-        if message.get("role") != "user":
-            continue
-        if goal_event_id and message.get("_event_id") == goal_event_id:
+        if message.get("role") == "user" and goal_event_id and message.get("_event_id") == goal_event_id:
             goal_message, goal_index = dict(message), index
             break
     if goal_message is None:
@@ -286,85 +327,54 @@ def compact_messages(
     elif goal_index is not None:
         non_system.pop(goal_index)
 
-    cut = max(0, len(non_system) - keep_recent)
-    # Never start the retained tail with an orphan tool reply. Keep its assistant
-    # tool-call message too, so the LLM sees a valid call/result pair.
-    while cut > 0 and non_system[cut].get("role") == "tool":
-        cut -= 1
-    if cut > 0 and non_system[cut - 1].get("role") == "assistant" and non_system[cut - 1].get("tool_calls"):
-        cut -= 1
+    eligible = [m for m in non_system if m.get("role") != "user"]
+    units = _interaction_units(eligible)
+    keep_count = max(0, int(keep_recent))
+    archived_units = units[:-keep_count] if keep_count else units
+    recent_units = units[-keep_count:] if keep_count else []
+    archived = [m for unit in archived_units for m in unit]
+    retained_ids = {
+        m.get("_event_id") for unit in recent_units for m in unit
+        if isinstance(m, dict) and m.get("_event_id")
+    }
+    # All user messages are protected, including clarifications and media receipts.
+    recent = [m for m in non_system if m.get("role") == "user" or m.get("_event_id") in retained_ids]
 
-    archived = non_system[:cut]
-    recent = non_system[cut:]
-    # Rebuild from the durable raw archive rather than recursively summarizing a
-    # previous LLM-authored summary. Keep user messages, tool calls and observations;
-    # omit assistant prose because it may contain speculative or stale next actions.
     prior = [dict(m) for m in (prior_archived_messages or []) if isinstance(m, dict)]
     factual_history = prior + archived
     ensure_event_ids(factual_history)
     factual_history, _ = deduplicate_event_ids(factual_history)
-    # The exact original request is retained separately as a user-role message,
-    # so do not copy it into the system summary as well.
     if goal_event_id:
-        factual_history = [
-            message for message in factual_history
-            if message.get("_event_id") != goal_event_id
-        ]
+        factual_history = [m for m in factual_history if m.get("_event_id") != goal_event_id]
     else:
-        skipped_goal = False
-        filtered_history = []
-        for message in factual_history:
-            if (not skipped_goal and message.get("role") == "user"
-                    and message.get("content") == goal):
-                skipped_goal = True
-                continue
-            filtered_history.append(message)
-        factual_history = filtered_history
+        factual_history = [m for m in factual_history if not (
+            m.get("role") == "user" and m.get("content") == goal
+        )]
     history_lines: list[str] = []
-    # Bound the projection while retaining a useful window of actual interactions.
-    for message in factual_history[-120:]:
+    for message in factual_history[-160:]:
         history_lines.extend(_message_summary(message))
-    # Prefer recent evidence; remove adjacent duplicates without reordering.
     deduped = []
     for line in history_lines:
         if line and (not deduped or line != deduped[-1]):
             deduped.append(line)
     summary_parts = [
-        "[LOCAL_AGENT_CONTEXT_SUMMARY_V2]",
-        "Оригинальный запрос сохранён отдельным сообщением пользователя. Ниже — фактическая история выполнения, а не новый план:",
+        "[LOCAL_AGENT_CONTEXT_SUMMARY_V3]",
+        "Исходный запрос и все пользовательские сообщения текущей задачи сохранены отдельно и полностью. Ниже — фактическая история старых взаимодействий:",
         *deduped,
     ]
     summary = "\n".join(summary_parts)
     if len(summary) > max_summary_chars:
-        # Keep the original request intact and trim the oldest factual observations.
         header = "\n".join(summary_parts[:2])
         available = max(0, max_summary_chars - len(header) - 32)
         tail = "\n".join(deduped)[-available:] if available else ""
         summary = header + ("\n…[ранние наблюдения опущены]…\n" + tail if tail else "")
-
-    # Preserve full versions of oversized recent messages in the checkpoint archive.
-    clipped_recent = _clip_recent_tool_output(recent)
-    for original, clipped in zip(recent, clipped_recent):
-        if original != clipped:
-            archived.append(original)
-            summary += "\n" + "\n".join(_message_summary(original))
-    if len(summary) > max_summary_chars:
-        header = "\n".join(summary.splitlines()[:2])
-        available = max(0, max_summary_chars - len(header) - 32)
-        summary = header + ("\n…[сводка сокращена]…\n" + summary[-available:] if available else "")
-
-    summary_message = {
-        "role": "system",
-        "content": CONTEXT_SUMMARY_MARKER + "\n" + summary
-    }
-    if system_messages:
-        working = [system_messages[0], summary_message, *system_messages[1:], goal_message, *clipped_recent]
-    else:
-        working = [summary_message, goal_message, *clipped_recent]
+    summary_message = {"role": "system", "content": CONTEXT_SUMMARY_MARKER + "\n" + summary}
+    working = ([system_messages[0], summary_message, *system_messages[1:], goal_message, *recent]
+               if system_messages else [summary_message, goal_message, *recent])
     return working, summary, archived
 
 
-def retrieve_tool_result_fragment(archive: dict[str, str], result_id: str, start: int = 0, length: int = 4000) -> dict[str, Any]:
+def retrieve_tool_result_fragment(archive: dict[str, str], result_id: str, start: int = 0, length: int = 1_000_000) -> dict[str, Any]:
     """Return a bounded fragment from an archived raw tool result."""
     if not isinstance(result_id, str) or not result_id.strip():
         return {"ok": False, "error": "result_id must be a non-empty string"}
