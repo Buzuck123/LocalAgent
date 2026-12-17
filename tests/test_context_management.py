@@ -416,3 +416,15 @@ def test_terminal_output_classes_have_distinct_limits():
     assert _terminal_output_mode("web-search local llm agents") == ("web", 2400)
     assert _terminal_output_mode("cat huge.log") == ("file", None)
     assert _terminal_output_mode("custom-command --verbose") == ("unknown", None)
+
+
+def test_tool_generated_media_is_compacted_with_its_tool_interaction():
+    call = {"role": "assistant", "tool_calls": [{"id": "media-call", "function": {"name": "load_file_for_model", "arguments": {"path": "scan.pdf"}}}]}
+    result = {"role": "tool", "tool_name": "load_file_for_model", "content": "document extracted"}
+    media = {"role": "user", "content": "Media extracted from scan.pdf", "attachments": [{"kind": "image"}], "_event_id": "tool-operation:media-op:media:1"}
+    messages = [{"role": "system", "content": "system"}, {"role": "user", "content": "inspect the document"},
+                call, result, media, {"role": "assistant", "content": "current progress"}]
+    compacted, _, archived = compact_messages(messages, goal="inspect the document", keep_recent=1)
+    assert media in archived
+    assert call in archived and result in archived
+    assert not any(m.get("attachments") for m in compacted)
