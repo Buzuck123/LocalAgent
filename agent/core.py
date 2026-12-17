@@ -558,7 +558,7 @@ def _remaining_context_char_budget(messages, context_limit, model=None, *, targe
         response_reserve = max(512, int(response_reserve_tokens or 0))
     except (TypeError, ValueError):
         response_reserve = 512
-    return max(0, int(limit * target_ratio) - used - response_reserve) * 2
+    return max(0, int(limit * target_ratio) - used - response_reserve) * 1.5
 
 
 def _terminal_output_mode(command):
