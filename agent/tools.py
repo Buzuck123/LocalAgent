@@ -524,7 +524,7 @@ TOOL_DEFINITIONS = [
         "parameters": {"type": "object", "properties": {
             "result_id": {"type": "string"},
             "start": {"type": "integer", "minimum": 0, "default": 0},
-            "length": {"type": "integer", "minimum": 1, "default": 4000}},
+            "length": {"type": "integer", "minimum": 1, "default": 1000000}},
             "required": ["result_id"], "additionalProperties": False}}},
     {"type": "function", "function": {
         "name": "ask_model",
