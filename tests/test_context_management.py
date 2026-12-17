@@ -428,3 +428,18 @@ def test_tool_generated_media_is_compacted_with_its_tool_interaction():
     assert media in archived
     assert call in archived and result in archived
     assert not any(m.get("attachments") for m in compacted)
+
+
+def test_file_context_guard_drops_optional_visuals_before_rejecting_text(monkeypatch):
+    from agent import core
+    monkeypatch.setattr(core, "_model_context_budget", lambda model, checkpoint: (32768, 4096))
+    result = core._guard_loaded_file_context(
+        {"ok": True, "kind": "text", "name": "report.pdf", "extracted_text": "short extracted text",
+         "_model_attachments": [{"kind": "image", "path": f"/tmp/page-{i}.png"} for i in range(12)]},
+        [{"role": "user", "content": "x" * 35000}],
+        {"model_num_ctx": 32768, "model_num_predict": 4096},
+        "qwen3.5:9b",
+    )
+    assert result["ok"] is True
+    assert result["_model_attachments"] == []
+    assert "Визуальные страницы" in result["note"]
