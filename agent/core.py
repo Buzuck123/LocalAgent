@@ -540,7 +540,9 @@ def _run_internal_tool(name, args, result_archive, tool_definitions=None,
         requested = max(1, int(args.get("length", 1_000_000)))
     except (TypeError, ValueError):
         requested = 1_000_000
-    length = min(requested, max(1, available_chars))
+    if available_chars <= 0:
+        return {"ok": False, "error": "Недостаточно свободного контекста для чтения результата. Сначала сократи историю или повтори запрос после компактизации."}
+    length = min(requested, available_chars)
     return retrieve_tool_result_fragment(result_archive, args.get("result_id"), args.get("start", 0), length)
 
 def _remaining_context_char_budget(messages, context_limit, model=None, *, target_ratio=0.80, response_reserve_tokens=None):
@@ -6357,7 +6359,7 @@ class Agent:
                     or checkpoint.get("model_num_ctx")
                     or (settings.llama_cpp_context if checkpoint.get("provider") == "llama_cpp" else settings.ollama_context_fallback)
                 )
-                selected_model = str(checkpoint.get("model") or "")
+                selected_model = str(state.get("executor_model") or checkpoint.get("model") or "")
                 tool_budget_message = {
                     "role": "system",
                     "content": json.dumps(TOOL_DEFINITIONS, ensure_ascii=False, default=str),
