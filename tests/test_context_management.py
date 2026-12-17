@@ -477,3 +477,22 @@ def test_get_tool_result_uses_remaining_token_budget():
     available = core._remaining_context_token_budget(messages, context_limit, None, response_reserve_tokens=reserve)
     returned_tokens = core.estimate_tokens([{"role": "tool", "content": json.dumps(result, ensure_ascii=False)}]) - 32
     assert returned_tokens <= available
+
+
+def test_terminal_output_fit_respects_remaining_context_tokens():
+    from agent import core
+    messages = [{"role": "user", "content": "current task"}]
+    context_limit = 8192
+    reserve = 1024
+    payload = {"exit_code": 1, "_terminal_command": "cat build.log", "state": "exited"}
+    full_output = "normal build output line\n" * 10000 + "ERROR: final failure detail\n"
+    available = core._remaining_context_token_budget(messages, context_limit, None, response_reserve_tokens=reserve)
+    clipped, truncated = core._fit_terminal_output_to_context(
+        full_output, 100000, "file", payload, "result-123", messages,
+        context_limit, None, reserve,
+    )
+    receipt_state = dict(payload, _terminal_text=clipped, output_truncated=truncated)
+    receipt = core._terminal_receipt_text(receipt_state, "result-123")
+    assert truncated is True
+    assert "ERROR: final failure detail" in clipped
+    assert core.estimate_tokens([{"role": "tool", "content": receipt}]) - 32 <= available
