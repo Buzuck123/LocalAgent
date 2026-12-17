@@ -883,10 +883,10 @@ def _guard_loaded_file_context(result: dict[str, Any], messages: list[dict[str, 
     if not isinstance(result, dict) or result.get("ok") is not True:
         return result
     try:
-        limit = int(_CURRENT_MODEL_CONTEXT.get() or checkpoint.get("model_num_ctx") or settings.ollama_context_fallback)
-        num_predict = checkpoint.get("model_num_predict")
+        limit, num_predict = _model_context_budget(model, checkpoint)
         reserve = max(1024, min(int(num_predict or 2048), max(1024, int(limit * 0.20))))
-        safety_margin = max(512, int(limit * 0.05))
+        safety_margin = max(512, int(limit * 0.02))
+        target_limit = int(limit * 0.80)
         tool_schema = {"role": "system", "content": json.dumps(TOOL_DEFINITIONS, ensure_ascii=False, default=str)}
         base_tokens = estimate_tokens([*messages, tool_schema], model=model)
         from .attachments import MAX_MODEL_INPUT_TOKENS
@@ -956,10 +956,8 @@ def _guard_loaded_file_context(result: dict[str, Any], messages: list[dict[str, 
         # Check the model context first so the caller gets the most relevant
         # reason when both the model window and the file-input budget are exceeded.
         projected = base_tokens + loaded_tokens + reserve
-        # Estimates for multimodal tokens are approximate. Reject only a clear
-        # overrun; near-boundary loads are attempted and handled by the real
-        # Ollama response if its tokenizer disagrees with our estimate.
-        if projected > limit and projected - limit > safety_margin:
+        # Keep file payloads below the same 80% target as ordinary Executor context.
+        if projected > target_limit - safety_margin:
             return {
                 "ok": False,
                 "file_not_loaded": True,
@@ -975,7 +973,7 @@ def _guard_loaded_file_context(result: dict[str, Any], messages: list[dict[str, 
                     )
                 ),
                 "estimated_tokens": loaded_tokens,
-                "available_context_tokens": max(0, limit - base_tokens - reserve - safety_margin),
+                "available_context_tokens": max(0, target_limit - base_tokens - reserve - safety_margin),
             }
 
         if prior_file_text_tokens + prior_media_tokens + loaded_tokens > MAX_MODEL_INPUT_TOKENS:
@@ -6054,7 +6052,22 @@ class Agent:
                                             messages, discovery_limit, budget_model,
                                             target_ratio=0.80, response_reserve_tokens=discovery_predict,
                                         ) / 1.5))
-                                    result = _dispatch_tool_for_task(
+                                    elif name == "load_file_for_model":
+                                        args = dict(args)
+                                        file_chars = _remaining_context_char_budget(
+                                            messages, budget_context_limit, budget_model,
+                                            target_ratio=0.80, response_reserve_tokens=budget_predict,
+                                        )
+                                        if file_chars <= 0:
+                                            result = {"ok": False, "error": "Недостаточно свободного контекста для чтения файла; сначала сократи историю."}
+                                        else:
+                                            try:
+                                                requested_length = max(1, int(args.get("length", 80000)))
+                                            except (TypeError, ValueError):
+                                                requested_length = 80000
+                                            args["length"] = min(requested_length, file_chars)
+                                    if result is None:
+                                        result = _dispatch_tool_for_task(
                                         name, args, task_id, operation_id,
                                         context_messages=messages,
                                         main_model=(str(state.get("executor_model") or "qwen3.5:9b") if state.get("execution_mode") != "simple" else str(checkpoint.get("model") or getattr(settings, "model", ""))),
@@ -6115,8 +6128,7 @@ class Agent:
                                     }
                                 else:
                                     result = _guard_loaded_file_context(
-                                        result, messages, checkpoint,
-                                        str(checkpoint.get("model") or ""),
+                                        result, messages, checkpoint, budget_model,
                                     )
                                     if (
                                         isinstance(result, dict)
