@@ -589,11 +589,11 @@ def _model_context_budget(model, checkpoint=None):
 
 def _terminal_output_mode(command):
     text = str(command or "").lower()
-    if re.search(r"\b(apt(-get)?\s+install|pip3?\s+install|npm\s+(install|i|ci)\b|pnpm\s+(add|install)|yarn\s+(add|install)|poetry\s+install|uv\s+sync|cargo\s+add|go\s+get)\b", text):
+    if re.search(r"\b(apt(-get)?|dnf|yum|pacman|apk|brew|choco|winget)\s+(install|add)|pip3?\s+install|pipx\s+install|uv\s+(pip\s+install|add|sync)|poetry\s+install|conda\s+install|mamba\s+install|npm\s+(install|i|ci)\b|pnpm\s+(add|install)|yarn\s+(add|install)|cargo\s+(add|install)|go\s+install)\b", text):
         return "install", 1200
     if re.search(r"\b(pytest|unittest|tox|nox|jest|vitest|mocha|cargo\s+test|go\s+test|npm\s+test|pnpm\s+test)\b", text):
         return "tests", 2200
-    if re.search(r"\b(make|cmake|ninja|gcc|g\+\+|clang|cargo\s+build|go\s+build|npm\s+run\s+build|pnpm\s+build|tsc|webpack|vite\s+build)\b", text):
+    if re.search(r"\b(make|cmake|ninja|gcc|g\+\+|clang|rustc|cargo\s+build|go\s+build|dotnet\s+build|msbuild|gradle|mvn\s+(package|compile)|python\s+-m\s+build|npm\s+run\s+build|pnpm\s+build|tsc|webpack|vite\s+build|swift\s+build)\b", text):
         return "compile", 2600
     if re.search(r"\b(web-search|curl|wget|lynx|links)\b", text):
         return "web", 1800
