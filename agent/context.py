@@ -363,7 +363,8 @@ def compact_messages(
                                 "Уточнение планировщика для продолжения того же этапа:"
                             )]
     prior = [m for m in prior if m.get("role") != "user"]
-    recent = legacy_user_messages + recent
+    ensure_event_ids(legacy_user_messages)
+    recent, _ = deduplicate_event_ids(legacy_user_messages + recent)
     factual_history = prior + archived
     ensure_event_ids(factual_history)
     factual_history, _ = deduplicate_event_ids(factual_history)
