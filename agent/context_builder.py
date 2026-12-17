@@ -2,11 +2,18 @@
 from __future__ import annotations
 
 SYSTEM_PROMPT = """You are Context Builder for LocalAgent. You prepare a compact working knowledge package for an isolated Executor stage.
-Use only supplied stage-relevant Project Knowledge and current stage details. The full user request and full project brief are intentionally unavailable to you. Select relevant facts, architecture, contracts, important decisions, prior handoffs, and likely useful file paths. Do not invent file paths, APIs, implementation facts, or requirements. Do not copy entire knowledge documents. Do not implement or plan other stages. Return concise Markdown, organized naturally. Include a short project orientation, relevant architecture/contracts, stage-specific constraints, useful files to inspect, and verification guidance when available. If knowledge is uncertain or possibly stale, explicitly say the Executor should verify the real project through tools. Never claim source files were inspected unless their contents were supplied."""
+Use only supplied stage-relevant Project Knowledge and current stage details. The full user request and full project brief are intentionally unavailable to you. Select relevant facts, architecture, contracts, important decisions, prior handoffs, and likely useful file paths. Do not invent file paths, APIs, implementation facts, or requirements. Do not copy entire knowledge documents. Do not implement or plan other stages. Return concise Markdown, organized naturally. Include a short project orientation, relevant architecture/contracts, stage-specific constraints, useful files to inspect, and verification guidance when available. If knowledge is uncertain or possibly stale, explicitly say the Executor should verify the real project through tools. Never claim source files were inspected unless their contents were supplied.
+
+The output has a strict token budget. Respect the requested maximum. Prefer the most relevant facts over exhaustive coverage. Never add an explanation about the compression process."""
+
+MAX_REDUCTION_ATTEMPTS = 3
 
 
 def build_context_package(llm_call, knowledge: str, stage: dict,
-                          max_chars: int = 18_000, *, token_budget: int | None = None, model: str | None = None) -> str:
+                          max_chars: int = 1_000_000, *, token_budget: int | None = None,
+                          model: str | None = None) -> str:
+    from .context import estimate_tokens
+
     payload = (
         f"Project knowledge (authoritative description, not guaranteed to match files):\n{knowledge}\n\n"
         f"Current stage:\n{stage.get('description', '')}\n"
@@ -14,23 +21,42 @@ def build_context_package(llm_call, knowledge: str, stage: dict,
         f"Success criteria:\n{stage.get('success_criteria', [])}\n"
         f"Executor stage instruction:\n{stage.get('task_prompt', '')}"
     )
-    response = llm_call([{"role": "system", "content": SYSTEM_PROMPT},
-                         {"role": "user", "content": payload}], None)
-    content = str((response.get("message") or {}).get("content") or "").strip()
-    if not content:
-        raise ValueError("Context Builder returned an empty Context Package")
-    if token_budget is not None:
-        from .context import estimate_tokens
-        content = content[:max(256, min(max_chars, int(token_budget) * 3))]
-        while content and estimate_tokens([{"role": "user", "content": content}], model=model) > token_budget:
-            new_length = max(1, int(len(content) * 0.85))
-            if new_length >= len(content):
-                new_length = len(content) - 1
-            content = content[:new_length].rstrip()
-        if estimate_tokens([{"role": "user", "content": content}], model=model) > token_budget:
-            raise ValueError("Context output cannot fit the allocated token budget")
+    budget = max(1, int(token_budget)) if token_budget is not None else None
+    previous_output = ""
+    feedback = ""
+    for attempt in range(1, MAX_REDUCTION_ATTEMPTS + 1):
+        request = payload
+        if budget is not None:
+            request += (
+                f"\n\nHARD OUTPUT LIMIT: no more than {budget} tokens, estimated with the "
+                "same conservative tokenizer used by LocalAgent. This is a strict limit."
+            )
+        if previous_output:
+            request += (
+                "\n\nYour previous Context Package exceeded the allocated budget. "
+                "Rewrite it shorter; do not merely append a note. Preserve stage-critical "
+                "constraints, decisions, contracts, and exact file paths. Remove background "
+                f"details first. Attempt {attempt}/{MAX_REDUCTION_ATTEMPTS}.\n"
+                f"Previous package:\n{previous_output}\n"
+                f"Measured size: {feedback}"
+            )
+        response = llm_call([
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": request},
+        ], None)
+        content = str((response.get("message") or {}).get("content") or "").strip()
         if not content:
-            raise ValueError("Context Package cannot fit the allocated Executor context budget")
-    elif len(content) > max_chars:
-        content = content[:max_chars].rstrip() + "\n\n[Context Package trimmed to its configured character budget.]"
-    return content
+            raise ValueError("Context Builder returned an empty Context Package")
+        if budget is None:
+            if len(content) > max_chars:
+                content = content[:max_chars].rstrip() + "\n\n[Context Package trimmed to its configured character budget.]"
+            return content
+        measured = estimate_tokens([{"role": "user", "content": content}], model=model)
+        if measured <= budget and len(content) <= max_chars:
+            return content
+        previous_output = content[:max_chars]
+        feedback = f"{measured} tokens, {len(content)} characters; allowed {budget} tokens"
+    raise ValueError(
+        f"Context Builder exceeded its {budget}-token budget after "
+        f"{MAX_REDUCTION_ATTEMPTS} reduction attempts ({feedback})"
+    )
