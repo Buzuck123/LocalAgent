@@ -426,6 +426,20 @@ def test_dynamic_recent_interaction_cutoff_scales_with_context_budget():
     assert large_budget > small_budget
 
 
+def test_dynamic_recent_cutoff_accounts_for_multimodal_payload_cost():
+    from agent.context import calculate_recent_interaction_count
+    text_messages = []
+    image_messages = []
+    for index in range(10):
+        call = {"role": "assistant", "tool_calls": [{"id": f"call-{index}", "function": {"name": "terminal", "arguments": {"command": "echo x"}}}]}
+        result = {"role": "tool", "tool_name": "terminal", "content": "result"}
+        text_messages.extend([dict(call), dict(result)])
+        image_messages.extend([dict(call), dict(result, attachments=[{"kind": "image"}])])
+    text_count, _ = calculate_recent_interaction_count(text_messages, 8192, 0.8, response_reserve_tokens=1024)
+    image_count, _ = calculate_recent_interaction_count(image_messages, 8192, 0.8, response_reserve_tokens=1024)
+    assert image_count < text_count
+
+
 def test_event_archive_is_append_only_and_condensation_names_replaced_events():
     from agent.context import append_event_archive, append_condensation_event, latest_archived_messages
     messages = [{"role": "tool", "tool_name": "terminal", "content": "short", "_event_id": "tool-event-1"}]
