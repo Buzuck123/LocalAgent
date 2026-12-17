@@ -644,6 +644,10 @@ def _compact_legacy_terminal_receipts(messages, context_limit, model, response_r
             continue
         internal = message.get("_localagent_internal")
         if isinstance(internal, dict) and internal.get("_terminal_output") is not None:
+            # compact_messages shallow-copies message dictionaries; copy nested
+            # receipt metadata before mutation so retries see the untouched source.
+            internal = dict(internal)
+            message["_localagent_internal"] = internal
             targets.append((message, internal))
     if not targets:
         return messages
