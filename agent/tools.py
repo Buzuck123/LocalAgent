@@ -196,7 +196,7 @@ def _resolve_workspace_or_work_file(path: str, task_id: str | None, label: str) 
     return target, display, namespace
 
 
-def load_file_for_model(path: str, start: int = 0, length: int = 80000, *,
+def load_file_for_model(path: str, start: int = 0, length: int = 1_000_000, *,
                        conversation_id: str | None = None) -> dict:
     """Attach supported content from a readable container path to the next Ollama turn.
 
@@ -358,29 +358,16 @@ def load_file_for_model(path: str, start: int = 0, length: int = 80000, *,
 
     raw = file_path.read_bytes()
     max_model_extract_chars = 1_000_000
-    from .attachments import MAX_MODEL_INPUT_TOKENS, MAX_MODEL_TEXT_CHARS
+    from .attachments import MAX_MODEL_TEXT_CHARS
     extracted = _extract_document(name, mime, raw, max_chars=max_model_extract_chars)
     if not extracted.strip():
         raise ValueError("No readable text could be extracted from this file")
     total_chars = len(extracted)
     visual_attachments = []
     visual_warning = None
-    # A single tool call must never silently present a prefix as the complete
-    # document. 80k characters is a conservative proxy for roughly 32k tokens
-    # across Russian/English prose and code; context-aware checks run later.
-    if start == 0 and length >= MAX_MODEL_TEXT_CHARS and total_chars > MAX_MODEL_TEXT_CHARS:
-        return {
-            "ok": False,
-            "error": (
-                f"Файл «{name}» содержит {total_chars:,} символов и не помещается "
-                f"в лимит одного вложения (~{MAX_MODEL_INPUT_TOKENS:,} токенов, "
-                f"ориентир {min(length, MAX_MODEL_TEXT_CHARS):,} символов). "
-                "Содержимое не было обрезано и не передано частично. Повтори вызов с меньшим length и читай частями через next_start; "
-                "для выборочной программной обработки используй terminal."
-            ),
-            "name": name, "path": display_path, "size_bytes": size,
-            "total_chars": total_chars, "input_budget_tokens": MAX_MODEL_INPUT_TOKENS,
-        }
+    # The caller supplies a context-aware chunk length. Keep a generous per-call
+    # ceiling and return next_start for larger documents.
+    length = max(1, min(int(length), MAX_MODEL_TEXT_CHARS))
     if start == 0:
         from .attachments import _extract_document_visuals
         visual_attachments, visual_warning = _extract_document_visuals(name, raw)
@@ -552,7 +539,7 @@ TOOL_DEFINITIONS = [
         "parameters": {"type": "object", "properties": {
             "path": {"type": "string"},
             "start": {"type": "integer", "minimum": 0, "default": 0},
-            "length": {"type": "integer", "minimum": 1, "default": 80000}},
+            "length": {"type": "integer", "minimum": 1, "default": 1000000}},
             "required": ["path"], "additionalProperties": False}}},
 
 ]
