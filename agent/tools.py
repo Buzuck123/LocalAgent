@@ -684,6 +684,8 @@ def _dispatch_tool_impl(name: str, arguments: dict[str, Any], *, task_id: str | 
                 messages, tools, reasoning=False, model=planner_model
             ),
             knowledge, str(arguments.get("query") or ""),
+            token_budget=arguments.get("_context_budget_tokens"),
+            model=planner_model,
         )
         return {"ok": True, "project_id": current_task["project_id"], "answer": answer}
     if name == "terminal":
