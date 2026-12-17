@@ -891,9 +891,8 @@ def _guard_loaded_file_context(result: dict[str, Any], messages: list[dict[str, 
         tool_schema = {"role": "system", "content": json.dumps(TOOL_DEFINITIONS, ensure_ascii=False, default=str)}
         base_tokens = estimate_tokens([*messages, tool_schema], model=model)
         # Text estimation does not see Ollama's images[] payloads. Count media
-        # already present in the conversation and prior load_file_for_model receipts.
+        # already present in the conversation.
         prior_media_tokens = 0
-        prior_file_text_tokens = 0
         for history_message in messages:
             if not isinstance(history_message, dict):
                 continue
@@ -946,8 +945,7 @@ def _guard_loaded_file_context(result: dict[str, Any], messages: list[dict[str, 
         else:
             loaded_tokens = estimate_tokens([{"role": "user", "content": json.dumps(result, ensure_ascii=False, default=str)}], model=model)
 
-        # Check the model context first so the caller gets the most relevant
-        # reason when both the model window and the file-input budget are exceeded.
+        # Check the global context budget before passing extracted text or media.
         projected = base_tokens + loaded_tokens + reserve
         # If a document's visual pages would break the 80% budget, preserve its text
         # and omit the optional images rather than rejecting the entire file.
@@ -6051,7 +6049,7 @@ class Agent:
                                             result = {"ok": False, "error": "Недостаточно свободного контекста для чтения файла; сначала сократи историю."}
                                         else:
                                             try:
-                                                requested_length = max(1, int(args.get("length", 80000)))
+                                                requested_length = max(1, int(args.get("length", 1_000_000)))
                                             except (TypeError, ValueError):
                                                 requested_length = 80000
                                             args["length"] = min(requested_length, file_chars)
