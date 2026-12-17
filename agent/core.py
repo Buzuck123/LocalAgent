@@ -545,46 +545,29 @@ def _run_internal_tool(name, args, result_archive, tool_definitions=None,
     length = min(requested, available_chars)
     return retrieve_tool_result_fragment(result_archive, args.get("result_id"), args.get("start", 0), length)
 
-def _remaining_context_char_budget(messages, context_limit, model=None, *, target_ratio=0.80, response_reserve_tokens=None):
-    """Estimate safe room for an additional result, including tool schemas."""
+def _remaining_context_token_budget(messages, context_limit, model=None, *, target_ratio=0.80, response_reserve_tokens=None):
+    """Return exact estimated token room for one more tool result under a target ratio."""
     try:
         limit = max(1, int(context_limit or settings.ollama_context_fallback))
     except (TypeError, ValueError):
         limit = int(settings.ollama_context_fallback)
     schema = {"role": "system", "content": json.dumps(TOOL_DEFINITIONS, ensure_ascii=False, default=str)}
     used = estimate_tokens([*(messages or []), schema], model=model)
-    # Reserve the configured generation allowance plus a safety margin.
     try:
         response_reserve = max(512, int(response_reserve_tokens or 0))
     except (TypeError, ValueError):
         response_reserve = 512
-    return int(max(0, int(limit * target_ratio) - used - response_reserve) * 1.5)
+    # Leave a small additional allowance for the tool-result envelope itself.
+    return max(0, int(limit * target_ratio) - used - response_reserve - 128)
 
 
-def _model_context_budget(model, checkpoint=None):
-    """Resolve context and generation limits for the model that will receive the next prompt."""
-    checkpoint = checkpoint if isinstance(checkpoint, dict) else {}
-    fallback_context = checkpoint.get("model_num_ctx") or (settings.llama_cpp_context if checkpoint.get("provider") == "llama_cpp" else settings.ollama_context_fallback)
-    fallback_predict = checkpoint.get("model_num_predict")
-    profile = {}
-    cache = checkpoint.setdefault("model_context_profiles", {})
-    cache_key = str(model or "")
-    cached = cache.get(cache_key) if isinstance(cache, dict) and cache_key else None
-    if isinstance(cached, dict):
-        profile = cached
-    elif model and checkpoint.get("model") and str(model) != str(checkpoint.get("model")):
-        try:
-            raw_profile = _task_client().model_profile(str(model)) or {}
-            profile = {key: raw_profile.get(key) for key in ("runtime_context_limit", "num_ctx", "num_predict")}
-        except Exception:
-            profile = {}
-        if cache_key and isinstance(cache, dict):
-            cache[cache_key] = profile
-    try:
-        context_limit = int(profile.get("runtime_context_limit") or profile.get("num_ctx") or fallback_context)
-    except (TypeError, ValueError):
-        context_limit = int(settings.ollama_context_fallback)
-    return max(1, context_limit), (profile.get("num_predict") or fallback_predict)
+def _remaining_context_char_budget(messages, context_limit, model=None, *, target_ratio=0.80, response_reserve_tokens=None):
+    """Conservative character estimate derived from the exact remaining token budget."""
+    return int(_remaining_context_token_budget(
+        messages, context_limit, model, target_ratio=target_ratio,
+        response_reserve_tokens=response_reserve_tokens,
+    ) * 2.5)
+
 
 def _terminal_output_mode(command):
     text = str(command or "").lower()
