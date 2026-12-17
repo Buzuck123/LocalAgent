@@ -6439,7 +6439,6 @@ class Agent:
                         expected_output_tokens=model_predict,
                         model=selected_model,
                     )
-                context_stats = measure_context()
                 messages, duplicate_events_removed = deduplicate_event_ids(messages)
                 if duplicate_events_removed:
                     state["context_deduplicated_events"] = int(state.get("context_deduplicated_events", 0)) + duplicate_events_removed
