@@ -561,6 +561,23 @@ def _remaining_context_char_budget(messages, context_limit, model=None, *, targe
     return int(max(0, int(limit * target_ratio) - used - response_reserve) * 1.5)
 
 
+def _model_context_budget(model, checkpoint=None):
+    """Resolve context and generation limits for the model that will receive the next prompt."""
+    checkpoint = checkpoint if isinstance(checkpoint, dict) else {}
+    fallback_context = checkpoint.get("model_num_ctx") or settings.ollama_context_fallback
+    fallback_predict = checkpoint.get("model_num_predict")
+    profile = {}
+    try:
+        if model:
+            profile = _task_client().model_profile(str(model)) or {}
+    except Exception:
+        profile = {}
+    try:
+        context_limit = int(profile.get("runtime_context_limit") or profile.get("num_ctx") or fallback_context)
+    except (TypeError, ValueError):
+        context_limit = int(settings.ollama_context_fallback)
+    return max(1, context_limit), (profile.get("num_predict") or fallback_predict)
+
 def _terminal_output_mode(command):
     text = str(command or "").lower()
     if re.search(r"\b(apt(-get)?\s+install|pip3?\s+install|npm\s+(install|i)\b|pnpm\s+(add|install)|yarn\s+add|cargo\s+add|go\s+get)\b", text):
@@ -5830,7 +5847,7 @@ class Agent:
                         try:
                             knowledge_text = project_knowledge.collect_executor_context_sources(_task_knowledge_host_root(task_id))
                             executor_model = str(state.get("executor_model") or "qwen3.5:9b")
-                            executor_context_limit = int(checkpoint.get("executor_num_ctx") or checkpoint.get("model_num_ctx") or _CURRENT_MODEL_CONTEXT.get() or settings.ollama_context_fallback)
+                            executor_context_limit, _executor_predict = _model_context_budget(executor_model, checkpoint)
                             active_stage_for_context["context_package"] = build_context_package(
                                 lambda prompt_messages, prompt_tools=None: _client_chat(
                                     prompt_messages, prompt_tools, reasoning=reasoning,
@@ -5960,13 +5977,15 @@ class Agent:
                                             f"cd {shlex.quote(_task_project_root(task_id))} && "
                                             + str(args.get("command") or "")
                                         )
+                                budget_model = str(state.get("executor_model") or checkpoint.get("model") or "")
+                                budget_context_limit, budget_predict = _model_context_budget(budget_model, checkpoint)
                                 result = _run_internal_tool(
                                     name, args, state.setdefault("tool_result_archive", {}),
                                     tool_definitions=available_for_validation,
                                     context_messages=messages,
-                                    context_limit=(_CURRENT_MODEL_CONTEXT.get() or checkpoint.get("model_num_ctx") or settings.ollama_context_fallback),
-                                    model=(state.get("executor_model") or checkpoint.get("model")),
-                                    response_reserve_tokens=checkpoint.get("model_num_predict"),
+                                    context_limit=budget_context_limit,
+                                    model=budget_model,
+                                    response_reserve_tokens=budget_predict,
                                 )
                                 if name == "get_tool_result" and isinstance(result, dict) and _restore_full_tool_result(messages, result):
                                     result = {"ok": True, "restored": True, "result_id": result.get("result_id"),
@@ -5974,12 +5993,10 @@ class Agent:
                                 if result is None:
                                     if name == "discover_project_context":
                                         args = dict(args)
+                                        discovery_limit, discovery_predict = _model_context_budget(budget_model, checkpoint)
                                         args["_context_budget_tokens"] = int(max(0, _remaining_context_char_budget(
-                                            messages,
-                                            _CURRENT_MODEL_CONTEXT.get() or checkpoint.get("model_num_ctx") or settings.ollama_context_fallback,
-                                            state.get("executor_model") or checkpoint.get("model"),
-                                            target_ratio=0.80,
-                                            response_reserve_tokens=checkpoint.get("model_num_predict"),
+                                            messages, discovery_limit, budget_model,
+                                            target_ratio=0.80, response_reserve_tokens=discovery_predict,
                                         ) / 1.5))
                                     result = _dispatch_tool_for_task(
                                         name, args, task_id, operation_id,
@@ -6200,10 +6217,10 @@ class Agent:
                                     full_output = str(terminal_payload.get("_terminal_output") or terminal_payload.get("_terminal_text") or "")
                                     command_text = str(terminal_payload.get("_terminal_command") or args.get("command") or "")
                                     mode, fixed_limit = _terminal_output_mode(command_text)
-                                    context_limit = (_CURRENT_MODEL_CONTEXT.get() or checkpoint.get("model_num_ctx") or settings.ollama_context_fallback)
+                                    context_limit, terminal_predict = _model_context_budget(str(state.get("executor_model") or checkpoint.get("model") or ""), checkpoint)
                                     available_chars = _remaining_context_char_budget(
                                         messages, context_limit, (state.get("executor_model") or checkpoint.get("model")), target_ratio=0.80,
-                                        response_reserve_tokens=checkpoint.get("model_num_predict"),
+                                        response_reserve_tokens=terminal_predict,
                                     )
                                     output_limit = min(fixed_limit, available_chars) if fixed_limit is not None else available_chars
                                     terminal_payload["_terminal_text"] = compact_tool_output(full_output, output_limit, mode)
@@ -6354,12 +6371,8 @@ class Agent:
                     continue
 
                 # Compact only at a safe boundary (no unresolved tool call).
-                num_ctx = int(
-                    _CURRENT_MODEL_CONTEXT.get()
-                    or checkpoint.get("model_num_ctx")
-                    or (settings.llama_cpp_context if checkpoint.get("provider") == "llama_cpp" else settings.ollama_context_fallback)
-                )
                 selected_model = str(state.get("executor_model") or checkpoint.get("model") or "")
+                num_ctx, model_predict = _model_context_budget(selected_model, checkpoint)
                 tool_budget_message = {
                     "role": "system",
                     "content": json.dumps(TOOL_DEFINITIONS, ensure_ascii=False, default=str),
@@ -6367,7 +6380,7 @@ class Agent:
                 def measure_context():
                     return context_growth_forecast(
                         [*messages, tool_budget_message], num_ctx,
-                        expected_output_tokens=checkpoint.get("model_num_predict"),
+                        expected_output_tokens=model_predict,
                         model=selected_model,
                     )
                 context_stats = measure_context()
@@ -6416,7 +6429,7 @@ class Agent:
                         )
                         projected_after = estimate_tokens(
                             [*compacted, tool_budget_message], model=selected_model
-                        ) + int(checkpoint.get("model_num_predict") or 0)
+                        ) + int(model_predict or 0)
                         if projected_after <= target_tokens:
                             break
                         summary_char_budget = max(1200, int(summary_char_budget * 0.70))
