@@ -322,6 +322,13 @@ def compact_messages(
             if message.get("role") == "user" and message.get("content") == goal:
                 goal_message, goal_index = dict(message), index
                 break
+    if goal_message is None and goal:
+        # Planner-Executor stage prompts are structured JSON user messages; the
+        # stage instruction is embedded in the JSON rather than equal to goal.
+        for index, message in enumerate(non_system):
+            if message.get("role") == "user" and str(goal) in str(message.get("content") or ""):
+                goal_message, goal_index = dict(message), index
+                break
     if goal_message is None:
         goal_message = {"role": "user", "content": str(goal or "")}
         ensure_event_ids([goal_message])
