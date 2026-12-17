@@ -6530,8 +6530,9 @@ class Agent:
                     else:
                         state["context_compaction_mode"] = "deterministic"
                     if isinstance(archive, list):
-                        known = {m.get("_event_id") for m in archive if isinstance(m, dict)}
-                        archive.extend(m for m in archived if m.get("_event_id") not in known)
+                        # Merge by stable event ID with latest representation winning.
+                        merged_archive, _ = deduplicate_event_ids(archive + archived)
+                        archive[:] = merged_archive
                     summary_message = next((m for m in compacted if isinstance(m, dict) and m.get("role") == "system" and str(m.get("content", "")).startswith(CONTEXT_SUMMARY_MARKER)), None)
                     if summary_message is not None:
                         summary_message["content"] = CONTEXT_SUMMARY_MARKER + "\n" + summary
