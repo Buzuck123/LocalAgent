@@ -558,7 +558,7 @@ def _remaining_context_char_budget(messages, context_limit, model=None, *, targe
         response_reserve = max(512, int(response_reserve_tokens or 0))
     except (TypeError, ValueError):
         response_reserve = 512
-    return max(0, int(limit * target_ratio) - used - response_reserve) * 1.5
+    return int(max(0, int(limit * target_ratio) - used - response_reserve) * 1.5)
 
 
 def _terminal_output_mode(command):
@@ -5980,7 +5980,7 @@ class Agent:
                                             state.get("executor_model") or checkpoint.get("model"),
                                             target_ratio=0.80,
                                             response_reserve_tokens=checkpoint.get("model_num_predict"),
-                                        ) // 2)
+                                        ) // 1.5)
                                     result = _dispatch_tool_for_task(
                                         name, args, task_id, operation_id,
                                         context_messages=messages,
