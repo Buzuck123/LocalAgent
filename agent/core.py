@@ -588,18 +588,20 @@ def _model_context_budget(model, checkpoint=None):
 
 def _terminal_output_mode(command):
     text = str(command or "").lower()
-    if re.search(r"\b(apt(-get)?|dnf|yum|pacman|apk|brew|choco|winget)\s+(install|add)|pip3?\s+install|pipx\s+install|uv\s+(pip\s+install|add|sync)|poetry\s+install|conda\s+install|mamba\s+install|npm\s+(install|i|ci)\b|pnpm\s+(add|install)|yarn\s+(add|install)|cargo\s+(add|install)|go\s+install)\b", text):
+    segments = [part.strip() for part in re.split(r"\s*(?:&&|\|\||;|\|)\s*", text) if part.strip()] or [text]
+    def matches(pattern):
+        return any(re.search(pattern, part) for part in segments)
+    if matches(r"^(?:sudo\s+)?(?:apt(-get)?|dnf|yum|pacman|apk|brew|choco|winget)\s+(?:install|add)\b|^(?:python(?:\d+(?:\.\d+)?)?\s+-m\s+)?pip3?\s+install\b|^(?:pipx|conda|mamba)\s+install\b|^(?:uv\s+(?:pip\s+install|add|sync)|poetry\s+install|npm\s+(?:install|i|ci)|pnpm\s+(?:add|install)|yarn\s+(?:add|install)|cargo\s+(?:add|install)|go\s+install)\b"):
         return "install", 1200
-    if re.search(r"\b(pytest|unittest|tox|nox|jest|vitest|mocha|cargo\s+test|go\s+test|npm\s+test|pnpm\s+test)\b", text):
+    if matches(r"^(?:pytest|python\s+-m\s+unittest|unittest|tox|nox|jest|vitest|mocha|ctest|cargo\s+test|go\s+test|dotnet\s+test|npm\s+test|pnpm\s+test)\b"):
         return "tests", 2200
-    if re.search(r"\b(make|cmake|ninja|gcc|g\+\+|clang|rustc|cargo\s+build|go\s+build|dotnet\s+build|msbuild|gradle|mvn\s+(package|compile)|python\s+-m\s+build|npm\s+run\s+build|pnpm\s+build|tsc|webpack|vite\s+build|swift\s+build)\b", text):
+    if matches(r"^(?:make|cmake|ninja|gcc|g\+\+|clang|rustc|cargo\s+build|go\s+build|dotnet\s+build|msbuild|gradle|mvn\s+(?:package|compile)|python\s+-m\s+build|npm\s+run\s+build|pnpm\s+build|tsc|webpack|vite\s+build|swift\s+build)\b"):
         return "compile", 2600
-    if re.search(r"\b(web-search|curl|wget|lynx|links)\b", text):
+    if matches(r"^(?:web-search|curl|wget|lynx|links)\b"):
         return "web", 1800
-    if re.search(r"\b(cat|less|more|head|tail|sed|awk|grep|rg|find)\b", text):
+    if matches(r"^(?:cat|less|more|head|tail|sed|awk|grep|rg|find)\b"):
         return "file", None
     return "unknown", None
-
 
 def _restore_full_tool_result(messages, retrieval):
     """Replace the original compact receipt once the complete archived result is restored."""
