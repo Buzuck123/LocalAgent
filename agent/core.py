@@ -532,18 +532,33 @@ def _run_internal_tool(name, args, result_archive, tool_definitions=None,
     validate_tool_call(name, args, definitions)
     if name != "get_tool_result":
         return None
-    available_chars = _remaining_context_char_budget(
+    available_tokens = _remaining_context_token_budget(
         context_messages or [], context_limit, model, target_ratio=0.80,
         response_reserve_tokens=response_reserve_tokens,
     )
+    if available_tokens <= 0:
+        return {"ok": False, "error": "Недостаточно свободного контекста для чтения результата. Сначала сократи историю или повтори запрос после компактизации."}
     try:
         requested = max(1, int(args.get("length", 1_000_000)))
+        start = max(0, int(args.get("start", 0)))
     except (TypeError, ValueError):
-        requested = 1_000_000
-    if available_chars <= 0:
-        return {"ok": False, "error": "Недостаточно свободного контекста для чтения результата. Сначала сократи историю или повтори запрос после компактизации."}
-    length = min(requested, available_chars)
-    return retrieve_tool_result_fragment(result_archive, args.get("result_id"), args.get("start", 0), length)
+        requested, start = 1_000_000, 0
+    raw = result_archive.get(args.get("result_id")) if isinstance(result_archive, dict) else None
+    remaining = max(0, len(raw) - start) if isinstance(raw, str) else requested
+    max_length = min(requested, remaining) if remaining else min(requested, 1)
+    length = max(1, max_length)
+    candidate = retrieve_tool_result_fragment(result_archive, args.get("result_id"), start, length)
+    candidate_tokens = max(1, estimate_tokens([{"role": "tool", "content": json.dumps(candidate, ensure_ascii=False, default=str)}], model=model) - 32)
+    if candidate_tokens > available_tokens:
+        length = max(1, int(length * available_tokens / candidate_tokens * 0.98))
+        while True:
+            candidate = retrieve_tool_result_fragment(result_archive, args.get("result_id"), start, length)
+            candidate_tokens = max(1, estimate_tokens([{"role": "tool", "content": json.dumps(candidate, ensure_ascii=False, default=str)}], model=model) - 32)
+            if candidate_tokens <= available_tokens or length <= 1:
+                break
+            length = max(1, int(length * 0.90))
+    return candidate
+
 
 def _remaining_context_token_budget(messages, context_limit, model=None, *, target_ratio=0.80, response_reserve_tokens=None):
     """Return exact estimated token room for one more tool result under a target ratio."""
