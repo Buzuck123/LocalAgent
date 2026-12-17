@@ -682,25 +682,6 @@ def select_llm_provider(payload: ProviderSelect):
             "Дождись их завершения или отмени их и повтори переключение." + suffix,
         )
 
-    # Older checkpoints did not persist the provider. Capture the currently
-    # selected backend BEFORE switching, otherwise a legacy paused Qwen task
-    # could accidentally resume against the newly selected server.
-    for task in all_tasks:
-        if task.get("status") not in {"paused", "interrupted", "failed"}:
-            continue
-        try:
-            checkpoint = json.loads(task.get("checkpoint_json") or "{}")
-        except (TypeError, json.JSONDecodeError):
-            checkpoint = {}
-        if not isinstance(checkpoint, dict):
-            checkpoint = {}
-        if not checkpoint.get("provider"):
-            checkpoint["provider"] = active_llm_provider
-            db.update_task(
-                task["id"],
-                checkpoint_json=json.dumps(checkpoint, ensure_ascii=False),
-            )
-
     try:
         result = switch_llm_provider(payload.provider)
         return {**result, "status": get_llm_provider()["status"]}
