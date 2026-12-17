@@ -42,7 +42,7 @@ class ModelSelect(BaseModel):
 class AgentModelsSelect(BaseModel):
     planner_model: str = Field(min_length=1, max_length=200)
     executor_model: str = Field(min_length=1, max_length=200)
-    summary_model: str = Field(min_length=1, max_length=200)
+    summary_model: str | None = Field(default=None, min_length=1, max_length=200)
 
 class ProviderSelect(BaseModel):
     provider: str = Field(min_length=1, max_length=20)
@@ -785,16 +785,17 @@ def update_agent_model_settings(payload: AgentModelsSelect):
         raise HTTPException(400, f"Модель планировщика {payload.planner_model!r} недоступна у текущего провайдера")
     if payload.executor_model not in available:
         raise HTTPException(400, f"Модель исполнителя {payload.executor_model!r} недоступна у текущего провайдера")
-    if payload.summary_model not in available:
-        raise HTTPException(400, f"Модель суммаризации {payload.summary_model!r} недоступна у текущего провайдера")
+    summary_model = payload.summary_model or payload.executor_model
+    if summary_model not in available:
+        raise HTTPException(400, f"Модель суммаризации {summary_model!r} недоступна у текущего провайдера")
     db.set_app_setting(f"planner_model_{active_llm_provider}", payload.planner_model)
     db.set_app_setting(f"executor_model_{active_llm_provider}", payload.executor_model)
-    db.set_app_setting(f"context_summary_model_{active_llm_provider}", payload.summary_model)
+    db.set_app_setting(f"context_summary_model_{active_llm_provider}", summary_model)
     return {
         "provider": active_llm_provider,
         "planner_model": payload.planner_model,
         "executor_model": payload.executor_model,
-        "summary_model": payload.summary_model,
+        "summary_model": summary_model,
     }
 
 
