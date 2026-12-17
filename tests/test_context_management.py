@@ -150,18 +150,13 @@ def test_event_deduplication_uses_ids_not_equal_text():
     assert len(compacted) == 2
 
 
-def test_legacy_tool_results_recover_stable_identity_from_result_id():
+def test_event_ids_are_not_inferred_from_result_ids_or_payloads():
     messages = [
-        {"role": "tool", "tool_name": "terminal", "content": json.dumps({"ok": True, "result_id": "tr_same", "result": {"output": "done"}})},
-        {"role": "tool", "tool_name": "terminal", "content": json.dumps({"ok": True, "result_id": "tr_same", "result": {"output": "done"}})},
-        {"role": "tool", "tool_name": "terminal", "content": json.dumps({"ok": True, "result_id": "tr_other", "result": {"output": "done"}})},
+        {"role": "tool", "tool_name": "terminal", "content": json.dumps({"ok": True, "result_id": "tr_same"})},
+        {"role": "tool", "tool_name": "terminal", "content": json.dumps({"ok": True, "result_id": "tr_same"})},
     ]
     ensure_event_ids(messages)
-    compacted, removed = deduplicate_event_ids(messages)
-    assert removed == 1
-    assert len(compacted) == 2
-    assert compacted[0]["_event_id"] == "tool-result:tr_same"
-    assert compacted[1]["_event_id"] == "tool-result:tr_other"
+    assert messages[0]["_event_id"] != messages[1]["_event_id"]
 
 
 def test_event_deduplication_preserves_distinct_identical_messages_and_collapses_system_duplicates():
@@ -388,15 +383,50 @@ def test_full_tool_result_replaces_compact_receipt_in_place():
     assert messages[0]["_event_id"] == "tool-operation:abc"
 
 
-def test_context_builder_uses_executor_token_budget():
+def test_context_builder_reprompts_when_output_exceeds_executor_token_budget():
     from agent.context import estimate_tokens
     from agent.context_builder import build_context_package
+    calls = []
+    def llm(messages, tools=None):
+        calls.append(messages[-1]["content"])
+        content = "architecture detail " * 2000 if len(calls) == 1 else "Architecture contract: inspect src/api.py."
+        return {"message": {"content": content}}
     package = build_context_package(
-        lambda messages, tools=None: {"message": {"content": "architecture detail " * 2000}},
-        "project knowledge", {"description": "stage", "task_prompt": "inspect"},
+        llm, "project knowledge", {"description": "stage", "task_prompt": "inspect"},
         max_chars=100000, token_budget=256,
     )
+    assert len(calls) == 2
+    assert "exceeded the allocated budget" in calls[1]
     assert estimate_tokens([{"role": "user", "content": package}]) <= 256
+
+
+def test_dynamic_recent_interaction_cutoff_scales_with_context_budget():
+    from agent.context import calculate_recent_interaction_count
+    messages = []
+    for index in range(20):
+        messages.extend([
+            {"role": "assistant", "tool_calls": [{"id": f"call-{index}", "function": {"name": "terminal", "arguments": {"command": "echo x"}}}]},
+            {"role": "tool", "tool_name": "terminal", "content": "result " * 120},
+        ])
+    small_count, small_budget = calculate_recent_interaction_count(messages, 8192, 0.8, response_reserve_tokens=1024)
+    large_count, large_budget = calculate_recent_interaction_count(messages, 65536, 0.8, response_reserve_tokens=4096)
+    assert large_count > small_count
+    assert large_budget > small_budget
+
+
+def test_event_archive_is_append_only_and_condensation_names_replaced_events():
+    from agent.context import append_event_archive, append_condensation_event, latest_archived_messages
+    messages = [{"role": "tool", "tool_name": "terminal", "content": "short", "_event_id": "tool-event-1"}]
+    archive = []
+    assert append_event_archive(archive, messages) == 1
+    messages[0]["content"] = "full restored output"
+    assert append_event_archive(archive, messages) == 1
+    assert len(archive) == 2
+    assert latest_archived_messages(archive)[0]["content"] == "full restored output"
+    event = append_condensation_event(archive, ["tool-event-1"], "summary", len(archive))
+    assert event["forgotten_event_ids"] == ["tool-event-1"]
+    assert event["summary"] == "summary"
+    assert len(archive) == 3
 
 
 def test_context_discovery_uses_remaining_executor_token_budget():
