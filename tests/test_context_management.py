@@ -482,8 +482,8 @@ def test_get_tool_result_uses_remaining_token_budget():
 def test_terminal_output_fit_respects_remaining_context_tokens():
     from agent import core
     messages = [{"role": "user", "content": "current task"}]
-    context_limit = 8192
-    reserve = 1024
+    context_limit = 32768
+    reserve = 4096
     payload = {"exit_code": 1, "_terminal_command": "cat build.log", "state": "exited"}
     full_output = "normal build output line\n" * 10000 + "ERROR: final failure detail\n"
     available = core._remaining_context_token_budget(messages, context_limit, None, response_reserve_tokens=reserve)
