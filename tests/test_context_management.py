@@ -234,21 +234,22 @@ def test_llm_context_compaction_falls_back_when_model_returns_empty(monkeypatch)
     assert core._compact_context_summary_with_llm("goal", "facts") is None
 
 
-def test_direct_file_load_is_rejected_when_it_would_consume_context_reserve():
+def test_direct_file_load_is_trimmed_to_remaining_context_budget():
     from agent.core import _guard_loaded_file_context
 
     result = _guard_loaded_file_context(
         {"ok": True, "kind": "text", "name": "large.txt",
-         "extracted_text": "x" * 180000},
+         "extracted_text": "x" * 180000, "start_char": 0, "end_char": 180000,
+         "total_chars": 180000, "has_more": False, "next_start": None},
         [],
         {"model_num_ctx": 32768, "model_num_predict": 4096},
         "qwen3.5:9b",
     )
-    assert result["ok"] is False
-    assert result["file_not_loaded"] is True
-    assert "контекстное окно" in result["error"].lower()
-    assert "меньшим length" in result["error"].lower()
-    assert "start=next_start" in result["error"].lower()
+    assert result["ok"] is True
+    assert len(result["extracted_text"]) < 180000
+    assert result["has_more"] is True
+    assert result["next_start"] == result["end_char"]
+    assert "автоматически уменьшен" in result["note"]
 
 
 def test_direct_file_load_fits_when_context_has_room():
