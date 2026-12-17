@@ -6572,6 +6572,7 @@ class Agent:
                         *[
                             str(item.get("archive_id")) for item in event_archive
                             if isinstance(item, dict) and item.get("type") == "condensation"
+                            and item.get("scope_id") == event_scope_id
                             and item.get("archive_id")
                         ],
                     ]))
