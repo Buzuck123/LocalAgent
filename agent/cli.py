@@ -33,7 +33,7 @@ def main():
         current = db.create_conversation()
     else:
         current = db.get_conversation(conversations[0]["id"])
-    print(f"LocalAgent | модель: {settings.model} | контекст: {settings.num_ctx}")
+    print(f"LocalAgent | модель: {settings.model} | резерв контекста: {settings.ollama_context_fallback}")
     print(f"Текущий диалог: {current['title']} [{current['id']}]")
     print("Введите /help для справки.")
     while True:
