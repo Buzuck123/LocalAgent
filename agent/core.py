@@ -6499,9 +6499,11 @@ class Agent:
                 # condensations explicitly list the IDs replaced in the active view.
                 event_archive = state.setdefault("event_archive", [])
                 ensure_event_ids(messages)
-                append_event_archive(event_archive, messages)
-                if event_archive:
+                appended_events = append_event_archive(event_archive, messages)
+                if appended_events:
                     state["event_archive"] = event_archive
+                    state["messages"] = messages
+                    save_checkpoint(state)
                 if context_stats["projected_ratio"] >= compaction_threshold:
                     current_ids = {
                         item.get("_event_id") for item in messages
@@ -6517,28 +6519,33 @@ class Agent:
                         messages, num_ctx, compaction_threshold, selected_model,
                         response_reserve_tokens=model_predict,
                     )
-                    compacted, summary, archived = compact_messages(
-                        messages,
-                        goal=(task["user_message"] if state.get("execution_mode") == "simple" else str((current_step(plan) or {}).get("task_prompt") or (current_step(plan) or {}).get("description") or "Текущий этап")),
-                        previous_summary="",
-                        keep_recent=keep_recent,
-                        max_summary_chars=summary_char_budget,
-                        prior_event_messages=prior_archive,
-                        goal_event_id=task.get("initial_message_event_id"),
+                    compaction_goal = (
+                        task["user_message"] if state.get("execution_mode") == "simple"
+                        else str((current_step(plan) or {}).get("task_prompt") or (current_step(plan) or {}).get("description") or "Текущий этап")
                     )
-                    projected_after = estimate_tokens(
-                        [*compacted, tool_budget_message], model=selected_model
-                    ) + int(model_predict or 0)
-                    if projected_after > target_tokens:
-                        reduced_budget = max(1200, int(summary_char_budget * target_tokens / projected_after * 0.90))
+                    projected_after = num_ctx
+                    compacted, summary, archived = messages, "", []
+                    for reduction_attempt in range(3):
                         compacted, summary, archived = compact_messages(
                             messages,
-                            goal=(task["user_message"] if state.get("execution_mode") == "simple" else str((current_step(plan) or {}).get("task_prompt") or (current_step(plan) or {}).get("description") or "Текущий этап")),
+                            goal=compaction_goal,
                             previous_summary="",
                             keep_recent=keep_recent,
-                            max_summary_chars=reduced_budget,
+                            max_summary_chars=summary_char_budget,
                             prior_event_messages=prior_archive,
                             goal_event_id=task.get("initial_message_event_id"),
+                        )
+                        projected_after = estimate_tokens(
+                            [*compacted, tool_budget_message], model=selected_model
+                        ) + int(model_predict or 0)
+                        if projected_after <= target_tokens:
+                            break
+                        ratio = target_tokens / max(1, projected_after)
+                        summary_char_budget = max(800, int(summary_char_budget * ratio * 0.85))
+                        keep_recent, recent_budget_tokens = calculate_recent_interaction_count(
+                            messages, num_ctx, compaction_threshold, selected_model,
+                            response_reserve_tokens=model_predict,
+                            recent_fraction=max(0.05, 0.25 * (0.5 ** (reduction_attempt + 1))),
                         )
                     summary_model = str(state.get("context_summary_model") or selected_model)
                     llm_summary = _compact_context_summary_with_llm(
