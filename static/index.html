@@ -228,7 +228,7 @@ form#send>button[type=submit]{background:#6688d8;color:#fff;font-weight:650;padd
 <button id="trace-view" type="button">Просмотр трассировки задачи</button><button id="trace-export" type="button">Экспорт трассировки задачи</button>
 <label class="small" style="display:flex;gap:7px;align-items:center;margin:10px 0">Компактизация контекста: <input id="context-compaction-threshold" type="range" min="50" max="95" step="5" value="80" style="width:120px"><span id="context-compaction-value">80%</span></label>
 <div class="small">Трассировка выключена по умолчанию; секреты фильтруются перед записью.</div><div class="small">По умолчанию доступен только на этом компьютере.</div></aside>
-<section class="main"><header><strong id="title">Выберите диалог</strong><div style="display:flex;align-items:center;gap:12px;min-width:0"><button id="task-sidebar-toggle" type="button" style="display:none">Задачи</button><span id="proxy-status" title="Состояние общего Xray/Privoxy">Интернет: —</span><div id="model-control"><span>Сервер</span><select id="provider-select" title="Основной LLM-сервер"><option value="ollama">Ollama</option><option value="llama_cpp">llama.cpp</option></select><span>Direct</span><select id="model-select" title="Модель для Direct Mode"><option>Загрузка…</option></select><button id="model-refresh" type="button" title="Обновить список моделей">↻</button></div><div id="agent-model-control" title="Модели для многоэтапного режима"><span>Планер</span><select id="planner-model-select" title="Формирование плана, этапов и Project Knowledge"><option>Загрузка…</option></select><span>Исполнитель</span><select id="executor-model-select" title="Выполнение текущего этапа"><option>Загрузка…</option></select></div><span id="status"></span></div></header>
+<section class="main"><header><strong id="title">Выберите диалог</strong><div style="display:flex;align-items:center;gap:12px;min-width:0"><button id="task-sidebar-toggle" type="button" style="display:none">Задачи</button><span id="proxy-status" title="Состояние общего Xray/Privoxy">Интернет: —</span><div id="model-control"><span>Сервер</span><select id="provider-select" title="Основной LLM-сервер"><option value="ollama">Ollama</option><option value="llama_cpp">llama.cpp</option></select><span>Direct</span><select id="model-select" title="Модель для Direct Mode"><option>Загрузка…</option></select><button id="model-refresh" type="button" title="Обновить список моделей">↻</button></div><div id="agent-model-control" title="Модели для многоэтапного режима"><span>Планер</span><select id="planner-model-select" title="Формирование плана, этапов и Project Knowledge"><option>Загрузка…</option></select><span>Исполнитель</span><select id="executor-model-select" title="Выполнение текущего этапа"><option>Загрузка…</option></select><span>Суммаризатор</span><select id="summary-model-select" title="Сжатие истории и компактизация контекста"><option>Загрузка…</option></select></div><span id="status"></span></div></header>
 <div id="conversation-feed"><div id="messages"></div>
 <details id="activity-inline" aria-live="polite"><summary><span id="activity-current">Нет активной задачи</span><span id="generation-speed">Генерация: — tok/s</span></summary><div id="activity-details"><div id="activity-report"></div><div id="activity-plan"></div><details id="activity-history-details"><summary id="activity-history-summary">История вызовов инструментов</summary><div id="activity-history"><div class="operation">Нет вызовов инструментов для отображения.</div></div></details></div></details></div>
 <form id="send"><select id="project-select" title="Рабочее пространство"><option value="">Самостоятельная задача</option></select><button id="new-project" type="button" title="Создать проект">+ Проект</button><label style="display:flex;align-items:center;gap:6px;white-space:nowrap;font-size:13px"><input id="reasoning" type="checkbox" checked> С рассуждением</label><textarea id="input" placeholder="Напиши сообщение..."></textarea><input id="attachment-input" type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/quicktime,video/x-matroska,video/x-msvideo,video/webm,audio/wav,audio/x-wav,audio/mpeg,audio/mp4,audio/aac,audio/ogg,audio/flac,.wav,.mp3,.m4a,.aac,.ogg,.opus,.flac,.wma,.mp4,.m4v,.mov,.mkv,.avi,.webm,.flv,.wmv,.pdf,.docx,.xlsx,.txt,.md,.csv,.json,.py,.html,.xml,.yaml,.yml,.log"><button id="attach-button" type="button">📎 Файлы</button><span id="attachment-list"></span><button type="submit">Отправить</button></form>
@@ -312,43 +312,46 @@ function fillAgentModelSelect(select,models,selected){
     select.disabled=!models.length;
 }
 async function loadAgentModels(){
-    const planner=$('planner-model-select'),executor=$('executor-model-select');
+    const planner=$('planner-model-select'),executor=$('executor-model-select'),summary=$('summary-model-select');
     try{
         const data=await api('/api/settings/agent-models');
         const models=Array.isArray(data.models)?data.models:[];
         fillAgentModelSelect(planner,models,data.planner_model);
         fillAgentModelSelect(executor,models,data.executor_model);
-        planner.dataset.provider=data.provider;executor.dataset.provider=data.provider;
-        $('agent-model-control').title='Планер: '+data.planner_model+' · Исполнитель: '+data.executor_model+' · настройки сохраняются отдельно для '+data.provider;
+        fillAgentModelSelect(summary,models,data.summary_model);
+        planner.dataset.provider=data.provider;executor.dataset.provider=data.provider;summary.dataset.provider=data.provider;
+        $('agent-model-control').title='Планер: '+data.planner_model+' · Исполнитель: '+data.executor_model+' · Суммаризатор: '+data.summary_model+' · настройки сохраняются отдельно для '+data.provider;
     }catch(error){
-        for(const select of [planner,executor]){
+        for(const select of [planner,executor,summary]){
             select.replaceChildren();const option=document.createElement('option');option.value='';option.textContent='Сервер недоступен';select.append(option);select.disabled=true;select.title=error.message;
         }
     }
 }
 async function saveAgentModels(){
-    const planner=$('planner-model-select'),executor=$('executor-model-select');
-    if(!planner.value||!executor.value)return;
+    const planner=$('planner-model-select'),executor=$('executor-model-select'),summary=$('summary-model-select');
+    if(!planner.value||!executor.value||!summary.value)return;
     const previousPlanner=planner.dataset.current||planner.value;
     const previousExecutor=executor.dataset.current||executor.value;
-    planner.disabled=true;executor.disabled=true;
+    const previousSummary=summary.dataset.current||summary.value;
+    planner.disabled=true;executor.disabled=true;summary.disabled=true;
     try{
         const result=await api('/api/settings/agent-models',{method:'PUT',body:JSON.stringify({
-            planner_model:planner.value,executor_model:executor.value
+            planner_model:planner.value,executor_model:executor.value,summary_model:summary.value
         })});
-        planner.value=result.planner_model;executor.value=result.executor_model;
-        planner.dataset.current=planner.value;executor.dataset.current=executor.value;
-        $('status').textContent='Планер: '+result.planner_model+' · Исполнитель: '+result.executor_model;
+        planner.value=result.planner_model;executor.value=result.executor_model;summary.value=result.summary_model;
+        planner.dataset.current=planner.value;executor.dataset.current=executor.value;summary.dataset.current=summary.value;
+        $('status').textContent='Планер: '+result.planner_model+' · Исполнитель: '+result.executor_model+' · Суммаризатор: '+result.summary_model;
     }catch(error){
         alert('Не удалось сохранить модели Планера и Исполнителя: '+error.message);
-        planner.value=previousPlanner;executor.value=previousExecutor;
+        planner.value=previousPlanner;executor.value=previousExecutor;summary.value=previousSummary;
         await loadAgentModels();
     }finally{
-        planner.disabled=false;executor.disabled=false;
+        planner.disabled=false;executor.disabled=false;summary.disabled=false;
     }
 }
 $('planner-model-select').addEventListener('change',saveAgentModels);
 $('executor-model-select').addEventListener('change',saveAgentModels);
+$('summary-model-select').addEventListener('change',saveAgentModels);
 $('provider-select').addEventListener('change',async()=>{
     const select=$('provider-select');const previous=select.dataset.current||'ollama';select.disabled=true;
     try{
