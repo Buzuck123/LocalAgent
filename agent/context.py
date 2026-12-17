@@ -371,9 +371,9 @@ def compact_messages(
     *,
     goal: str,
     previous_summary: str = "",
-    keep_recent: int = 24,
+    keep_recent: int = 0,
     max_summary_chars: int = 24000,
-    prior_archived_messages: list[dict[str, Any]] | None = None,
+    prior_event_messages: list[dict[str, Any]] | None = None,
     goal_event_id: str | None = None,
 ) -> tuple[list[dict[str, Any]], str, list[dict[str, Any]]]:
     """Compact old non-user interactions; preserve current-task user messages verbatim.
@@ -427,7 +427,7 @@ def compact_messages(
     # Real user messages remain protected; tool-generated media follows its tool interaction.
     recent = [m for m in non_system if _is_protected_user_message(m) or m.get("_event_id") in retained_ids]
 
-    prior = [dict(m) for m in (prior_archived_messages or []) if isinstance(m, dict)]
+    prior = [dict(m) for m in (prior_event_messages or []) if isinstance(m, dict)]
     prior = [m for m in prior if not _is_protected_user_message(m)]
     factual_history = prior + archived
     ensure_event_ids(factual_history)
