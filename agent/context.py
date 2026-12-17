@@ -26,10 +26,10 @@ def ensure_event_ids(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return messages
 
 
-def append_event_archive(event_archive: list[dict[str, Any]], messages: list[dict[str, Any]]) -> int:
+def append_event_archive(event_archive: list[dict[str, Any]], messages: list[dict[str, Any]], *, scope_id: str | None = None) -> int:
     """Append immutable message versions to the event log, preserving explicit event identity."""
     known_versions = {
-        (item.get("event_id"), item.get("version_hash"))
+        (item.get("scope_id"), item.get("event_id"), item.get("version_hash"))
         for item in event_archive if isinstance(item, dict) and item.get("type") == "message"
     }
     added = 0
@@ -40,12 +40,13 @@ def append_event_archive(event_archive: list[dict[str, Any]], messages: list[dic
         event_id = str(message["_event_id"])
         serialized = json.dumps(message, ensure_ascii=False, sort_keys=True, default=str)
         version_hash = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
-        key = (event_id, version_hash)
+        key = (scope_id, event_id, version_hash)
         if key in known_versions:
             continue
         event_archive.append({
             "archive_id": uuid.uuid4().hex,
             "type": "message",
+            "scope_id": scope_id,
             "event_id": event_id,
             "version_hash": version_hash,
             "message": json.loads(serialized),
@@ -55,11 +56,12 @@ def append_event_archive(event_archive: list[dict[str, Any]], messages: list[dic
     return added
 
 
-def latest_archived_messages(event_archive: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def latest_archived_messages(event_archive: list[dict[str, Any]], *, scope_id: str | None = None) -> list[dict[str, Any]]:
     """Return the latest immutable version of each source event for summarization."""
     latest: dict[str, dict[str, Any]] = {}
     for item in event_archive or []:
-        if not isinstance(item, dict) or item.get("type") != "message":
+        if (not isinstance(item, dict) or item.get("type") != "message"
+                or item.get("scope_id") != scope_id):
             continue
         event_id = item.get("event_id")
         message = item.get("message")
@@ -69,11 +71,12 @@ def latest_archived_messages(event_archive: list[dict[str, Any]]) -> list[dict[s
 
 
 def append_condensation_event(event_archive: list[dict[str, Any]], forgotten_event_ids: list[str],
-                              summary: str, summary_offset: int) -> dict[str, Any]:
+                              summary: str, summary_offset: int, *, scope_id: str | None = None) -> dict[str, Any]:
     """Record an OpenHands-style condensation event without deleting source events."""
     event = {
         "archive_id": uuid.uuid4().hex,
         "type": "condensation",
+        "scope_id": scope_id,
         "forgotten_event_ids": list(dict.fromkeys(str(item) for item in forgotten_event_ids if item)),
         "summary": str(summary or ""),
         "summary_offset": max(0, int(summary_offset)),
