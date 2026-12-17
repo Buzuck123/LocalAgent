@@ -4,20 +4,20 @@
 
 Версия: 0.9.0-exp-planner-executor
 
-LocalAgent is a local AI agent with switchable Ollama and llama.cpp providers, a persistent conversation planner, and a conversation-scoped Linux execution environment.
+LocalAgent is a local AI agent with switchable Ollama and llama.cpp providers, a persistent conversation planner, and a conversation-scoped Linux execution environment. Project development rules are defined in [DEVELOPMENT_RULES.md](DEVELOPMENT_RULES.md); the current task/checkpoint format is the only supported format.
 
 ## Planner–Executor experiment (0.9.0-exp-planner-executor)
 
 When Plan mode is selected, the experimental branch uses two model roles:
 
 - **Planner:** `bonsai2.5-27b` creates self-contained stages and owns the full user goal, current plan, accepted stage results, and review decisions.
-- **Executor:** `qwen3.5:9b` receives only the current stage specification and its inputs. Each new or revised stage starts with a fresh Executor context; a `continue_step` keeps the same stage context and appends the Planner's clarification.
+- **Executor:** `qwen3.5:9b` receives only the current stage specification and its inputs. Each new or revised stage starts with a fresh Executor context; a `continue_step` keeps the same stage context and replaces the previous Planner clarification in the single stage-instruction message.
 - After each Executor report, Planner may accept the result, continue the same stage, revise the stage, revise the remaining plan, or ask the user for input. Verification suggestions (file presence/non-empty checks, syntax/build/tests, and table/database structure) are advisory guidance for Planner, not controller acceptance gates.
 - Three unsuccessful continuations prompt a stage revision. After three stage revisions, the route is replanned. After three unsuccessful plan revisions, the task pauses with a concrete blocker report.
 - Each task's project files belong under `/host-workspace/work/<task-id>/`. LocalAgent creates Git checkpoints there; choosing `revise_step` restores that task's last pre-stage checkpoint. Git rollback is confined to that exact task directory.
 - Direct Mode keeps its existing model and conversation flow.
 
-The interface now provides independent Planner and Executor model selectors for the active LLM provider. Choices are persisted separately per provider and pinned into each new task checkpoint, so changing the selectors does not alter running or paused tasks. The existing Direct model selector remains dedicated to Direct Mode. Task-category routing (programming, images, video, audio, spreadsheets/databases, writing, etc.) remains future work.
+The interface provides independent Planner, Executor, and history-summarization model selectors for the active LLM provider. Choices are persisted separately per provider and pinned into each new task checkpoint, so changing the selectors does not alter running or paused tasks. The existing Direct model selector remains dedicated to Direct Mode. Task-category routing (programming, images, video, audio, spreadsheets/databases, writing, etc.) remains future work.
 
 ## What's new in 0.7.1
 
