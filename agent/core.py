@@ -634,6 +634,48 @@ def _restore_full_tool_result(messages, retrieval):
             return True
     return False
 
+def _compact_legacy_terminal_receipts(messages, context_limit, model, response_reserve_tokens=None):
+    """Migrate old checkpoints whose retained terminal messages still embed full output."""
+    targets = []
+    for message in messages or []:
+        if not isinstance(message, dict) or message.get("role") != "tool":
+            continue
+        if message.get("tool_name") not in _TERMINAL_CONTROL_TOOLS:
+            continue
+        internal = message.get("_localagent_internal")
+        if isinstance(internal, dict) and internal.get("_terminal_output") is not None:
+            targets.append((message, internal))
+    if not targets:
+        return messages
+    target_ids = {id(message) for message, _ in targets}
+    budget_messages = []
+    for message in messages:
+        if id(message) in target_ids:
+            clone = dict(message)
+            clone["content"] = ""
+            budget_messages.append(clone)
+        else:
+            budget_messages.append(message)
+    available = _remaining_context_char_budget(
+        budget_messages, context_limit, model, target_ratio=0.80,
+        response_reserve_tokens=response_reserve_tokens,
+    )
+    remaining_slots = len(targets)
+    for message, internal in targets:
+        full_output = str(internal.get("_terminal_output") or "")
+        mode, fixed_limit = _terminal_output_mode(internal.get("_terminal_command"))
+        share = max(0, available // max(1, remaining_slots))
+        limit = min(fixed_limit, share) if fixed_limit is not None else share
+        clipped = compact_tool_output(full_output, limit, mode)
+        truncated = bool(internal.get("output_truncated")) or len(full_output) > limit
+        internal["_terminal_text"] = clipped
+        internal["output_truncated"] = truncated
+        internal.pop("_terminal_output", None)
+        message["content"] = _terminal_receipt_text(internal, internal.get("result_id"))
+        available = max(0, available - len(message["content"]))
+        remaining_slots -= 1
+    return messages
+
 def _goal_requires_action(goal):
     """Conservative host-side guard for clear imperative/action requests."""
     text = str(goal or "").strip().lower()
@@ -6435,6 +6477,9 @@ class Agent:
                             max_summary_chars=summary_char_budget,
                             prior_archived_messages=prior_archive,
                             goal_event_id=task.get("initial_message_event_id"),
+                        )
+                        compacted = _compact_legacy_terminal_receipts(
+                            compacted, num_ctx, selected_model, response_reserve_tokens=model_predict,
                         )
                         projected_after = estimate_tokens(
                             [*compacted, tool_budget_message], model=selected_model
