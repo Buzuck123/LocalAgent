@@ -961,32 +961,7 @@ def _guard_loaded_file_context(result: dict[str, Any], messages: list[dict[str, 
         safety_margin = max(512, int(limit * 0.02))
         target_limit = int(limit * 0.80)
         tool_schema = {"role": "system", "content": json.dumps(TOOL_DEFINITIONS, ensure_ascii=False, default=str)}
-        base_tokens = estimate_tokens([*messages, tool_schema], model=model)
-        # Text estimation does not see Ollama's images[] payloads. Count media
-        # already present in the conversation.
-        prior_media_tokens = 0
-        for history_message in messages:
-            if not isinstance(history_message, dict):
-                continue
-
-            history_attachments = history_message.get("attachments", [])
-            for history_attachment in history_attachments if isinstance(history_attachments, list) else []:
-                if not isinstance(history_attachment, dict):
-                    continue
-                history_kind = history_attachment.get("kind")
-                if history_kind == "image":
-                    history_path = Path(str(history_attachment.get("path") or ""))
-                    try:
-                        from PIL import Image
-                        with Image.open(history_path) as image_file:
-                            prior_media_tokens += max(1024, ((image_file.width + 27) // 28) * ((image_file.height + 27) // 28) * 2)
-                    except Exception:
-                        prior_media_tokens += 1120
-                elif history_kind == "audio":
-                    prior_media_tokens += max(1024, int(float(history_attachment.get("duration_seconds") or 30) * 100))
-                elif history_kind == "video":
-                    prior_media_tokens += int(history_attachment.get("frame_count") or 60) * 300 + 3000
-        base_tokens += prior_media_tokens
+        base_tokens = estimate_tokens([*messages, tool_schema], model=model) + _estimate_context_media_tokens(messages)
         kind = result.get("kind")
         visual_tokens = 0
         visuals = []
