@@ -55,7 +55,7 @@ def test_event_id_is_preserved_when_messages_are_reloaded_from_persistent_record
     assert restored["_event_id"] == "db-event-123"
 
 
-def test_context_estimator_measures_large_history_without_legacy_threshold_helper():
+def test_context_estimator_measures_large_history_without_fixed_threshold_gate():
     messages = [{"role": "user", "content": "x" * 80000}]
     assert estimate_tokens(messages) > 10000
 
