@@ -363,3 +363,25 @@ def test_context_compaction_does_not_duplicate_structured_stage_prompt():
     user_messages = [m for m in compacted if m.get("role") == "user"]
     assert len(user_messages) == 1
     assert user_messages[0]["content"] == stage_message["content"]
+
+
+def test_compact_tool_output_preserves_diagnostics_and_bounds_size():
+    from agent.context import compact_tool_output
+    output = "start\n" + "progress line\n" * 500 + "ERROR: compiler failed at src/main.py:42\n" + "tail\n" * 100
+    compacted = compact_tool_output(output, 1200, "compile")
+    assert len(compacted) <= 1200
+    assert "ERROR: compiler failed at src/main.py:42" in compacted
+    assert "полный результат доступен через get_tool_result" in compacted
+
+
+def test_full_tool_result_replaces_compact_receipt_in_place():
+    import json
+    from agent.core import _restore_full_tool_result
+    message = {"role": "tool", "tool_name": "terminal", "content": "short output", "_localagent_internal": {"result_id": "tr_restore"}, "_event_id": "tool-operation:abc"}
+    archive_entry = {"tool_name": "terminal", "arguments": {"command": "make"}, "content": "FULL OUTPUT WITH ALL ERRORS"}
+    retrieval = {"ok": True, "result_id": "tr_restore", "start": 0, "has_more": False, "content": json.dumps(archive_entry)}
+    messages = [message]
+    assert _restore_full_tool_result(messages, retrieval) is True
+    assert len(messages) == 1
+    assert messages[0]["content"] == "FULL OUTPUT WITH ALL ERRORS"
+    assert messages[0]["_event_id"] == "tool-operation:abc"
