@@ -348,3 +348,18 @@ def test_deduplication_prefers_newest_message_with_same_event_id():
     assert removed == 1
     assert len(compacted) == 1
     assert compacted[0]["content"] == "FULL RESTORED OUTPUT"
+
+
+def test_context_compaction_does_not_duplicate_structured_stage_prompt():
+    import json
+    from agent.context import compact_messages
+    stage_prompt = "Inspect the package and fix the failing test."
+    stage_message = {"role": "user", "content": json.dumps({"stage_instruction": stage_prompt, "stage": "Fix tests"})}
+    compacted, _, _ = compact_messages(
+        [{"role": "system", "content": "system"}, stage_message,
+         {"role": "assistant", "content": "working"}],
+        goal=stage_prompt, keep_recent=2,
+    )
+    user_messages = [m for m in compacted if m.get("role") == "user"]
+    assert len(user_messages) == 1
+    assert user_messages[0]["content"] == stage_message["content"]
