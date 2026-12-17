@@ -4,7 +4,7 @@ from __future__ import annotations
 SYSTEM_PROMPT = """You are LocalAgent Context Discovery. Answer one Executor question using the supplied Project Knowledge and accepted handoffs. Return only relevant, concise Markdown. Do not implement, modify the plan, or update knowledge. Treat Project Knowledge as an architectural guide that may be stale; identify uncertainty and suggest which real files/tools should verify it. Never invent file contents or APIs."""
 
 
-def discover_context(llm_call, knowledge: str, query: str, *, max_chars: int = 8_000) -> str:
+def discover_context(llm_call, knowledge: str, query: str, *, max_chars: int | None = None, token_budget: int | None = None, model: str | None = None) -> str:
     if not str(query or "").strip():
         raise ValueError("Context Discovery query must not be empty")
     response = llm_call([
@@ -14,4 +14,10 @@ def discover_context(llm_call, knowledge: str, query: str, *, max_chars: int = 8
     content = str((response.get("message") or {}).get("content") or "").strip()
     if not content:
         raise ValueError("Context Discovery returned no relevant knowledge")
-    return content[:max_chars].rstrip()
+    if token_budget is not None:
+        from .context import estimate_tokens
+        content = content[:max(256, int(token_budget) * 3)]
+        while content and estimate_tokens([{"role": "user", "content": content}], model=model) > token_budget:
+            content = content[:max(128, int(len(content) * 0.85))].rstrip()
+        return content
+    return content[:max_chars].rstrip() if max_chars is not None else content
