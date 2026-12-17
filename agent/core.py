@@ -966,7 +966,7 @@ def _guard_loaded_file_context(result: dict[str, Any], messages: list[dict[str, 
                 while fit_length > 0 and estimate_tokens([{"role": "user", "content": text_value[:fit_length]}], model=model) > available_text_tokens:
                     fit_length = int(fit_length * 0.95)
                 if fit_length > 0:
-                    boundary = text_value.rfind("\\n\\n", max(0, int(fit_length * 0.80)), fit_length)
+                    boundary = text_value.rfind("\n\n", max(0, int(fit_length * 0.80)), fit_length)
                     if boundary > 0:
                         fit_length = boundary + 2
                     result["extracted_text"] = text_value[:fit_length]
