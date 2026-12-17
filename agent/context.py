@@ -358,7 +358,7 @@ def compact_messages(
         m.get("_event_id") for unit in recent_units for m in unit
         if isinstance(m, dict) and m.get("_event_id")
     }
-    # All user messages are protected, including clarifications and media receipts.
+    # Real user messages remain protected; tool-generated media follows its tool interaction.
     recent = [m for m in non_system if _is_protected_user_message(m) or m.get("_event_id") in retained_ids]
 
     prior = [dict(m) for m in (prior_archived_messages or []) if isinstance(m, dict)]
