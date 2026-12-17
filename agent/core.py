@@ -6704,6 +6704,13 @@ class Agent:
                             count = int(attempts.get(active_step["id"], 0)) + 1
                             attempts[active_step["id"]] = count
                             if count <= 3:
+                                # Migrate old checkpoints by removing accumulated Planner clarifications.
+                                messages = [item for item in messages if not (
+                                    isinstance(item, dict) and item.get("role") == "user"
+                                    and str(item.get("content") or "").startswith(
+                                        "Уточнение планировщика для продолжения того же этапа:"
+                                    )
+                                )]
                                 # Keep one current stage-instruction block; replace the prior continuation.
                                 stage_message = next((item for item in messages if isinstance(item, dict) and item.get("role") == "user" and '"stage_instruction"' in str(item.get("content") or "")), None)
                                 if stage_message is not None:
