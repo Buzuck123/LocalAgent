@@ -7,6 +7,7 @@ boundaries, never while a tool call is awaiting its result.
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from typing import Any, Callable
 
@@ -341,6 +342,13 @@ def compact_messages(
     recent = [m for m in non_system if m.get("role") == "user" or m.get("_event_id") in retained_ids]
 
     prior = [dict(m) for m in (prior_archived_messages or []) if isinstance(m, dict)]
+    # Migrate user messages archived by older compaction versions back into the
+    # live context. They are protected from truncation in the current task.
+    legacy_user_messages = [m for m in prior if m.get("role") == "user"
+                            and (not goal_event_id or m.get("_event_id") != goal_event_id)
+                            and m.get("content") != goal]
+    prior = [m for m in prior if m.get("role") != "user"]
+    recent = legacy_user_messages + recent
     factual_history = prior + archived
     ensure_event_ids(factual_history)
     factual_history, _ = deduplicate_event_ids(factual_history)
