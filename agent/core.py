@@ -189,7 +189,7 @@ def _model_visible_tool_result(tool_name: str, result):
     """Remove controller/runtime metadata before evidence or retrieval reaches the LLM."""
     if not isinstance(result, dict):
         return result
-    if tool_name == "terminal" and ("_terminal_text" in result or "_terminal_output" in result):
+    if tool_name in _TERMINAL_CONTROL_TOOLS and ("_terminal_text" in result or "_terminal_output" in result):
         # Retrieval uses the captured output, not the potentially shortened screen preview.
         output = result.get("_terminal_output")
         if output is None or (not output and result.get("_terminal_text")):
@@ -207,8 +207,8 @@ def _model_visible_tool_content(tool_name: str, content: str) -> str:
     try:
         payload = json.loads(content)
     except (TypeError, json.JSONDecodeError):
-        return _normalize_terminal_text(content) if tool_name == "terminal" else str(content)
-    if tool_name == "terminal":
+        return _normalize_terminal_text(content) if tool_name in _TERMINAL_CONTROL_TOOLS else str(content)
+    if tool_name in _TERMINAL_CONTROL_TOOLS:
         if isinstance(payload, dict) and isinstance(payload.get("result"), dict):
             return _model_visible_tool_result(tool_name, payload["result"])
         # Terminal output may itself be valid JSON; keep it as printed text.
@@ -1046,7 +1046,7 @@ def _tool_activity_summary(tool_name, arguments, payload):
         return (label + " → " + (detail or "результат получен"))[:320]
     result = payload.get("result", payload)
 
-    if tool_name == "terminal" and isinstance(result, dict) and "_terminal_text" in result:
+    if tool_name in _TERMINAL_CONTROL_TOOLS and isinstance(result, dict) and "_terminal_text" in result:
         operation_state = result.get("state")
         detail = "команда ещё выполняется" if operation_state in {"running", "waiting_input"} else "получен вывод терминала"
         return (label + " → " + detail)[:320]
