@@ -20,14 +20,14 @@ def test_ambiguous_tool_is_not_repeated(monkeypatch):
         "round": 0,
         "phase": "tool_running",
         "messages": [{"role": "user", "content": "Создай файл"}],
-        "pending_calls": [{"name": "write_file", "arguments": {
-            "path": "result.txt", "content": "test"
+        "pending_calls": [{"name": "terminal", "arguments": {
+            "command": "printf test > result.txt"
         }}],
         "next_tool_index": 0,
         "current_tool": {
             "index": 0,
-            "name": "write_file",
-            "arguments": {"path": "result.txt", "content": "test"},
+            "name": "terminal",
+            "arguments": {"command": "printf test > result.txt"},
         },
     }
     task = {
@@ -292,14 +292,14 @@ def test_journal_running_operation_is_not_repeated(monkeypatch):
         "phase": "tool_running",
         "messages": [{"role": "user", "content": "Создай файл"}],
         "pending_calls": [{
-            "name": "write_file",
-            "arguments": {"path": "result.txt", "content": "test"},
+            "name": "terminal",
+            "arguments": {"command": "printf test > result.txt"},
         }],
         "next_tool_index": 0,
         "current_tool": {
             "index": 0,
-            "name": "write_file",
-            "arguments": {"path": "result.txt", "content": "test"},
+            "name": "terminal",
+            "arguments": {"command": "printf test > result.txt"},
             "operation_id": "op-running-test",
         },
     }
@@ -324,7 +324,7 @@ def test_journal_running_operation_is_not_repeated(monkeypatch):
         lambda operation_id: {
             "operation_id": operation_id,
             "task_id": task["id"],
-            "tool_name": "write_file",
+            "tool_name": "terminal",
             "status": "running",
             "result_json": None,
         },
@@ -348,14 +348,14 @@ def test_journal_running_operation_is_not_repeated(monkeypatch):
         "phase": "tool_running",
         "messages": [{"role": "user", "content": "Создай файл"}],
         "pending_calls": [{
-            "name": "write_file",
-            "arguments": {"path": "result.txt", "content": "test"},
+            "name": "terminal",
+            "arguments": {"command": "printf test > result.txt"},
         }],
         "next_tool_index": 0,
         "current_tool": {
             "index": 0,
-            "name": "write_file",
-            "arguments": {"path": "result.txt", "content": "test"},
+            "name": "terminal",
+            "arguments": {"command": "printf test > result.txt"},
             "operation_id": "op-running-test",
         },
     }
@@ -380,7 +380,7 @@ def test_journal_running_operation_is_not_repeated(monkeypatch):
         lambda operation_id: {
             "operation_id": operation_id,
             "task_id": task["id"],
-            "tool_name": "write_file",
+            "tool_name": "terminal",
             "status": "running",
             "result_json": None,
         },
@@ -399,9 +399,9 @@ def test_journal_running_operation_is_not_repeated(monkeypatch):
 
 def test_completed_journal_operation_resumes_without_dispatch(monkeypatch):
     expected_result = {
-        "path": "result.txt",
-        "bytes_written": 4,
-        "overwritten": False,
+        "command": "printf test > result.txt",
+        "exit_code": 0,
+        "timed_out": False,
     }
     checkpoint = {
         "version": 4,
@@ -416,7 +416,7 @@ def test_completed_journal_operation_resumes_without_dispatch(monkeypatch):
                 "content": "",
                 "tool_calls": [{
                     "function": {
-                        "name": "write_file",
+                        "name": "terminal",
                         "arguments": {
                             "path": "result.txt",
                             "content": "test",
@@ -426,14 +426,14 @@ def test_completed_journal_operation_resumes_without_dispatch(monkeypatch):
             },
         ],
         "pending_calls": [{
-            "name": "write_file",
-            "arguments": {"path": "result.txt", "content": "test"},
+            "name": "terminal",
+            "arguments": {"command": "printf test > result.txt"},
         }],
         "next_tool_index": 0,
         "current_tool": {
             "index": 0,
-            "name": "write_file",
-            "arguments": {"path": "result.txt", "content": "test"},
+            "name": "terminal",
+            "arguments": {"command": "printf test > result.txt"},
             "operation_id": "op-completed-test",
         },
     }
@@ -474,7 +474,7 @@ def test_completed_journal_operation_resumes_without_dispatch(monkeypatch):
         lambda operation_id: {
             "operation_id": operation_id,
             "task_id": task["id"],
-            "tool_name": "write_file",
+            "tool_name": "terminal",
             "status": "completed",
             "result_json": json.dumps(expected_result),
         },
@@ -509,7 +509,7 @@ def test_completed_journal_operation_resumes_without_dispatch(monkeypatch):
     restored_messages = [
         message for message in chat_messages[0]
         if message.get("role") == "tool"
-        and message.get("tool_name") == "write_file"
+        and message.get("tool_name") == "terminal"
     ]
     assert len(restored_messages) == 1
     restored_content = json.loads(restored_messages[0]["content"])
