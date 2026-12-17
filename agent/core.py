@@ -955,6 +955,31 @@ def _guard_loaded_file_context(result: dict[str, Any], messages: list[dict[str, 
                               " Визуальные страницы/изображения не приложены, чтобы сохранить контекст в пределах 80%; извлечённый текст сохранён.").strip()
             loaded_tokens -= visual_tokens
             projected = base_tokens + loaded_tokens + reserve
+        # If metadata/estimation overhead still exceeds the target, shrink the text
+        # chunk to the largest safe prefix and preserve exact continuation offsets.
+        if kind == "text" and projected > target_limit - safety_margin:
+            available_text_tokens = max(0, target_limit - safety_margin - base_tokens - reserve)
+            text_value = str(result.get("extracted_text") or "")
+            current_text_tokens = max(1, estimate_tokens([{"role": "user", "content": text_value}], model=model))
+            if text_value and available_text_tokens > 0:
+                fit_length = min(len(text_value), int(len(text_value) * available_text_tokens / current_text_tokens * 0.98))
+                while fit_length > 0 and estimate_tokens([{"role": "user", "content": text_value[:fit_length]}], model=model) > available_text_tokens:
+                    fit_length = int(fit_length * 0.95)
+                if fit_length > 0:
+                    boundary = text_value.rfind("\\n\\n", max(0, int(fit_length * 0.80)), fit_length)
+                    if boundary > 0:
+                        fit_length = boundary + 2
+                    result["extracted_text"] = text_value[:fit_length]
+                    start_char = int(result.get("start_char") or 0)
+                    end_char = start_char + fit_length
+                    total_chars = int(result.get("total_chars") or (start_char + len(text_value)))
+                    result["end_char"] = end_char
+                    result["has_more"] = end_char < total_chars
+                    result["next_start"] = end_char if end_char < total_chars else None
+                    result["note"] = (str(result.get("note") or "").strip() +
+                                      " Фрагмент автоматически уменьшен по оставшемуся контексту; продолжи с next_start.").strip()
+                    loaded_tokens = estimate_tokens([{"role": "user", "content": result["extracted_text"]}], model=model)
+                    projected = base_tokens + loaded_tokens + reserve
         # Keep file payloads below the same 80% target as ordinary Executor context.
         if projected > target_limit - safety_margin:
             return {
