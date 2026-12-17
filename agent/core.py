@@ -180,7 +180,7 @@ def _terminal_receipt_text(result: dict, result_id=None) -> str:
         output += (
             f"\n\n[result_id={result_id}]"
             f"\n[Output truncated; retrieve the complete output with "
-            f"get_tool_result(result_id='{result_id}', start=0, length=4000).]"
+            f"get_tool_result(result_id='{result_id}', start=0).]"
         )
     return output
 
@@ -5964,6 +5964,14 @@ class Agent:
                                     result = {"ok": True, "restored": True, "result_id": result.get("result_id"),
                                               "message": "Полный результат восстановлен и заменил сокращённую квитанцию в истории."}
                                 if result is None:
+                                    if name == "discover_project_context":
+                                        args = dict(args)
+                                        args["_context_budget_tokens"] = max(0, _remaining_context_char_budget(
+                                            messages,
+                                            _CURRENT_MODEL_CONTEXT.get() or checkpoint.get("model_num_ctx") or settings.ollama_context_fallback,
+                                            state.get("executor_model") or checkpoint.get("model"),
+                                            target_ratio=0.80,
+                                        ) // 2)
                                     result = _dispatch_tool_for_task(
                                         name, args, task_id, operation_id,
                                         context_messages=messages,
@@ -6187,6 +6195,8 @@ class Agent:
                                     available_chars = _remaining_context_char_budget(messages, context_limit, selected_model, target_ratio=0.80)
                                     output_limit = min(fixed_limit, available_chars) if fixed_limit is not None else available_chars
                                     terminal_payload["_terminal_text"] = compact_tool_output(full_output, output_limit, mode)
+                                    if len(full_output) > output_limit:
+                                        terminal_payload["output_truncated"] = True
                                     # The full transcript is already in raw_tool_result_archive and tool_result_archive.
                                     terminal_payload.pop("_terminal_output", None)
                                 if name == "ask_model" and isinstance(result, dict):
