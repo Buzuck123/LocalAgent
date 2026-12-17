@@ -41,17 +41,16 @@ def test_sqlite_checkpoint_survives_agent_restart_without_replaying_tool(
         ],
         "pending_calls": [
             {
-                "name": "write_file",
+                "name": "terminal",
                 "arguments": {
-                    "path": "result.txt",
-                    "content": "test",
+                    "command": "printf test > result.txt",
                 },
             }
         ],
         "next_tool_index": 0,
         "current_tool": {
             "index": 0,
-            "name": "write_file",
+            "name": "terminal",
             "arguments": {
                 "path": "result.txt",
                 "content": "test",
@@ -70,7 +69,7 @@ def test_sqlite_checkpoint_survives_agent_restart_without_replaying_tool(
     saved_checkpoint = json.loads(saved_task["checkpoint_json"])
 
     assert saved_checkpoint["phase"] == "tool_running"
-    assert saved_checkpoint["current_tool"]["name"] == "write_file"
+    assert saved_checkpoint["current_tool"]["name"] == "terminal"
 
     # Новый экземпляр агента имитирует восстановление после перезапуска.
     dispatched = []
@@ -92,7 +91,7 @@ def test_sqlite_checkpoint_survives_agent_restart_without_replaying_tool(
     # Проверяем, что исходная контрольная точка осталась в базе.
     final_checkpoint = json.loads(recovered_task["checkpoint_json"])
     assert final_checkpoint["phase"] == "tool_running"
-    assert final_checkpoint["current_tool"]["name"] == "write_file"
+    assert final_checkpoint["current_tool"]["name"] == "terminal"
 
 
 def test_sqlite_resume_uses_saved_tool_result_without_reexecution(
@@ -124,7 +123,7 @@ def test_sqlite_resume_uses_saved_tool_result_without_reexecution(
     # Его результат и сообщение tool записаны в контрольную точку.
     tool_result = {
         "ok": True,
-        "result": {"path": "result.txt", "bytes_written": 4},
+        "result": {"command": "printf test > result.txt", "exit_code": 0, "timed_out": False},
     }
     checkpoint = {
         "version": 4,
@@ -139,7 +138,7 @@ def test_sqlite_resume_uses_saved_tool_result_without_reexecution(
                 "content": "",
                 "tool_calls": [{
                     "function": {
-                        "name": "write_file",
+                        "name": "terminal",
                         "arguments": {
                             "path": "result.txt",
                             "content": "test",
@@ -149,16 +148,15 @@ def test_sqlite_resume_uses_saved_tool_result_without_reexecution(
             },
             {
                 "role": "tool",
-                "tool_name": "write_file",
+                "tool_name": "terminal",
                 "content": json.dumps(tool_result, ensure_ascii=False),
             },
         ],
         "pending_calls": [
             {
-                "name": "write_file",
+                "name": "terminal",
                 "arguments": {
-                    "path": "result.txt",
-                    "content": "test",
+                    "command": "printf test > result.txt",
                 },
             }
         ],
@@ -188,7 +186,7 @@ def test_sqlite_resume_uses_saved_tool_result_without_reexecution(
             chat_inputs.append(messages)
             assert any(
                 message.get("role") == "tool"
-                and message.get("tool_name") == "write_file"
+                and message.get("tool_name") == "terminal"
                 and json.loads(message.get("content") or "") == tool_result
                 for message in messages
             ), messages
@@ -249,14 +247,14 @@ checkpoint = {
         {"role": "user", "content": "Создай тестовый файл"}
     ],
     "pending_calls": [{
-        "name": "write_file",
-        "arguments": {"path": "result.txt", "content": "test"}
+        "name": "terminal",
+        "arguments": {"command": "printf test > result.txt"}
     }],
     "next_tool_index": 0,
     "current_tool": {
         "index": 0,
-        "name": "write_file",
-        "arguments": {"path": "result.txt", "content": "test"}
+        "name": "terminal",
+        "arguments": {"command": "printf test > result.txt"}
     }
 }
 
@@ -329,71 +327,42 @@ print("PROCESS_RESTART_RECOVERY_OK")
     assert "PROCESS_RESTART_RECOVERY_OK" in second.stdout
 
 
-def test_tool_running_recovers_completed_write_from_journal(
-    tmp_path, monkeypatch
-):
-    """Восстановление после записи в журнал, но до обновления checkpoint."""
+def test_tool_running_recovers_completed_terminal_from_journal(tmp_path, monkeypatch):
+    """Recover a completed terminal operation without replaying the command."""
     import json
     import threading
     import uuid
     from types import SimpleNamespace
-
     from agent import tools as agent_tools
+    from agent.sandbox_manager import sandbox_manager
 
     database_path = tmp_path / "crash_boundary.sqlite3"
     workspace = tmp_path / "workspace"
     workspace.mkdir()
-
-    monkeypatch.setattr(
-        core.db,
-        "settings",
-        SimpleNamespace(database_path=database_path),
-    )
-    monkeypatch.setattr(
-        core,
-        "settings",
-        SimpleNamespace(
-            max_tool_rounds=3,
-            auto_resume_tasks=False,
-            workspace_path=workspace.resolve(),
-            ollama_context_fallback=32768,
-        ),
-    )
-    monkeypatch.setattr(
-        agent_tools,
-        "settings",
-        SimpleNamespace(workspace_path=workspace.resolve()),
-    )
+    monkeypatch.setattr(core.db, "settings", SimpleNamespace(database_path=database_path))
+    monkeypatch.setattr(core, "settings", SimpleNamespace(
+        max_tool_rounds=3, auto_resume_tasks=False,
+        workspace_path=workspace.resolve(), ollama_context_fallback=32768,
+    ))
+    monkeypatch.setattr(agent_tools, "settings", SimpleNamespace(workspace_path=workspace.resolve()))
 
     core.db.init_db()
     conversation = core.db.create_conversation("Crash boundary test")
     task = core.db.create_task(conversation["id"], "Создай result.txt")
-
     operation_id = str(uuid.uuid4())
-    arguments = {
-        "path": "result.txt",
-        "content": "durable result",
-        "overwrite": False,
-    }
+    arguments = {"command": "printf 'durable result' > result.txt"}
+    actual_result = {"command": arguments["command"], "exit_code": 0, "timed_out": False}
+    monkeypatch.setattr(sandbox_manager, "terminal_command", lambda *args, **kwargs: dict(actual_result))
 
-    # До вызова инструмента журнал фиксирует намерение.
-    core.db.create_tool_operation(
-        operation_id,
-        task["id"],
-        "write_file",
+    core.db.create_tool_operation(operation_id, task["id"], "terminal")
+    dispatched_result = agent_tools.dispatch_tool(
+        "terminal", arguments, task_id=task["id"], conversation_id=conversation["id"],
+        idempotency_key=operation_id,
     )
-
-    # Имитируем успешный вызов инструмента до аварии.
-    actual_result = agent_tools.dispatch_tool("write_file", arguments)
-
-    # Результат уже долговечно сохранён в журнале.
-    core.db.complete_tool_operation(operation_id, actual_result)
-
-    target = workspace / "result.txt"
-    assert target.read_text(encoding="utf-8") == "durable result"
+    assert dispatched_result == actual_result
+    core.db.complete_tool_operation(operation_id, dispatched_result)
     assert core.db.get_tool_operation(operation_id)["status"] == "completed"
 
-    # А контрольная точка осталась в состоянии до получения результата.
     checkpoint = {
         "version": 4,
         "execution_mode": "simple",
@@ -402,84 +371,51 @@ def test_tool_running_recovers_completed_write_from_journal(
         "messages": [
             {"role": "system", "content": "test"},
             {"role": "user", "content": "Создай result.txt"},
-            {
-                "role": "assistant",
-                "content": "",
-                "tool_calls": [{
-                    "function": {
-                        "name": "write_file",
-                        "arguments": arguments,
-                    }
-                }],
+            {"role": "assistant", "content": "", "tool_calls": [{
+                "function": {"name": "terminal", "arguments": arguments}
+            }],
             },
         ],
-        "pending_calls": [{
-            "name": "write_file",
-            "arguments": arguments,
-        }],
+        "pending_calls": [{"name": "terminal", "arguments": arguments}],
         "next_tool_index": 0,
-        "current_tool": {
-            "name": "write_file",
-            "index": 0,
-            "operation_id": operation_id,
-        },
+        "current_tool": {"name": "terminal", "index": 0, "operation_id": operation_id},
     }
     core.db.update_task(
-        task["id"],
-        checkpoint_json=json.dumps(checkpoint, ensure_ascii=False),
+        task["id"], checkpoint_json=json.dumps(checkpoint, ensure_ascii=False),
         status="interrupted",
     )
 
-    # Повторный вызов инструмента запрещён: восстановление должно
-    # использовать только подтверждённый результат из журнала.
     dispatched = []
-
     def forbidden_dispatch(name, args):
         dispatched.append((name, args))
-        raise AssertionError("write_file нельзя выполнять повторно")
-
+        raise AssertionError("terminal нельзя выполнять повторно")
     monkeypatch.setattr(core, "dispatch_tool", forbidden_dispatch)
 
     chat_inputs = []
-
     class FakeClient:
         def chat(self, messages, tools):
             chat_inputs.append(messages)
-
-            recovered_messages = [
+            recovered = [
                 message for message in messages
-                if message.get("role") == "tool"
-                and message.get("tool_name") == "write_file"
+                if message.get("role") == "tool" and message.get("tool_name") == "terminal"
             ]
-            assert len(recovered_messages) == 1, messages
-
-            content = json.loads(recovered_messages[0]["content"])
-            assert content == {"ok": True, "result": actual_result}
-
-            return {
-                "message": {
-                    "role": "assistant",
-                    "content": "Файл создан, результат восстановлен.",
-                }
-            }
+            assert len(recovered) == 1, messages
+            assert json.loads(recovered[0]["content"]) == {"ok": True, "result": actual_result}
+            return {"message": {"role": "assistant", "content": "Команда восстановлена из журнала."}}
 
     monkeypatch.setattr(core, "client", FakeClient())
-
     agent = core.Agent.__new__(core.Agent)
     agent.controls = {}
     agent.threads = {}
     agent._lock = threading.RLock()
-
     agent._run_task(task["id"], core.TaskControl())
 
     recovered_task = core.db.get_task(task["id"])
     final_checkpoint = json.loads(recovered_task["checkpoint_json"])
-
     assert dispatched == []
     assert len(chat_inputs) == 1
-    assert target.read_text(encoding="utf-8") == "durable result"
     assert recovered_task["status"] == "completed"
-    assert recovered_task["result"] == "Файл создан, результат восстановлен."
+    assert recovered_task["result"] == "Команда восстановлена из журнала."
     assert final_checkpoint["phase"] == "completed"
     assert "current_tool" not in final_checkpoint
 
