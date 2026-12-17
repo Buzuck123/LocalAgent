@@ -601,6 +601,39 @@ def _terminal_output_mode(command):
         return "file", None
     return "unknown", None
 
+def _fit_terminal_output_to_context(full_output, max_chars, mode, payload, result_id, messages, context_limit, model, response_reserve_tokens=None):
+    """Keep the richest operation-aware terminal excerpt that fits the Executor token budget."""
+    budget_tokens = _remaining_context_token_budget(
+        messages, context_limit, model, target_ratio=0.80,
+        response_reserve_tokens=response_reserve_tokens,
+    )
+    original_truncated = bool(payload.get("output_truncated"))
+    def build(limit):
+        clipped = compact_tool_output(full_output, limit, mode)
+        state = dict(payload)
+        state["_terminal_text"] = clipped
+        state["output_truncated"] = original_truncated or len(full_output) > limit
+        state.pop("_terminal_output", None)
+        receipt = _terminal_receipt_text(state, result_id)
+        receipt_tokens = max(0, estimate_tokens([{"role": "tool", "content": receipt}], model=model) - 32)
+        return clipped, receipt_tokens, bool(state["output_truncated"])
+    limit = max(0, int(max_chars))
+    clipped, tokens, truncated = build(limit)
+    if tokens <= budget_tokens:
+        return clipped, truncated
+    if budget_tokens > 0 and tokens > 0:
+        limit = max(0, int(limit * budget_tokens / tokens * 0.98))
+    else:
+        limit = 0
+    while limit > 0:
+        clipped, tokens, truncated = build(limit)
+        if tokens <= budget_tokens:
+            return clipped, truncated
+        limit = int(limit * 0.90)
+    clipped, _, truncated = build(0)
+    return clipped, True
+
+
 def _restore_full_tool_result(messages, retrieval):
     """Replace the original compact receipt once the complete archived result is restored."""
     if not isinstance(retrieval, dict) or not retrieval.get("ok"):
@@ -6293,13 +6326,19 @@ class Agent:
                                     command_text = str(terminal_payload.get("_terminal_command") or args.get("command") or "")
                                     mode, fixed_limit = _terminal_output_mode(command_text)
                                     context_limit, terminal_predict = _model_context_budget(str(state.get("executor_model") or checkpoint.get("model") or ""), checkpoint)
-                                    available_chars = _remaining_context_char_budget(
-                                        messages, context_limit, (state.get("executor_model") or checkpoint.get("model")), target_ratio=0.80,
+                                    executor_model = str(state.get("executor_model") or checkpoint.get("model") or "")
+                                    available_tokens = _remaining_context_token_budget(
+                                        messages, context_limit, executor_model, target_ratio=0.80,
                                         response_reserve_tokens=terminal_predict,
                                     )
+                                    available_chars = int(available_tokens * 2.5)
                                     output_limit = min(fixed_limit, available_chars) if fixed_limit is not None else available_chars
-                                    terminal_payload["_terminal_text"] = compact_tool_output(full_output, output_limit, mode)
-                                    if len(full_output) > output_limit:
+                                    clipped_output, was_truncated = _fit_terminal_output_to_context(
+                                        full_output, output_limit, mode, terminal_payload, result_id,
+                                        messages, context_limit, executor_model, terminal_predict,
+                                    )
+                                    terminal_payload["_terminal_text"] = clipped_output
+                                    if was_truncated:
                                         terminal_payload["output_truncated"] = True
                                     # The full transcript is already in raw_tool_result_archive and tool_result_archive.
                                     terminal_payload.pop("_terminal_output", None)
