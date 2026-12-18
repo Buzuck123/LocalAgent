@@ -1161,7 +1161,20 @@ def _factual_projection_anchors(line: str) -> set[str]:
         re.IGNORECASE,
     ):
         key, value = match.group(1), match.group(2)
-        if key in critical_keys:
+        if key not in critical_keys:
+            continue
+        if value.startswith('"'):
+            try:
+                decoded_value = json.loads(value)
+            except json.JSONDecodeError:
+                decoded_value = value[1:-1]
+            if key in {"path", "source", "destination", "output_dir", "result_id",
+                       "error", "acceptance_proof", "agent_diagnosis",
+                       "stdout_artifact", "stderr_artifact"}:
+                anchors.add(str(decoded_value))
+            else:
+                anchors.add(f"{key}: {decoded_value}")
+        else:
             anchors.add(f"{key}: {value}")
 
     # Keep command arguments exactly: they identify what was actually executed.
@@ -1170,7 +1183,10 @@ def _factual_projection_anchors(line: str) -> set[str]:
         text,
     )
     if command_match:
-        anchors.add(f"command: {command_match.group(1)}")
+        try:
+            anchors.add(str(json.loads(command_match.group(1))))
+        except json.JSONDecodeError:
+            anchors.add(command_match.group(1)[1:-1])
 
     # Diagnostic evidence and concrete test/build outcomes are more important
     # than surrounding explanatory prose.
