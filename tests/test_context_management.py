@@ -614,7 +614,7 @@ def test_llm_compaction_must_preserve_every_deterministic_fact_verbatim():
         "Tool result terminal: exit_code=0, stdout=ALL_TESTS_PASSED"
     )
     complete = "State:\nTool call: terminal command=pytest\nTool result terminal: exit_code=0, stdout=ALL_TESTS_PASSED"
-    incomplete = "Состояние: pytest завершился успешно."
+    incomplete = "State: pytest completed successfully."
 
     assert _llm_summary_preserves_factual_projection(complete, facts) is True
     assert _llm_summary_preserves_factual_projection(incomplete, facts) is False
@@ -745,8 +745,8 @@ def test_llm_compaction_allows_paraphrase_when_exact_evidence_anchors_survive():
         'Tool result terminal [result_id=tr_0123456789abcdef]: {"exit_code": 0, "state": "exited"}'
     )
     paraphrased = (
-        "Проверка API выполнена через terminal: pytest -q tests/test_api.py. "
-        "Изменялся src/api.py; операция завершилась успешно с exit_code: 0, "
+        "The API check ran through terminal: pytest -q tests/test_api.py. "
+        "src/api.py was modified; the operation completed successfully with exit_code: 0, "
         "state: exited; результат доступен как tr_0123456789abcdef."
     )
     assert _llm_summary_preserves_factual_projection(paraphrased, facts) is True
@@ -761,11 +761,11 @@ def test_llm_compaction_rejects_missing_exact_result_id_or_path():
         'Tool result terminal [result_id=tr_0123456789abcdef]: {"exit_code": 1, "state": "exited"}'
     )
     missing_id = (
-        "terminal запустил pytest -q для src/api.py; "
+        "terminal ran pytest -q for src/api.py; "
         "exit_code: 1, state: exited."
     )
     missing_path = (
-        "terminal запустил pytest -q для src/main.py; "
+        "terminal ran pytest -q for src/main.py; "
         "exit_code: 1, state: exited; result_id=tr_0123456789abcdef."
     )
     assert _llm_summary_preserves_factual_projection(missing_id, facts) is False
@@ -1063,3 +1063,44 @@ def test_factual_projection_preserves_unicode_paths_with_spaces():
     assert path in anchors
     assert _llm_summary_preserves_factual_projection("The file was saved at " + path, source)
     assert not _llm_summary_preserves_factual_projection("The file was saved at /workspace/Проект/другое.xlsx", source)
+
+
+def test_attachment_extraction_uses_english_wrappers_and_preserves_source_names():
+    import io
+    import pytest
+    openpyxl = pytest.importorskip("openpyxl")
+    from agent.attachments import _extract_document, model_message_content
+
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    sheet.title = "Отчёт 2026"
+    sheet["A1"] = "Исходные данные"
+    output = io.BytesIO()
+    workbook.save(output)
+    workbook.close()
+
+    extracted = _extract_document(
+        "отчёт.xlsx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        output.getvalue(),
+        max_chars=20000,
+    )
+    assert "[Sheet: Отчёт 2026;" in extracted
+    assert "[The first 12 rows of this sheet are shown;" in extracted
+    assert "Исходные данные" in extracted
+    assert "[Лист:" not in extracted
+
+    path = "/workspace/Проект/Исходные данные/отчёт.xlsx"
+    content = model_message_content(
+        "Проверь приложенный документ",
+        [{
+            "kind": "document",
+            "name": "отчёт.xlsx",
+            "host_workspace_path": path,
+            "extracted_text": extracted,
+        }],
+    )
+    assert "Attached document: отчёт.xlsx" in content
+    assert path in content
+    assert "Исходные данные" in content
+    assert "Original file saved in the container" in content
