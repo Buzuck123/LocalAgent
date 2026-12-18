@@ -279,12 +279,46 @@ def _sanitize_messages_for_ollama(messages: list[dict], tool_definitions=None) -
 
 
 
+def _validate_tool_result_archives(archive, raw_archive):
+    """Reject missing, malformed, or mismatched copies of durable tool results."""
+    if not isinstance(archive, dict) or not isinstance(raw_archive, dict):
+        raise ValueError("Архивы результатов инструментов должны быть объектами")
+    safe_ids = set(archive)
+    raw_ids = set(raw_archive)
+    if safe_ids != raw_ids:
+        missing_raw = sorted(safe_ids - raw_ids)
+        missing_safe = sorted(raw_ids - safe_ids)
+        raise ValueError(
+            "Нарушена целостность архивов результатов: "
+            f"нет raw={missing_raw[:5]}, нет safe={missing_safe[:5]}"
+        )
+    for result_id, value in archive.items():
+        if not isinstance(result_id, str) or not re.fullmatch(r"tr_[a-f0-9]{16}", result_id):
+            raise ValueError(f"Некорректный result_id в архиве: {result_id!r}")
+        if not isinstance(value, str):
+            raise ValueError(f"Архивная квитанция {result_id} должна быть строкой")
+        try:
+            payload = json.loads(value)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Повреждён JSON архивной квитанции {result_id}") from exc
+        if (
+            not isinstance(payload, dict)
+            or not isinstance(payload.get("tool_name"), str)
+            or not payload["tool_name"]
+            or not isinstance(payload.get("arguments"), dict)
+            or not isinstance(payload.get("content"), str)
+        ):
+            raise ValueError(f"Неполная архивная квитанция {result_id}")
+        if not isinstance(raw_archive[result_id], str):
+            raise ValueError(f"Полная квитанция {result_id} должна храниться строкой")
+    return True
+
+
 def _sanitize_tool_result_archive_for_model(archive, raw_archive=None):
     """Build a provider-safe view of current tool receipts without migrating old formats."""
     safe_archive = {}
-    raw_copy = dict(raw_archive) if isinstance(raw_archive, dict) else {}
+    raw_copy = dict(raw_archive)
     for result_id, value in (archive.items() if isinstance(archive, dict) else []):
-        raw_copy.setdefault(result_id, value)
         try:
             payload = json.loads(value) if isinstance(value, str) else value
         except (TypeError, json.JSONDecodeError):
@@ -5802,9 +5836,11 @@ class Agent:
             step_tool_evidence = checkpoint.get("step_tool_evidence", {})
             if not isinstance(step_tool_evidence, dict):
                 step_tool_evidence = {}
+            saved_tool_archive = checkpoint.get("tool_result_archive", {})
+            saved_raw_tool_archive = checkpoint.get("raw_tool_result_archive", {})
+            _validate_tool_result_archives(saved_tool_archive, saved_raw_tool_archive)
             tool_result_archive, raw_tool_result_archive = _sanitize_tool_result_archive_for_model(
-                checkpoint.get("tool_result_archive", {}),
-                checkpoint.get("raw_tool_result_archive", {}),
+                saved_tool_archive, saved_raw_tool_archive,
             )
             reopened_steps = (
                 _review_completed_steps_on_resume(
