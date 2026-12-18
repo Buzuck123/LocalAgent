@@ -95,8 +95,8 @@ def test_web_upload_sends_prompt_once_and_directs_agent_to_loader(monkeypatch):
     )
     captured = {}
 
-    def fake_submit(cid, message, reasoning=True, attachments=None):
-        captured.update({"cid": cid, "message": message, "reasoning": reasoning, "attachments": attachments})
+    def fake_submit(cid, message, reasoning=True, attachments=None, project_id=None, initial_mode="auto"):
+        captured.update({"cid": cid, "message": message, "reasoning": reasoning, "attachments": attachments, "initial_mode": initial_mode})
         return {"id": "task-1"}
 
     monkeypatch.setattr(web.agent, "submit", fake_submit)
@@ -111,6 +111,7 @@ def test_web_upload_sends_prompt_once_and_directs_agent_to_loader(monkeypatch):
     assert "/host-workspace/abc_brief.pdf" in captured["message"]
     assert "load_file_for_model" in captured["message"]
     assert captured["attachments"] is None
+    assert captured["initial_mode"] == "auto"
 
 
 def test_pdf_pages_with_vector_graphics_are_rendered(tmp_path, monkeypatch):
