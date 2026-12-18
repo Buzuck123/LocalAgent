@@ -999,4 +999,4 @@ def test_terminal_diagnostic_tool_descriptions_are_english():
     ])
     restart = next(item["function"] for item in tools if item["function"]["name"] == "restart_sandbox_container")
     assert restart["description"] == "Restart the sandbox container. The controller will verify the action's result."
-    assert not any("\\u0400" <= char <= "\\u04ff" for item in tools for char in item["function"]["description"])
+    assert not any("\u0400" <= char <= "\u04ff" for item in tools for char in item["function"]["description"])
