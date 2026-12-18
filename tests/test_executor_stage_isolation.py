@@ -50,7 +50,7 @@ def test_next_stage_does_not_inherit_previous_stage_tool_receipts():
     assert "Description for step_2" in _serialize(result)
 
 
-def test_legacy_checkpoint_without_executor_stage_id_does_not_import_receipts():
+def test_unscoped_checkpoint_transcript_is_not_imported_into_new_stage():
     legacy_tool_output = "LEGACY-CHECKPOINT-RECEIPT-SENTINEL"
     legacy_messages = [
         {"role": "system", "content": "Base system prompt"},
@@ -66,9 +66,8 @@ def test_legacy_checkpoint_without_executor_stage_id_does_not_import_receipts():
         },
         {"role": "tool", "tool_call_id": "legacy_call", "content": legacy_tool_output},
     ]
-    # A legacy checkpoint has no executor_stage_id; the stage builder must
-    # treat its transcript as untrusted history, not as current-stage context.
-    result = _build_executor_stage_messages(legacy_messages, _stage(), "task-legacy")
+    # A transcript without a current-stage binding is untrusted history.
+    result = _build_executor_stage_messages(legacy_messages, _stage(), str(uuid.uuid4()))
 
     assert legacy_tool_output not in _serialize(result)
     assert "Old stage" not in _serialize(result)
@@ -89,7 +88,7 @@ def test_pending_tool_call_from_old_transcript_is_not_copied_into_new_stage():
         }]},
     ]
 
-    result = _build_executor_stage_messages(messages, _stage(), "task-pending")
+    result = _build_executor_stage_messages(messages, _stage(), str(uuid.uuid4()))
 
     assert pending_command not in _serialize(result)
     assert "pending_old" not in _serialize(result)
@@ -108,7 +107,7 @@ def test_revised_stage_uses_new_instruction_without_previous_attempt_receipts():
     result = _build_executor_stage_messages(
         messages,
         _stage(stage_id="step_2", instruction=revised_instruction),
-        "task-revised",
+        str(uuid.uuid4()),
     )
     serialized = _serialize(result)
     payload = json.loads(result[1]["content"])
