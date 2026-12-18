@@ -279,15 +279,15 @@ def _sanitize_messages_for_ollama(messages: list[dict], tool_definitions=None) -
 
 
 
-def _validate_tool_result_archives(archive, raw_archive):
+def _validate_tool_result_archives(archive, raw_archive, messages=None):
     """Reject missing, malformed, or mismatched copies of durable tool results."""
     if not isinstance(archive, dict) or not isinstance(raw_archive, dict):
         raise ValueError("Архивы результатов инструментов должны быть объектами")
     safe_ids = set(archive)
     raw_ids = set(raw_archive)
     if safe_ids != raw_ids:
-        missing_raw = sorted(safe_ids - raw_ids)
-        missing_safe = sorted(raw_ids - safe_ids)
+        missing_raw = sorted(safe_ids - raw_ids, key=str)
+        missing_safe = sorted(raw_ids - safe_ids, key=str)
         raise ValueError(
             "Нарушена целостность архивов результатов: "
             f"нет raw={missing_raw[:5]}, нет safe={missing_safe[:5]}"
@@ -311,6 +311,33 @@ def _validate_tool_result_archives(archive, raw_archive):
             raise ValueError(f"Неполная архивная квитанция {result_id}")
         if not isinstance(raw_archive[result_id], str):
             raise ValueError(f"Полная квитанция {result_id} должна храниться строкой")
+
+    def collect_result_references(value, key=None):
+        found = set()
+        if isinstance(value, dict):
+            for child_key, child in value.items():
+                if child_key == "result_id" and isinstance(child, str):
+                    found.add(child)
+                found.update(collect_result_references(child, child_key))
+        elif isinstance(value, list):
+            for child in value:
+                found.update(collect_result_references(child))
+        elif isinstance(value, str):
+            found.update(re.findall(r"\\[result_id=(tr_[a-f0-9]{16})\\]", value))
+        return found
+
+    for message in messages if isinstance(messages, list) else []:
+        if not isinstance(message, dict) or message.get("role") != "tool":
+            continue
+        content = message.get("content")
+        references = collect_result_references(content)
+        references.update(collect_result_references(message.get("_localagent_internal")))
+        missing = references - safe_ids
+        if missing:
+            raise ValueError(
+                "Квитанция инструмента ссылается на отсутствующие результаты: "
+                + ", ".join(sorted(missing))
+            )
     return True
 
 
@@ -5838,7 +5865,10 @@ class Agent:
                 step_tool_evidence = {}
             saved_tool_archive = checkpoint.get("tool_result_archive", {})
             saved_raw_tool_archive = checkpoint.get("raw_tool_result_archive", {})
-            _validate_tool_result_archives(saved_tool_archive, saved_raw_tool_archive)
+            _validate_tool_result_archives(
+                saved_tool_archive, saved_raw_tool_archive,
+                checkpoint.get("messages", []),
+            )
             tool_result_archive, raw_tool_result_archive = _sanitize_tool_result_archive_for_model(
                 saved_tool_archive, saved_raw_tool_archive,
             )
