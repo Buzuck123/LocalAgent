@@ -331,6 +331,11 @@ def _validate_tool_result_archives(archive, raw_archive, messages=None):
             continue
         content = message.get("content")
         references = collect_result_references(content)
+        if isinstance(content, str):
+            try:
+                references.update(collect_result_references(json.loads(content)))
+            except json.JSONDecodeError:
+                pass
         references.update(collect_result_references(message.get("_localagent_internal")))
         missing = references - safe_ids
         if missing:
