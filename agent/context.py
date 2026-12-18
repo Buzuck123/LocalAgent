@@ -454,23 +454,26 @@ def compact_messages(
             _is_protected_user_message(m) and m.get("content") == goal
         )]
     history_lines: list[str] = []
-    for message in factual_history[-160:]:
+    # The archive is append-only, but the working summary is the only historical
+    # context the model sees after compaction. Never discard the oldest events by
+    # count or truncate the beginning of the factual projection to meet a size
+    # target: doing so silently loses early decisions, paths, errors and results.
+    for message in factual_history:
         history_lines.extend(_message_summary(message))
     deduped = []
+    seen_lines: set[str] = set()
     for line in history_lines:
-        if line and (not deduped or line != deduped[-1]):
+        if line and line not in seen_lines:
             deduped.append(line)
+            seen_lines.add(line)
     summary_parts = [
         "[LOCAL_AGENT_CONTEXT_SUMMARY_V3]",
-        "Исходный запрос и все пользовательские сообщения текущей задачи сохранены отдельно и полностью. Ниже — фактическая история старых взаимодействий:",
+        "Исходный запрос и все пользовательские сообщения текущей задачи сохранены отдельно и полностью. Ниже — полная детерминированная фактическая проекция архивированных взаимодействий. Факты не удаляются ради ограничения размера; при необходимости дальнейшее сокращение должно пройти проверку покрытия:",
         *deduped,
     ]
+    # max_summary_chars is intentionally a soft target. A hard character cap
+    # would silently erase facts while their event IDs were marked forgotten.
     summary = "\n".join(summary_parts)
-    if len(summary) > max_summary_chars:
-        header = "\n".join(summary_parts[:2])
-        available = max(0, max_summary_chars - len(header) - 32)
-        tail = "\n".join(deduped)[-available:] if available else ""
-        summary = header + ("\n…[ранние наблюдения опущены]…\n" + tail if tail else "")
     summary_message = {"role": "system", "content": CONTEXT_SUMMARY_MARKER + "\n" + summary}
     working = ([system_messages[0], summary_message, *system_messages[1:], goal_message, *recent]
                if system_messages else [summary_message, goal_message, *recent])
