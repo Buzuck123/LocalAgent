@@ -836,3 +836,75 @@ def test_chunk_compaction_falls_back_to_source_when_a_chunk_loses_facts(monkeypa
     assert len(calls) > 1
     assert "tr_0000000000000000" in result
     assert "tr_0000000000000013" in result
+
+
+
+def test_event_archive_validation_accepts_valid_versions_and_condensation():
+    import pytest
+    from agent.context import append_event_archive, append_condensation_event, validate_event_archive
+
+    archive = []
+    first = [{"role": "tool", "tool_name": "terminal", "content": "first", "_event_id": "event-1"}]
+    append_event_archive(archive, first, scope_id="stage-a")
+    append_condensation_event(archive, ["event-1"], "summary", len(archive), scope_id="stage-a")
+    assert validate_event_archive(archive) is True
+
+
+def test_event_archive_validation_rejects_tampered_message():
+    import pytest
+    from agent.context import append_event_archive, validate_event_archive
+
+    archive = []
+    append_event_archive(
+        archive,
+        [{"role": "tool", "tool_name": "terminal", "content": "original", "_event_id": "event-1"}],
+        scope_id="stage-a",
+    )
+    archive[0]["message"]["content"] = "tampered"
+    with pytest.raises(ValueError, match="Нарушена целостность"):
+        validate_event_archive(archive)
+
+
+def test_event_archive_validation_rejects_duplicate_archive_ids():
+    import pytest
+    from agent.context import append_event_archive, validate_event_archive
+
+    archive = []
+    append_event_archive(
+        archive,
+        [{"role": "tool", "tool_name": "terminal", "content": "one", "_event_id": "event-1"}],
+    )
+    duplicate = dict(archive[0])
+    archive.append(duplicate)
+    with pytest.raises(ValueError, match="Дублируется archive_id"):
+        validate_event_archive(archive)
+
+
+def test_event_archive_validation_rejects_dangling_or_cross_scope_condensation_refs():
+    import pytest
+    from agent.context import append_event_archive, append_condensation_event, validate_event_archive
+
+    archive = []
+    append_event_archive(
+        archive,
+        [{"role": "tool", "tool_name": "terminal", "content": "stage one", "_event_id": "event-1"}],
+        scope_id="stage-a",
+    )
+    append_condensation_event(archive, ["event-1"], "valid summary", len(archive), scope_id="stage-b")
+    with pytest.raises(ValueError, match="отсутствующее, чужое или будущее"):
+        validate_event_archive(archive)
+
+
+def test_event_archive_validation_rejects_future_condensation_reference():
+    import pytest
+    from agent.context import append_event_archive, append_condensation_event, validate_event_archive
+
+    archive = []
+    append_condensation_event(archive, ["event-later"], "summary", 0, scope_id="stage-a")
+    append_event_archive(
+        archive,
+        [{"role": "tool", "tool_name": "terminal", "content": "later", "_event_id": "event-later"}],
+        scope_id="stage-a",
+    )
+    with pytest.raises(ValueError, match="отсутствующее, чужое или будущее"):
+        validate_event_archive(archive)
