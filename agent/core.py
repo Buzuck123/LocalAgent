@@ -604,6 +604,62 @@ def _estimate_context_media_tokens(messages):
     return total
 
 
+def _model_context_budget(model: str | None, checkpoint: dict | None = None) -> tuple[int, int]:
+    """Resolve the context window and output reserve for the actual model in use.
+
+    A task checkpoint is authoritative for its pinned primary model. Planner and
+    Executor models may differ, so their budgets are resolved from the active
+    provider instead of reusing the primary model's context window.
+    """
+    state = checkpoint if isinstance(checkpoint, dict) else {}
+    model_name = str(model or state.get("model") or getattr(settings, "model", "")).strip()
+    pinned_model = str(state.get("model") or "").strip()
+
+    def positive_int(value):
+        try:
+            number = int(value)
+            return number if number > 0 else None
+        except (TypeError, ValueError):
+            return None
+
+    if str(state.get("provider") or "").lower() == "llama_cpp":
+        context_limit = positive_int(getattr(settings, "llama_cpp_context", None))
+        if context_limit is None and model_name == pinned_model:
+            context_limit = positive_int(state.get("model_num_ctx"))
+        context_limit = context_limit or positive_int(getattr(settings, "ollama_context_fallback", 4096)) or 4096
+        predict = positive_int(state.get("model_num_predict")) if model_name == pinned_model else None
+        return context_limit, predict or 2048
+
+    # Reuse the pinned profile only when it belongs to this exact model.
+    if model_name and model_name == pinned_model:
+        context_limit = positive_int(state.get("model_num_ctx"))
+        predict = positive_int(state.get("model_num_predict"))
+        if context_limit:
+            return context_limit, predict or 2048
+
+    # Separate Planner/Executor models need their own Ollama profile. Do not
+    # silently apply the selected chat model's context limit to another model.
+    try:
+        client = _task_client()
+        profile_method = getattr(client, "model_profile", None)
+        profile = profile_method(model_name) if callable(profile_method) else None
+    except Exception as exc:
+        logger.warning("Could not resolve context profile for %s (%s)", model_name or "<default>", type(exc).__name__)
+        profile = None
+
+    profile = profile if isinstance(profile, dict) else {}
+    context_limit = (
+        positive_int(profile.get("runtime_context_limit"))
+        or positive_int(profile.get("num_ctx"))
+    )
+    predict = positive_int(profile.get("num_predict"))
+    if context_limit is None and model_name == pinned_model:
+        context_limit = positive_int(state.get("model_num_ctx"))
+        predict = predict or positive_int(state.get("model_num_predict"))
+    context_limit = context_limit or positive_int(getattr(settings, "ollama_context_fallback", 4096)) or 4096
+    return context_limit, predict or 2048
+
+
 def _remaining_context_token_budget(messages, context_limit, model=None, *, target_ratio=0.80, response_reserve_tokens=None):
     """Return exact estimated token room for one more tool result under a target ratio."""
     try:
@@ -5948,7 +6004,14 @@ class Agent:
                                 model=executor_model,
                             )
                         except Exception as context_exc:
-                            logger.warning("Context Package generation failed; Executor will receive stage-only context: %s", context_exc)
+                            # A project stage must not silently proceed without its
+                            # required Project Context. Context Builder already gets
+                            # bounded reduction retries; exhaustion is a real setup
+                            # failure and must stop before Executor starts.
+                            raise RuntimeError(
+                                f"Не удалось подготовить Project Context для этапа {stage_id}: "
+                                f"{type(context_exc).__name__}: {context_exc}"
+                            ) from context_exc
                     messages = _build_executor_stage_messages(
                         messages, active_stage_for_context, task_id, attachments,
                     )
