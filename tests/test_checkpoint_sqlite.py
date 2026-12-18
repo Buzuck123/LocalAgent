@@ -376,7 +376,7 @@ def test_tool_running_recovers_completed_terminal_from_journal(tmp_path, monkeyp
         ],
         "pending_calls": [{"name": "terminal", "arguments": arguments}],
         "next_tool_index": 0,
-        "current_tool": {"name": "terminal", "index": 0, "operation_id": operation_id},
+        "current_tool": {"name": "terminal", "index": 0, "arguments": arguments, "operation_id": operation_id},
     }
     core.db.update_task(
         task["id"], checkpoint_json=json.dumps(checkpoint, ensure_ascii=False),
