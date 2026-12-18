@@ -772,7 +772,8 @@ def acknowledge_checkpointed_tool_operations(task_id: str) -> int:
     with connect() as con:
         rows = con.execute(
             """SELECT operation_id FROM tool_operations
-               WHERE task_id = ? AND status = 'completed' AND result_json IS NOT NULL
+               WHERE task_id = ? AND result_json IS NOT NULL
+                 AND (status = 'completed' OR (status = 'running' AND tool_name = 'terminal'))
                ORDER BY created_at, operation_id""",
             (task_id,),
         ).fetchall()
