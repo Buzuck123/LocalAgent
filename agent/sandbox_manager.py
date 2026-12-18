@@ -571,20 +571,20 @@ print(json.dumps(result))
         """
         if not isinstance(output, str) or not output.strip():
             return False
-        cleaned = re.sub(r"\\x1b\\[[0-?]*[ -/]*[@-~]", "", output)
-        lines = [line.strip() for line in cleaned.replace("\\r", "\\n").split("\\n") if line.strip()]
+        cleaned = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", output)
+        lines = [line.strip() for line in cleaned.replace("\r", "\n").split("\n") if line.strip()]
         if not lines:
             return False
-        tail = "\\n".join(lines[-3:])
+        tail = "\n".join(lines[-3:])
         last = lines[-1]
         prompt_patterns = (
-            r"(?i)^(?:\\?\\s*)?(?:ok to proceed|proceed|continue|do you want to continue|are you sure|confirm|overwrite|install)\\?\\s*(?:\\[[^]]+\\]|\\([^)]*\\))?\\s*$",
-            r"(?i)^(?:\\?\\s*)?(?:package|project|directory|folder|file|name|version|description|author|license|scope|username|password|passphrase|email|branch|commit message|input|choice|select|choose)[^:\\n]{0,100}:\\s*$",
-            r"(?i)^(?:\\?\\s*)?(?:enter|input|type|provide|select|choose|press)\\b[^\\n]{0,120}(?::|\\?)\\s*(?:\\[[^]]+\\]|\\([^)]*\\))?\\s*$",
-            r"(?i)^(?:\\?\\s*)?(?:\\[[^]]+\\]|\\([^)]*/[^)]*\\))\\s*$",
+            r"(?i)^(?:\?\s*)?(?:ok to proceed|proceed|continue|do you want to continue|are you sure|confirm|overwrite|install)\?\s*(?:\[[^]]+\]|\([^)]*\))?\s*$",
+            r"(?i)^(?:\?\s*)?(?:package|project|directory|folder|file|name|version|description|author|license|scope|username|password|passphrase|email|branch|commit message|input|choice|select|choose)[^:\n]{0,100}:\s*$",
+            r"(?i)^(?:\?\s*)?(?:enter|input|type|provide|select|choose|press)\b[^\n]{0,120}(?::|\?)\s*(?:\[[^]]+\]|\([^)]*\))?\s*$",
+            r"(?i)^(?:\?\s*)?(?:\[[^]]+\]|\([^)]*/[^)]*\))\s*$",
         )
         return any(re.search(pattern, last) for pattern in prompt_patterns) or bool(
-            re.search(r"(?i)\\b(?:proceed|continue|confirm|overwrite)\\s*\\([^)]{1,12}\\)\\s*\\??\\s*$", tail)
+            re.search(r"(?i)\b(?:proceed|continue|confirm|overwrite)\s*\([^)]{1,12}\)\s*\??\s*$", tail)
         )
 
     @staticmethod
