@@ -727,6 +727,24 @@ def acknowledge_tool_operation_checkpointed(operation_id: str, task_id: str) -> 
         return cur.rowcount == 1
 
 
+def acknowledge_checkpointed_tool_operations(task_id: str) -> int:
+    """Reconcile the crash window after checkpoint commit but before journal cleanup."""
+    if not isinstance(task_id, str) or not task_id:
+        raise ValueError("task_id is required")
+    with connect() as con:
+        rows = con.execute(
+            """SELECT operation_id FROM tool_operations
+               WHERE task_id = ? AND status = 'completed' AND result_json IS NOT NULL
+               ORDER BY created_at, operation_id""",
+            (task_id,),
+        ).fetchall()
+    acknowledged = 0
+    for row in rows:
+        if acknowledge_tool_operation_checkpointed(row["operation_id"], task_id):
+            acknowledged += 1
+    return acknowledged
+
+
 def list_tool_operations(task_id: str, limit: int = 50, offset: int = 0) -> list[dict]:
     """Return a bounded page of durable tool receipts for one task."""
     if not isinstance(task_id, str) or not task_id:
