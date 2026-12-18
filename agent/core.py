@@ -5958,6 +5958,7 @@ class Agent:
                     if isinstance(checkpoint.get("pending_stage_review"), dict) else None
                 ),
             }
+            validate_event_archive(state["event_archive"])
             if not state.get("execution_events"):
                 append_execution_event(state, "task_started", detail="План и контрольная точка загружены", status="running")
             if reopened_steps:
