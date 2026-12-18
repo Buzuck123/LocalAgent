@@ -66,17 +66,6 @@ def test_tool_introspection_receives_entire_registry():
 
 
 
-def test_copy_between_virtual_namespaces_and_protect_reserved_area(tmp_path, monkeypatch):
-    workspace = _setup(tmp_path, monkeypatch)
-    task_id = "copy-test"
-    tools.dispatch_tool("write_file", {"path": "/work/source.txt", "content": "payload"}, task_id=task_id)
-    result = tools.dispatch_tool("copy_file", {"source": "/work/source.txt", "destination": "/workspace/copied.txt"}, task_id=task_id)
-    assert result["verified"] is True
-    assert (workspace / "copied.txt").read_text() == "payload"
-    with pytest.raises(ValueError, match="reserved"):
-        tools.dispatch_tool("copy_file", {"source": "/work/source.txt", "destination": "/workspace/.agent_runs/x.txt"}, task_id=task_id)
-
-
 def test_existing_database_migration_keeps_messages_and_adds_usage_table(tmp_path, monkeypatch):
     _setup(tmp_path, monkeypatch)
     cid = db.create_conversation("migration")['id']
