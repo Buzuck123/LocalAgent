@@ -2041,30 +2041,30 @@ def _terminal_recovery_report(action, reason, result):
         recovery = result.get("recovery")
         main_session = recovery.get("main_session") if isinstance(recovery, dict) else None
         if isinstance(main_session, dict) and main_session.get("shell_recreated"):
-            consequence = "Команда прервана диагностом; проверка обнаружила отсутствующую main-сессию, она автоматически пересоздана и проверена. Возможны частичные изменения файлов и окружения."
+            consequence = "The command was interrupted by diagnostics; verification found the main session missing, so it was recreated and verified. Partial file or environment changes may have occurred."
         else:
-            consequence = "Команда прервана диагностом; её выполнение не подтверждено, возможны частичные изменения файлов и окружения."
+            consequence = "The command was interrupted by diagnostics; successful completion was not confirmed, and partial file or environment changes may have occurred."
     elif action == "reset_bash_session":
-        consequence = "Bash-сессия пересоздана в прежнем контейнере; команда не считается выполненной, возможны частичные изменения файлов и окружения."
+        consequence = "The Bash session was recreated in the existing container; the command is not considered completed, and partial file or environment changes may have occurred."
     elif action == "recreate_container":
-        consequence = "Контейнер пересоздан; общая рабочая папка сохранена, но внутреннее состояние старого контейнера утрачено. Команда не считается выполненной."
+        consequence = "The container was recreated; the shared workspace was preserved, but the old container's internal state was lost. The command is not considered completed."
     elif action == "restart_container" and isinstance(result.get("recovery"), dict) and result["recovery"].get("state") == "recreated":
-        consequence = "Перезапуск не восстановил контейнер, поэтому он был пересоздан; общая рабочая папка сохранена, внутреннее состояние старого контейнера утрачено. Команда не считается выполненной."
+        consequence = "Restart did not restore the container, so it was recreated; the shared workspace was preserved, but the old container's internal state was lost. The command is not considered completed."
     else:
-        consequence = "Существующий контейнер перезапущен; команда не считается выполненной, необходимо проверить файлы и окружение."
+        consequence = "The existing container was restarted; the command is not considered completed, and files and environment must be checked."
     recovery = result.get("recovery")
     if isinstance(recovery, dict) and recovery.get("verified") is False:
         consequence = (
-            f"Действие {action} было предпринято, но восстановление не подтверждено: "
-            f"{str(recovery.get('error') or recovery.get('state') or 'неизвестная ошибка')[:500]}. "
-            "Состояние операции и среды необходимо проверить перед продолжением."
+            f"Action {action} was attempted, but recovery was not verified: "
+            f"{str(recovery.get('error') or recovery.get('state') or 'unknown error')[:500]}. "
+            "The operation and environment must be checked before continuing."
         )
     elif action == "interrupt_operation" and isinstance(recovery, dict) and recovery.get("state") != "interrupted":
         consequence = (
-            "Попытка прерывания не подтвердила остановку команды; состояние операции остаётся неопределённым. "
-            "Перед продолжением необходимо проверить процессы и файлы."
+            "The interrupt attempt did not confirm that the command stopped; the operation state remains uncertain. "
+            "Processes and files must be checked before continuing."
         )
-    return f"Диагностика: {reason}\nВыполнено: {action}. {consequence}"
+    return f"Diagnostics: {reason}\nAction taken: {action}. {consequence}"
 
 
 def _record_tool_debug_trace(task_id, event_type, payload):
@@ -2129,7 +2129,7 @@ def _verify_or_recover_terminal_session(conversation_id, command):
         "action": "recreate_container",
         "reason": reason,
         "recovery": recreated,
-        "error": str(recreated.get("error") or recreated.get("state") or "неизвестная ошибка"),
+        "error": str(recreated.get("error") or recreated.get("state") or "unknown error"),
     }
 
 
@@ -2296,7 +2296,7 @@ def _resume_pending_terminal_diagnostic(task_id, conversation_id, pending):
             }
             raise TerminalRecoveryPending(
                 "Не удалось подтвердить работоспособность Bash-сессии даже после попытки её восстановления: "
-                + str(session_recovery.get("error") or "неизвестная ошибка"),
+                + str(session_recovery.get("error") or "unknown error"),
                 pending=updated_pending,
             )
         if session_recovery.get("action"):
@@ -2460,7 +2460,7 @@ def _dispatch_tool_for_task(name, arguments, task_id, idempotency_key=None,
                                     if not session_recovery.get("verified"):
                                         raise TerminalRecoveryPending(
                                             "Исходная операция завершилась, но Bash-сессия не восстановлена: "
-                                            + str(session_recovery.get("error") or "неизвестная ошибка"),
+                                            + str(session_recovery.get("error") or "unknown error"),
                                             pending={
                                                 "terminal_result": result,
                                                 "diagnostic_id": diagnostic_id,
@@ -2549,7 +2549,7 @@ def _dispatch_tool_for_task(name, arguments, task_id, idempotency_key=None,
                                 if not session_recovery.get("verified"):
                                     raise TerminalRecoveryPending(
                                         "Исходная операция завершилась, но Bash-сессия не восстановлена: "
-                                        + str(session_recovery.get("error") or "неизвестная ошибка"),
+                                        + str(session_recovery.get("error") or "unknown error"),
                                         pending={
                                             "terminal_result": result,
                                             "diagnostic_id": diagnostic_id,
@@ -3701,7 +3701,7 @@ def _unresolved_tool_errors_problem(task_state: Any) -> str | None:
     if not isinstance(unresolved, list) or not unresolved:
         return None
     last = unresolved[-1] if isinstance(unresolved[-1], dict) else {}
-    detail = str(last.get("error", "неизвестная ошибка"))[:500]
+    detail = str(last.get("error", "unknown error"))[:500]
     return (
         "Задача не может быть отмечена выполненной: остались неподтверждённые "
         f"ошибки инструментов ({len(unresolved)}). Последняя ошибка: {detail}"
