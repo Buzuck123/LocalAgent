@@ -148,10 +148,12 @@ def test_update_agent_model_settings_validates_and_persists_both_roles(monkeypat
         "provider": "llama_cpp",
         "planner_model": "planner-v2",
         "executor_model": "executor-v3",
+        "summary_model": "executor-v3",
     }
     assert saved == [
         ("planner_model_llama_cpp", "planner-v2"),
         ("executor_model_llama_cpp", "executor-v3"),
+        ("context_summary_model_llama_cpp", "executor-v3"),
     ]
 
 
