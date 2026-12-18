@@ -1270,7 +1270,7 @@ def _factual_projection_anchors(line: str) -> set[str]:
         r"\btr_[a-fA-F0-9]{8,}\b",
         r"https?://[^\s\]}>\"']+",
         # Quoted/backtick paths may contain Unicode and spaces.
-        r"[\x60\"']([^\x60\"'\r\n]*?/[^ \x60\"'\r\n]*?\.[\w.-]+)[\x60\"']",
+        r"[\x60\"']([^\x60\"'\r\n]*?/[^\x60\"'\r\n]*?\.[\w.-]+)[\x60\"']",
         # Absolute paths: retain Unicode directory/file names and spaces.
         r"(?<![\w])/(?:[^\r\n\"'<>|]*?/)?[^\r\n\"'<>|]*?\.[A-Za-z0-9]{1,12}(?=$|[\s,;:!?)}\]]|\.(?=\s|$))",
         # Conventional unquoted relative paths (Unicode letters are supported).
