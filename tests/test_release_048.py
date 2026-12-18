@@ -19,37 +19,15 @@ def _setup(tmp_path, monkeypatch):
     return workspace
 
 
-def test_virtual_workspace_and_work_paths_are_consistent(tmp_path, monkeypatch):
-    workspace = _setup(tmp_path, monkeypatch)
-    task_id = "task-test-048"
-    tools.dispatch_tool("create_directory", {"path": "/work/data"}, task_id=task_id)
-    tools.dispatch_tool("write_file", {"path": "/work/data/a.txt", "content": "one"}, task_id=task_id)
-    tools.dispatch_tool("write_file", {"path": "/work/data/a.txt", "content": "two"}, task_id=task_id)
-    work_file = workspace / ".agent_runs" / ("task-" + task_id) / "work" / "data" / "a.txt"
-    assert work_file.read_text() == "two"
-    assert tools.dispatch_tool("read_file", {"path": "/work/data/a.txt"}, task_id=task_id)["content"] == "two"
+def test_retired_workspace_file_tools_are_not_registered_or_dispatched():
+    definitions = {item["function"]["name"] for item in tools.TOOL_DEFINITIONS}
+    retired = {"create_directory", "read_file", "write_file", "copy_file"}
+    assert not (retired & definitions)
+    for name in retired:
+        with pytest.raises(ValueError, match="Unknown tool"):
+            tools.dispatch_tool(name, {"path": "/workspace/example.txt"})
 
 
-def test_workspace_absolute_virtual_path(tmp_path, monkeypatch):
-    workspace = _setup(tmp_path, monkeypatch)
-    (workspace / "a.txt").write_text("ok")
-    assert tools.dispatch_tool("read_file", {"path": "/workspace/a.txt"}, task_id="x")["content"] == "ok"
-
-
-def test_workspace_write_still_protects_existing_file(tmp_path, monkeypatch):
-    workspace = _setup(tmp_path, monkeypatch)
-    (workspace / "a.txt").write_text("old")
-    with pytest.raises(FileExistsError):
-        tools.dispatch_tool("write_file", {"path": "/workspace/a.txt", "content": "new"}, task_id="x")
-    assert (workspace / "a.txt").read_text() == "old"
-
-
-def test_path_traversal_rejected(tmp_path, monkeypatch):
-    _setup(tmp_path, monkeypatch)
-    with pytest.raises(ValueError):
-        tools.dispatch_tool("write_file", {"path": "/work/../escape.txt", "content": "x"}, task_id="x")
-    with pytest.raises(ValueError):
-        tools.dispatch_tool("read_file", {"path": "/etc/passwd"}, task_id="x")
 
 
 def test_model_usage_persisted_and_aggregated(tmp_path, monkeypatch):
