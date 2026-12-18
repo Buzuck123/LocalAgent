@@ -416,6 +416,11 @@ def test_tool_running_recovers_completed_terminal_from_journal(tmp_path, monkeyp
     assert recovered_task["result"] == "Команда восстановлена из журнала."
     assert final_checkpoint["phase"] == "completed"
     assert "current_tool" not in final_checkpoint
+    # The durable checkpoint now owns the receipt; SQLite keeps journal
+    # metadata but no longer needs a second full result payload.
+    journal_row = core.db.get_tool_operation(operation_id)
+    assert journal_row["status"] == "completed"
+    assert journal_row["result_json"] is None
 
 
 
