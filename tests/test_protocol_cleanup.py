@@ -224,11 +224,23 @@ def test_result_archive_is_sanitized_without_losing_raw_receipt():
             },
         }),
     })
-    safe, raw = _sanitize_tool_result_archive_for_model({"tr_0123456789abcdef": raw_value})
-    assert raw["tr_0123456789abcdef"] == raw_value
-    assert "private-id" not in safe["tr_0123456789abcdef"]
-    assert "exit_code" not in safe["tr_0123456789abcdef"]
-    assert "full output" in safe["tr_old"]
+    result_id = "tr_0123456789abcdef"
+    safe, raw = _sanitize_tool_result_archive_for_model(
+        {result_id: raw_value},
+        raw_archive={result_id: raw_value},
+    )
+    assert raw[result_id] == raw_value
+    assert "private-id" not in safe[result_id]
+    assert "exit_code" not in safe[result_id]
+    assert "full output" in safe[result_id]
+
+    # A missing raw receipt must stay missing; never reconstruct the original
+    # from a provider-sanitized archive entry.
+    safe_without_raw, raw_without_raw = _sanitize_tool_result_archive_for_model(
+        {result_id: raw_value}
+    )
+    assert result_id in safe_without_raw
+    assert result_id not in raw_without_raw
 
 
 def test_stage_reviewer_ignores_successful_plain_terminal_transcript_and_keeps_failure(monkeypatch):
