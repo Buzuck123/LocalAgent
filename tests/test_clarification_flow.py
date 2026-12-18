@@ -48,13 +48,14 @@ def test_normal_message_is_saved_and_routes_to_waiting_task(tmp_path, monkeypatc
 
     monkeypatch.setattr(core.threading, "Thread", FakeThread)
     agent = core.Agent()
-    result = agent.submit(conversation["id"], "Используй фактические данные")
+    result = agent.submit(conversation["id"], "Используй фактические данные", initial_mode="planned")
 
     assert result["id"] == task["id"]
     assert len(started) == 1
     assert db.get_task(task["id"])["user_message"] == "Исходная задача"
     saved = json.loads(db.get_task(task["id"])["checkpoint_json"])
     assert saved["clarification"]["resolved"] is True
+    assert "initial_execution_mode" not in saved
     assert saved["clarification"]["answer"] == "Используй фактические данные"
     assert saved["plan"]["status"] == "in_progress"
     assert saved["plan"]["steps"][0]["status"] == "in_progress"
