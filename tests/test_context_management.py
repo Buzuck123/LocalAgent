@@ -1,5 +1,24 @@
 import json
 
+
+def test_compaction_trigger_uses_actual_usage_not_projected_growth():
+    from agent.core import _context_compaction_required
+
+    stats = {"usage_ratio": 0.7375, "projected_ratio": 0.8087}
+    assert _context_compaction_required(stats, 0.80) is False
+    assert _context_compaction_required(stats, 0.73) is True
+
+
+def test_post_compaction_guard_separates_user_threshold_from_internal_ceiling():
+    from agent.core import _post_compaction_context_unsafe
+
+    # A user-selected threshold below the safety ceiling remains stricter.
+    assert _post_compaction_context_unsafe({"projected_ratio": 0.75}, 0.70) is True
+    # A relaxed user trigger cannot raise the internal post-compaction ceiling.
+    assert _post_compaction_context_unsafe({"projected_ratio": 0.81}, 0.90) is True
+    assert _post_compaction_context_unsafe({"projected_ratio": 0.79}, 0.90) is False
+
+
 from agent.context import (compact_messages, estimate_tokens, retrieve_tool_result_fragment,
                            ensure_event_ids, deduplicate_event_ids, context_growth_forecast)
 
