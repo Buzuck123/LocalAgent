@@ -269,9 +269,21 @@ def _checkpoint_tool_receipt(checkpoint, operation):
 
 
 def _operation_status(operation, checkpoint=None):
-    if operation.get("status") == "running":
-        return "running", "Выполняется; результат ещё не сохранён"
     raw_result = operation.get("result_json")
+    if operation.get("status") == "running":
+        result = _parse_json_dict(raw_result) if raw_result else _checkpoint_tool_receipt(checkpoint, operation)
+        if str(operation.get("tool_name") or "") == "terminal" and isinstance(result, dict):
+            state = str(result.get("state") or "running")
+            detail = {
+                "running": "Терминальная команда продолжает выполняться",
+                "waiting_input": "Терминал ожидает интерактивный ввод",
+                "completed": "Терминальная команда завершилась; обновление журнала ожидается",
+                "interrupted": "Терминальная команда прервана",
+                "timed_out": "Терминальная команда остановлена по тайм-ауту",
+                "failed": "Терминальная операция завершилась с ошибкой runtime",
+            }.get(state, "Терминальная операция выполняется")
+            return "running", detail
+        return "running", "Выполняется; результат ещё не сохранён"
     if not raw_result:
         recovered = _checkpoint_tool_receipt(checkpoint, operation)
         if recovered is None:
@@ -520,6 +532,12 @@ def task_operation_detail(tid: str, operation_id: str):
     result_value = parse_bounded(operation.get("result_json"))
     if result_value is None and recovered_result is not None:
         result_value = parse_bounded(json.dumps(recovered_result, ensure_ascii=False))
+    elif isinstance(result_value, dict) and isinstance(recovered_result, dict):
+        # A completed journal summary may be intentionally compact. Merge the
+        # checkpoint transcript/archive back into it without replacing final state.
+        for key in ("_terminal_text", "_terminal_output", "_terminal_command", "result_id"):
+            if key not in result_value and key in recovered_result:
+                result_value[key] = parse_bounded(recovered_result[key])
     return {
         "operation_id": operation_id,
         "task_id": tid,
