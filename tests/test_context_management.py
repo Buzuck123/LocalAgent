@@ -630,7 +630,7 @@ def test_llm_context_compaction_receives_full_factual_projection_without_50k_tru
 
     monkeypatch.setattr(core, "_client_chat", fake_chat)
     facts = "FACT-" + ("x" * 51000)
-    assert core._compact_context_summary_with_llm("goal", facts) == "Сжатое состояние работы (LLM-компактизация):\nsummary"
+    assert core._compact_context_summary_with_llm("goal", facts) == "Compacted working state (LLM compaction):\nsummary"
     assert facts in captured["content"]
 
 
