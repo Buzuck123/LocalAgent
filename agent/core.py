@@ -60,10 +60,14 @@ def _context_compaction_required(context_stats: dict, threshold: float) -> bool:
     return float(context_stats.get("usage_ratio", 0.0)) >= float(threshold)
 
 
+def _post_compaction_safety_ratio(threshold: float) -> float:
+    """Return the stricter of the user threshold and internal safety ceiling."""
+    return min(float(threshold), POST_COMPACTION_MAX_CONTEXT_RATIO)
+
+
 def _post_compaction_context_unsafe(context_stats: dict, threshold: float) -> bool:
     """Enforce the stricter of the configured threshold and internal safety ceiling."""
-    safety_ratio = min(float(threshold), POST_COMPACTION_MAX_CONTEXT_RATIO)
-    return float(context_stats.get("projected_ratio", 1.0)) > safety_ratio
+    return float(context_stats.get("projected_ratio", 1.0)) > _post_compaction_safety_ratio(threshold)
 
 _CURRENT_MODEL_TASK_ID = contextvars.ContextVar("localagent_model_task_id", default=None)
 _CURRENT_MODEL_OVERRIDE = contextvars.ContextVar("localagent_model_override", default=None)
@@ -7196,10 +7200,11 @@ class Agent:
                         model=selected_model,
                     )
                     post_compaction_stats = state["context_stats_after_compaction"]
+                    post_compaction_safety_ratio = _post_compaction_safety_ratio(compaction_threshold)
                     if _post_compaction_context_unsafe(post_compaction_stats, compaction_threshold):
                         report = (
                             "Задача приостановлена: после компактизации рабочий контекст всё ещё превышает "
-                            "безопасный бюджет 80%. Следующий запрос к модели не отправлен, чтобы избежать "
+                            f"безопасный бюджет {post_compaction_safety_ratio:.0%}. Следующий запрос к модели не отправлен, чтобы избежать "
                             "переполнения окна и потери результатов. Сводка и защищённые сообщения сохранены. "
                             "Нужно сократить объём входных данных или разделить задачу."
                             f" Текущая оценка: {post_compaction_stats.get('projected_ratio', 0):.1%}."
