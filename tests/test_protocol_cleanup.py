@@ -91,7 +91,7 @@ def test_independent_outputs_with_an_attachment_still_use_direct():
     ) == "simple"
 
 
-def test_legacy_checkpoint_tools_are_rejected_by_the_model_contract():
+def test_retired_tools_are_rejected_by_the_model_contract():
     with pytest.raises(ToolContractError):
         validate_tool_call("write_file", {"path": "x.txt", "content": "x"}, TOOL_DEFINITIONS)
     with pytest.raises(ToolContractError):
