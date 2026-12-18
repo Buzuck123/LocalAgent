@@ -3166,7 +3166,7 @@ def _update_project_knowledge_after_stage(
     writer_response = _client_chat([
         {"role": "system", "content": (
             "You maintain current Project Knowledge in Markdown. All generated Project Knowledge must be in English. Translate non-English narrative in the accepted handoff into English, while preserving exact identifiers, paths, commands, code, and evidence literals. Update only documents materially affected by this accepted stage. "
-            "Keep unrelated documents unchanged; preserve all still-valid knowledge; remove or correct stale statements; keep decisions history "
+            "Translate non-English narrative in existing documents into English while preserving exact identifiers, paths, commands, code, and evidence literals. Keep unrelated documents semantically unchanged; preserve all still-valid knowledge; remove or correct stale statements; keep decisions history "
             "only for significant decisions and rationale. Do not copy small implementation details into global knowledge. "
             "Return zero or more blocks in the form <knowledge file=\"architecture.md\">COMPLETE NEW MARKDOWN</knowledge>. Update only architecture.md, contracts.md, or decisions.md. Never update project_brief.md: it is a static Planner-owned placeholder and must not contain the original request, overall goal, or remaining plan. Return no unchanged documents, commentary, or JSON."
         )},
@@ -4090,8 +4090,8 @@ def _review_step(
             _validate_revision_size_for_plan(plan, decision)
             if revision_required and decision.get("decision") not in {"revise_step", "revise_plan"}:
                 raise ValueError(
-                    "После исчерпания попыток требуется revise_step или revise_plan, "
-                    f"получено {decision.get('decision')!r}"
+                    "After exhausting the allowed attempts, revise_step or revise_plan is required; "
+                    f"received {decision.get('decision')!r}"
                 )
             return decision
         except (ValueError, TypeError, json.JSONDecodeError, KeyError) as exc:
@@ -4103,7 +4103,7 @@ def _review_step(
             # Refresh the serialized user payload as well; otherwise the next
             # attempt never sees the correction we just added.
             planner_messages[1]["content"] = json.dumps(payload, ensure_ascii=False)
-    raise ValueError(f"Не удалось получить корректное решение этапа за {max_attempts} попытки: {last_error}")
+    raise ValueError(f"Could not obtain a valid stage decision after {max_attempts} attempts: {last_error}")
 
 
 def _create_plan_with_retries(user_message, max_attempts=3, reasoning=True, attachments=None, model="bonsai2.5-27b"):
