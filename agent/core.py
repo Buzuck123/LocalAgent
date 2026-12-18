@@ -7806,6 +7806,42 @@ class Agent:
                         error="Запрос отмены принят, но удалённая операция не подтверждена как остановленная.",
                     )
                 return
+            # A completed Executor stage may be waiting for Planner review.
+            # Its report is already durable in the checkpoint, so a transient
+            # Planner/provider failure must pause the task rather than mark it
+            # failed. Resume will retry only the review, never the Executor stage.
+            try:
+                latest_task = db.get_task(task_id)
+                latest_checkpoint = json.loads(
+                    latest_task.get("checkpoint_json") or "{}"
+                ) if latest_task else {}
+                pending_review = (
+                    latest_checkpoint.get("pending_stage_review")
+                    if isinstance(latest_checkpoint, dict) else None
+                )
+                if (
+                    isinstance(pending_review, dict)
+                    and isinstance(pending_review.get("step_id"), str)
+                    and isinstance(pending_review.get("report"), str)
+                    and pending_review.get("report").strip()
+                    and latest_checkpoint.get("phase") == "stage_review_pending"
+                ):
+                    pause_report = (
+                        "Проверка результата этапа приостановлена из-за ошибки Planner: "
+                        f"{type(exc).__name__}: {str(exc)[:1200]}. "
+                        "Отчёт Executor сохранён. После возобновления повторится только "
+                        "проверка результата; этап не будет выполнен заново."
+                    )
+                    db.update_task(
+                        task_id, status="paused", result=pause_report, error=None,
+                    )
+                    db.add_message(cid, "system", pause_report)
+                    return
+            except Exception:
+                logger.exception(
+                    "Could not preserve pending stage review after task error %s",
+                    task_id,
+                )
             db.update_task(
                 task_id,
                 status="failed",
