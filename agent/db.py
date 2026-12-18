@@ -587,8 +587,8 @@ def _tool_arguments_summary(arguments: dict[str, Any] | None) -> str:
         else:
             summary[key] = value
     encoded = json.dumps(summary, ensure_ascii=False, default=str, separators=(",", ":"))
-    # Keep the complete operation arguments in SQLite. In particular, terminal
-    # commands must remain inspectable when diagnosing transport/runtime failures.
+    # Large payloads are represented by deterministic hashes above; operational
+    # arguments such as terminal commands remain directly inspectable.
     return encoded
 
 
