@@ -209,13 +209,56 @@ def _parse_json_dict(value):
     return parsed if isinstance(parsed, dict) else {}
 
 
-def _operation_status(operation):
+def _checkpoint_tool_receipt(checkpoint, operation):
+    """Recover a tool receipt after its duplicate journal payload was acknowledged."""
+    operation_id = operation.get("operation_id")
+    tool_name = operation.get("tool_name")
+    if not operation_id or not isinstance(checkpoint, dict):
+        return None
+    expected_event_id = f"tool-operation:{operation_id}"
+    candidates = []
+    messages = checkpoint.get("messages")
+    if isinstance(messages, list):
+        candidates.extend(messages)
+    archive = checkpoint.get("event_archive")
+    if isinstance(archive, list):
+        candidates.extend(
+            entry.get("message") for entry in archive
+            if isinstance(entry, dict) and entry.get("type") == "message"
+        )
+    for message in reversed(candidates):
+        if (
+            isinstance(message, dict)
+            and message.get("role") == "tool"
+            and message.get("tool_name") == tool_name
+            and message.get("_event_id") == expected_event_id
+        ):
+            content = message.get("content")
+            if isinstance(content, str):
+                if tool_name == "terminal":
+                    return {"_terminal_text": content, "_terminal_output": content}
+                try:
+                    parsed = json.loads(content)
+                    return parsed if isinstance(parsed, dict) else {"output": content}
+                except (TypeError, json.JSONDecodeError):
+                    return {"output": content}
+            if isinstance(content, dict):
+                return content
+            return {"output": str(content or "")}
+    return None
+
+
+def _operation_status(operation, checkpoint=None):
     if operation.get("status") == "running":
         return "running", "Выполняется; результат ещё не сохранён"
     raw_result = operation.get("result_json")
     if not raw_result:
-        return "unknown", "Запись не содержит сохранённого результата; выполнение не подтверждено"
-    result = _parse_json_dict(raw_result)
+        recovered = _checkpoint_tool_receipt(checkpoint, operation)
+        if recovered is None:
+            return "unknown", "Запись не содержит сохранённого результата; выполнение не подтверждено"
+        result = recovered
+    else:
+        result = _parse_json_dict(raw_result)
     if not result and str(raw_result).strip() not in {"{}", "null"}:
         return "unknown", "Не удалось разобрать сохранённый результат"
     error_record = result.get("__localagent_tool_error__")
@@ -256,7 +299,7 @@ def _pause_report(task, checkpoint):
     operations = db.list_tool_operations(task["id"], limit=100)
     statuses = {"completed": [], "failed": [], "running": [], "unknown": []}
     for operation in reversed(operations):
-        status, detail = _operation_status(operation)
+        status, detail = _operation_status(operation, checkpoint)
         activity = _operation_activity(operation)
         statuses[status].append(f"{activity} — {detail}")
     reason_map = {
@@ -364,10 +407,16 @@ def task_operations(tid: str, limit: int = 50, offset: int = 0):
     if not 1 <= limit <= 200 or not 0 <= offset <= 1_000_000:
         raise HTTPException(400, "limit must be 1..200 and offset 0..1000000")
     records = db.list_tool_operations(tid, limit=limit, offset=offset)
+    try:
+        checkpoint = json.loads(task.get("checkpoint_json") or "{}")
+    except (TypeError, json.JSONDecodeError):
+        checkpoint = {}
+    if not isinstance(checkpoint, dict):
+        checkpoint = {}
     items = []
     total_chars = 0
     for record in records:
-        status, detail = _operation_status(record)
+        status, detail = _operation_status(record, checkpoint)
         item = {
             "operation_id": record.get("operation_id"), "tool_name": record.get("tool_name"),
             "status": status, "status_detail": detail[:500], "activity": _operation_activity(record),
@@ -425,7 +474,17 @@ def task_operation_detail(tid: str, operation_id: str):
             return item
         return bound(value)
 
-    status, detail = _operation_status(operation)
+    try:
+        checkpoint = json.loads(task.get("checkpoint_json") or "{}")
+    except (TypeError, json.JSONDecodeError):
+        checkpoint = {}
+    if not isinstance(checkpoint, dict):
+        checkpoint = {}
+    recovered_result = _checkpoint_tool_receipt(checkpoint, operation)
+    status, detail = _operation_status(operation, checkpoint)
+    result_value = parse_bounded(operation.get("result_json"))
+    if result_value is None and recovered_result is not None:
+        result_value = parse_bounded(json.dumps(recovered_result, ensure_ascii=False))
     return {
         "operation_id": operation_id,
         "task_id": tid,
@@ -435,7 +494,7 @@ def task_operation_detail(tid: str, operation_id: str):
         "created_at": operation.get("created_at"),
         "updated_at": operation.get("updated_at"),
         "arguments": parse_bounded(operation.get("arguments_json")),
-        "result": parse_bounded(operation.get("result_json")),
+        "result": result_value,
     }
 
 
