@@ -17,10 +17,10 @@ def _container_state(snapshot: dict[str, Any]) -> str:
         payload = json.loads(item.get("output") or "[]")
         state = payload[0].get("State") if isinstance(payload, list) and payload else {}
         if not isinstance(state, dict):
-            return "не удалось определить"
+            return "unknown"
         return "running" if state.get("Running") else "stopped"
     except (TypeError, ValueError, IndexError, AttributeError):
-        return "не удалось определить"
+        return "unknown"
 
 
 def build_diagnostic_context(
