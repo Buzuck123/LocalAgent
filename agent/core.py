@@ -49,6 +49,22 @@ from .planning import (
 
 logger = logging.getLogger(__name__)
 
+# The user controls when compaction starts. After compaction, keep a separate
+# hard safety ceiling so a relaxed trigger setting can never authorize an
+# oversized request.
+POST_COMPACTION_MAX_CONTEXT_RATIO = 0.80
+
+
+def _context_compaction_required(context_stats: dict, threshold: float) -> bool:
+    """Start compaction only when the context already in use reaches the user threshold."""
+    return float(context_stats.get("usage_ratio", 0.0)) >= float(threshold)
+
+
+def _post_compaction_context_unsafe(context_stats: dict, threshold: float) -> bool:
+    """Enforce the stricter of the configured threshold and internal safety ceiling."""
+    safety_ratio = min(float(threshold), POST_COMPACTION_MAX_CONTEXT_RATIO)
+    return float(context_stats.get("projected_ratio", 1.0)) > safety_ratio
+
 _CURRENT_MODEL_TASK_ID = contextvars.ContextVar("localagent_model_task_id", default=None)
 _CURRENT_MODEL_OVERRIDE = contextvars.ContextVar("localagent_model_override", default=None)
 _CURRENT_MODEL_CONTEXT = contextvars.ContextVar("localagent_model_context", default=None)
@@ -7080,7 +7096,7 @@ class Agent:
                     state["event_archive"] = event_archive
                     state["messages"] = messages
                     save_checkpoint(state)
-                if context_stats["projected_ratio"] >= compaction_threshold:
+                if _context_compaction_required(context_stats, compaction_threshold):
                     current_ids = {
                         item.get("_event_id") for item in messages
                         if isinstance(item, dict) and item.get("_event_id")
@@ -7180,7 +7196,7 @@ class Agent:
                         model=selected_model,
                     )
                     post_compaction_stats = state["context_stats_after_compaction"]
-                    if float(post_compaction_stats.get("projected_ratio", 1.0)) > 0.80:
+                    if _post_compaction_context_unsafe(post_compaction_stats, compaction_threshold):
                         report = (
                             "Задача приостановлена: после компактизации рабочий контекст всё ещё превышает "
                             "безопасный бюджет 80%. Следующий запрос к модели не отправлен, чтобы избежать "
