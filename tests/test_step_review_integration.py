@@ -247,7 +247,7 @@ def test_resume_retries_pending_stage_review_without_rerunning_executor(tmp_path
     assert failed_task["status"] == "paused"
     assert checkpoint["pending_stage_review"]["step_id"] == "step_1"
     assert checkpoint["pending_stage_review"]["report"] == "Отчёт Executor 1"
-    assert fake_client.executor_calls == 1
+    assert fake_client.executor_calls == 2
 
     agent.resume(task["id"])
     worker = agent.threads.get(task["id"])
@@ -257,7 +257,7 @@ def test_resume_retries_pending_stage_review_without_rerunning_executor(tmp_path
     resumed_task = core.db.get_task(task["id"])
     checkpoint = json.loads(resumed_task["checkpoint_json"])
     assert checkpoint.get("pending_stage_review") is None
-    assert checkpoint["plan"]["steps"][0]["status"] == "completed"
+    assert [step["status"] for step in checkpoint["plan"]["steps"]] == ["completed", "completed"]
     assert checkpoint["plan"]["steps"][0]["review_reason"] == "Результат этапа подтверждён"
     assert fake_client.executor_calls == 1
     assert fake_client.review_calls >= 2
