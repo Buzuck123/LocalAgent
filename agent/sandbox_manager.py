@@ -561,6 +561,33 @@ print(json.dumps(result))
                 "expects_continuation": incomplete_input, "background": True}
 
     @staticmethod
+    def _looks_like_interactive_prompt(output: str) -> bool:
+        """Recognize common CLI input prompts when SWE-ReX still reports running.
+
+        SWE-ReX versions/runtimes do not consistently expose an explicit
+        waiting_input state for programs blocked on PTY stdin. Inspect only the
+        most recent non-empty screen lines, and keep Bash continuation prompts
+        on their separate controller-owned path.
+        """
+        if not isinstance(output, str) or not output.strip():
+            return False
+        cleaned = re.sub(r"\\x1b\\[[0-?]*[ -/]*[@-~]", "", output)
+        lines = [line.strip() for line in cleaned.replace("\\r", "\\n").split("\\n") if line.strip()]
+        if not lines:
+            return False
+        tail = "\\n".join(lines[-3:])
+        last = lines[-1]
+        prompt_patterns = (
+            r"(?i)^(?:\\?\\s*)?(?:ok to proceed|proceed|continue|do you want to continue|are you sure|confirm|overwrite|install)\\?\\s*(?:\\[[^]]+\\]|\\([^)]*\\))?\\s*$",
+            r"(?i)^(?:\\?\\s*)?(?:package|project|directory|folder|file|name|version|description|author|license|scope|username|password|passphrase|email|branch|commit message|input|choice|select|choose)[^:\\n]{0,100}:\\s*$",
+            r"(?i)^(?:\\?\\s*)?(?:enter|input|type|provide|select|choose|press)\\b[^\\n]{0,120}(?::|\\?)\\s*(?:\\[[^]]+\\]|\\([^)]*\\))?\\s*$",
+            r"(?i)^(?:\\?\\s*)?(?:\\[[^]]+\\]|\\([^)]*/[^)]*\\))\\s*$",
+        )
+        return any(re.search(pattern, last) for pattern in prompt_patterns) or bool(
+            re.search(r"(?i)\\b(?:proceed|continue|confirm|overwrite)\\s*\\([^)]{1,12}\\)\\s*\\??\\s*$", tail)
+        )
+
+    @staticmethod
     def _terminal_control_text(output: str, state: str, elapsed: float, idle_seconds: float,
                                *, waiting_input: bool = False,
                                continuation_input: bool = False) -> str:
@@ -613,6 +640,7 @@ print(json.dumps(result))
                     "command_timeout": recovered_record.get("_terminal_hard_timeout"),
                     "waiting_for_continuation": bool(recovered_record.get("_terminal_waiting_for_continuation")),
                     "continuation_prompt_seen_at": None,
+                    "prompt_buffer": "",
                     "runtime_errors": list(recovered_record.get("_terminal_runtime_errors") or [])[-10:],
                     "started_monotonic": recovered_now - max(0.0, time.time() - float(recovered_record.get("_terminal_started_at") or time.time())),
                     "last_output_monotonic": recovered_now - max(0.0, time.time() - float(recovered_record.get("_terminal_last_output_at") or time.time())),
@@ -643,6 +671,7 @@ print(json.dumps(result))
                 "output": "", "command": command, "command_timeout": timeout,
                 "waiting_for_continuation": bool(started.get("expects_continuation")),
                 "continuation_prompt_seen_at": None,
+                "prompt_buffer": "",
                 "runtime_errors": [], "started_monotonic": started_now,
                 "last_output_monotonic": started_now,
                 "started_at_wall": time.time(), "last_output_at_wall": time.time(),
@@ -664,6 +693,7 @@ print(json.dumps(result))
                 if active.get("waiting_for_continuation"):
                     active["continuation_prompt_seen_at"] = None
                     active["continuation_marker_tail"] = ""
+                active["prompt_buffer"] = ""
                 self.send_operation_input(conversation_id, operation_id, command, sendline=True)
 
         command_started_at = float(active.get("started_monotonic", time.monotonic()))
@@ -710,6 +740,7 @@ print(json.dumps(result))
             chunk = str(latest.get("stdout") or latest.get("output") or "")
             if chunk:
                 active["output"] = str(active.get("output") or "") + chunk
+                active["prompt_buffer"] = (str(active.get("prompt_buffer") or "") + chunk)[-2000:]
                 last_output_at = time.monotonic()
                 active["last_output_monotonic"] = last_output_at
                 active["last_output_at_wall"] = time.time()
@@ -727,6 +758,15 @@ print(json.dumps(result))
             )
             active["cursor"] = int(latest.get("next_cursor", latest.get("cursor", active.get("cursor", 0))) or 0)
             state = str(latest.get("state") or "failed")
+            if (
+                state == "running"
+                and not active.get("waiting_for_continuation")
+                and self._looks_like_interactive_prompt(active.get("prompt_buffer", ""))
+            ):
+                # Return the visible prompt to the Executor immediately. Keep
+                # the remote operation active so its next terminal call can
+                # provide stdin without restarting the command.
+                state = "waiting_input"
             if state in {"completed", "interrupted", "timed_out", "failed"}:
                 break
             if state == "waiting_input" and not active.get("waiting_for_continuation"):
