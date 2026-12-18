@@ -660,6 +660,28 @@ def complete_tool_operation(
         raise RuntimeError("Не удалось прочитать завершённую операцию")
     return operation
 
+def acknowledge_tool_operation_checkpointed(operation_id: str, task_id: str) -> bool:
+    """Drop the duplicate journal payload only after its receipt is in a durable checkpoint.
+
+    The operation row remains as an audit record. Full results stay in the task
+    checkpoint archives; a result_json is retained until the checkpoint write
+    has succeeded so crash recovery can still reconstruct the tool receipt.
+    """
+    if not isinstance(operation_id, str) or not operation_id:
+        raise ValueError("operation_id is required")
+    if not isinstance(task_id, str) or not task_id:
+        raise ValueError("task_id is required")
+    with _lock, connect() as con:
+        cur = con.execute(
+            """UPDATE tool_operations
+               SET result_json = NULL, updated_at = ?
+               WHERE operation_id = ? AND task_id = ?
+                 AND status = 'completed' AND result_json IS NOT NULL""",
+            (now(), operation_id, task_id),
+        )
+        return cur.rowcount == 1
+
+
 def list_tool_operations(task_id: str, limit: int = 50, offset: int = 0) -> list[dict]:
     """Return a bounded page of durable tool receipts for one task."""
     if not isinstance(task_id, str) or not task_id:
