@@ -19,6 +19,7 @@ def test_model_reviews_step_result_before_task_completes(tmp_path, monkeypatch):
             max_tool_rounds=10,
             auto_resume_tasks=False,
             workspace_path=workspace,
+            ollama_context_fallback=65536,
         ),
     )
 
@@ -96,6 +97,7 @@ def test_plan_revision_preserves_completed_progress(tmp_path, monkeypatch):
             max_tool_rounds=15,
             auto_resume_tasks=False,
             workspace_path=workspace,
+            ollama_context_fallback=65536,
         ),
     )
     core.db.init_db()
