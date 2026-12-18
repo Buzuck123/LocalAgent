@@ -5967,6 +5967,7 @@ class Agent:
                 ),
             }
             validate_event_archive(state["event_archive"])
+            db.acknowledge_checkpointed_tool_operations(task_id)
             if not state.get("execution_events"):
                 append_execution_event(state, "task_started", detail="План и контрольная точка загружены", status="running")
             if reopened_steps:
