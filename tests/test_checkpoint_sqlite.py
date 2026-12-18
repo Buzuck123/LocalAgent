@@ -527,3 +527,45 @@ def test_journal_acknowledgement_rejects_checkpoint_with_wrong_receipt_binding(t
     db.update_task(task["id"], checkpoint_json=json.dumps(checkpoint))
     assert db.acknowledge_tool_operation_checkpointed(operation_id, task["id"]) is False
     assert db.get_tool_operation(operation_id)["result_json"] is not None
+
+
+
+def test_reconcile_clears_only_journal_results_already_in_checkpoint(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from agent import db
+
+    database_path = tmp_path / "journal_reconcile.sqlite3"
+    monkeypatch.setattr(db, "settings", SimpleNamespace(database_path=database_path))
+    db.init_db()
+    conversation = db.create_conversation("Journal reconcile")
+    task = db.create_task(conversation["id"], "Сохрани результат")
+
+    checkpointed_id = "operation-already-checkpointed"
+    pending_id = "operation-still-running"
+    result = {"exit_code": 0}
+    db.create_tool_operation(checkpointed_id, task["id"], "terminal", {"command": "true"})
+    db.complete_tool_operation(checkpointed_id, result)
+    db.create_tool_operation(pending_id, task["id"], "terminal", {"command": "false"})
+    db.complete_tool_operation(pending_id, result)
+
+    checkpoint = {
+        "version": 4,
+        "phase": "tool_running",
+        "current_tool": {
+            "operation_id": pending_id,
+            "name": "terminal",
+            "index": 0,
+            "arguments": {"command": "false"},
+        },
+        "messages": [{
+            "role": "tool",
+            "tool_name": "terminal",
+            "content": json.dumps(result),
+            "_event_id": f"tool-operation:{checkpointed_id}",
+        }],
+    }
+    db.update_task(task["id"], checkpoint_json=json.dumps(checkpoint))
+
+    assert db.acknowledge_checkpointed_tool_operations(task["id"]) == 1
+    assert db.get_tool_operation(checkpointed_id)["result_json"] is None
+    assert json.loads(db.get_tool_operation(pending_id)["result_json"]) == result
