@@ -93,11 +93,11 @@ def _validate_ooxml_bytes(raw: bytes) -> None:
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
             members = archive.infolist()
             if len(members) > 5000 or sum(item.file_size for item in members) > 200_000_000:
-                raise ValueError("Office-вложение превышает лимит распакованного содержимого")
+                raise ValueError("Office attachment exceeds the uncompressed-content limit")
             if any(item.file_size > 100_000_000 for item in members):
-                raise ValueError("Office-вложение содержит слишком большой внутренний файл")
+                raise ValueError("Office attachment contains an oversized internal file")
     except zipfile.BadZipFile as exc:
-        raise ValueError("Вложение не является корректным Office-документом") from exc
+        raise ValueError("Attachment is not a valid Office document") from exc
 
 
 def _valid_image_signature(mime_type: str, raw: bytes) -> bool:
@@ -122,11 +122,11 @@ def _extract_document(name: str, mime_type: str, raw: bytes, *, max_chars: int =
             parts = []
             for index, page in enumerate(reader.pages[:80], 1):
                 text = page.extract_text() or ""
-                if text.strip(): parts.append(f"[Страница {index}]\n{text}")
+                if text.strip(): parts.append(f"[Page {index}]\n{text}")
                 if sum(map(len, parts)) >= max_chars: break
-            return "\n\n".join(parts)[:max_chars] or "[PDF: текст не извлечён; возможно, документ содержит только сканы.]"
+            return "\n\n".join(parts)[:max_chars] or "[PDF: no text was extracted; the document may contain scanned pages only.]"
         except Exception as exc:
-            raise ValueError(f"Не удалось прочитать PDF: {type(exc).__name__}: {str(exc)[:200]}") from exc
+            raise ValueError(f"Could not read PDF: {type(exc).__name__}: {str(exc)[:200]}") from exc
     if ext == ".docx":
         try:
             _validate_ooxml_bytes(raw)
@@ -134,10 +134,10 @@ def _extract_document(name: str, mime_type: str, raw: bytes, *, max_chars: int =
             doc = Document(io.BytesIO(raw))
             parts = [p.text for p in doc.paragraphs if p.text.strip()]
             for table in doc.tables[:30]:
-                parts.append("\n[Таблица]\n" + "\n".join(" | ".join(c.text for c in row.cells) for row in table.rows[:200]))
+                parts.append("\n[Table]\n" + "\n".join(" | ".join(c.text for c in row.cells) for row in table.rows[:200]))
             return "\n".join(parts)[:max_chars]
         except Exception as exc:
-            raise ValueError(f"Не удалось прочитать DOCX: {type(exc).__name__}: {str(exc)[:200]}") from exc
+            raise ValueError(f"Could not read DOCX: {type(exc).__name__}: {str(exc)[:200]}") from exc
     if ext == ".xlsx":
         try:
             _validate_ooxml_bytes(raw)
@@ -146,20 +146,20 @@ def _extract_document(name: str, mime_type: str, raw: bytes, *, max_chars: int =
             parts = []
             try:
                 for ws in wb.worksheets[:20]:
-                    parts.append(f"[Лист: {ws.title}; размер: {ws.max_row}x{ws.max_column}]")
+                    parts.append(f"[Sheet: {ws.title}; dimensions: {ws.max_row}x{ws.max_column}]")
                     for row in ws.iter_rows(min_row=1, max_row=min(ws.max_row or 1, 12), max_col=min(ws.max_column or 1, 20), values_only=True):
                         parts.append(" | ".join("" if v is None else str(v)[:300] for v in row))
-                    parts.append("[Показаны первые 12 строк листа; для полной обработки используй инструменты Excel агента.]\n")
+                    parts.append("[The first 12 rows of this sheet are shown; use the agent's Excel tools for full processing.]\n")
                     if sum(map(len, parts)) >= max_chars: break
             finally: wb.close()
             return "\n".join(parts)[:max_chars]
         except Exception as exc:
-            raise ValueError(f"Не удалось прочитать XLSX: {type(exc).__name__}: {str(exc)[:200]}") from exc
+            raise ValueError(f"Could not read XLSX: {type(exc).__name__}: {str(exc)[:200]}") from exc
     if ext == ".doc":
-        raise ValueError("Формат .doc не поддерживается; сохраните документ как .docx или PDF")
+        raise ValueError(".doc format is not supported; save the document as .docx or PDF")
     if ext in {".xls", ".xlsm"}:
-        raise ValueError("Поддерживается .xlsx; сохраните книгу в этом формате")
-    raise ValueError(f"Тип вложения не поддерживается: {ext or mime_type}")
+        raise ValueError("Only .xlsx is supported; save the workbook in this format")
+    raise ValueError(f"Unsupported attachment type: {ext or mime_type}")
 
 
 def _extract_document_visuals(name: str, raw: bytes, *, max_images: int = 12) -> tuple[list[dict[str, Any]], str | None]:
@@ -183,7 +183,7 @@ def _extract_document_visuals(name: str, raw: bytes, *, max_images: int = 12) ->
             try:
                 for index, page in enumerate(document):
                     if index >= 80:
-                        warning = "Визуальная обработка ограничена первыми 80 страницами PDF."
+                        warning = "Visual processing is limited to the first 80 PDF pages."
                         break
                     text = (page.get_text("text") or "").strip()
                     try:
@@ -203,14 +203,14 @@ def _extract_document_visuals(name: str, raw: bytes, *, max_images: int = 12) ->
                         "path": str(target), "source": "managed_attachment",
                     })
                     if len(output) >= max_images:
-                        warning = f"Визуальные страницы ограничены первыми {max_images} релевантными страницами."
+                        warning = f"Visual pages are limited to the first {max_images} relevant pages."
                         break
             finally:
                 document.close()
         except ImportError:
-            warning = "PDF-текст извлечён, но визуальные страницы не обработаны: установи PyMuPDF."
+            warning = "PDF text was extracted, but visual pages were not processed; install PyMuPDF."
         except Exception as exc:
-            warning = f"Не удалось подготовить визуальные страницы PDF: {type(exc).__name__}: {str(exc)[:180]}"
+            warning = f"Could not prepare visual PDF pages: {type(exc).__name__}: {str(exc)[:180]}"
 
     else:
         media_prefix = "word/media/" if ext == ".docx" else "xl/media/"
@@ -235,15 +235,15 @@ def _extract_document_visuals(name: str, raw: bytes, *, max_images: int = 12) ->
                     except Exception:
                         continue
                     if len(output) >= max_images:
-                        warning = f"Встроенные изображения ограничены первыми {max_images} объектами."
+                        warning = f"Embedded images are limited to the first {max_images} objects."
                         break
                 if ext == ".xlsx" and any(member.filename.startswith("xl/charts/") for member in archive.infolist()):
-                    chart_warning = "Встроенные диаграммы XLSX пока не рендерятся в изображения; используй terminal/LibreOffice для их визуализации."
+                    chart_warning = "Embedded XLSX charts are not rendered as images yet; use terminal/LibreOffice to visualize them."
                     warning = (warning + " " if warning else "") + chart_warning
         except ImportError:
-            warning = "Текст документа извлечён, но встроенные изображения не обработаны: установи Pillow."
+            warning = "Document text was extracted, but embedded images were not processed; install Pillow."
         except (zipfile.BadZipFile, OSError) as exc:
-            warning = f"Не удалось извлечь встроенные изображения: {type(exc).__name__}."
+            warning = f"Could not extract embedded images: {type(exc).__name__}."
 
     return output, warning
 
@@ -268,24 +268,24 @@ def extract_video_frames(path: str | Path, *, max_frames: int = MAX_VIDEO_FRAMES
     ffmpeg = shutil.which("ffmpeg")
     ffprobe = shutil.which("ffprobe")
     if not ffmpeg or not ffprobe:
-        raise RuntimeError("Для анализа видео установите ffmpeg: sudo apt install ffmpeg")
+        raise RuntimeError("Install ffmpeg to analyze video: sudo apt install ffmpeg")
     probe = subprocess.run(
         [ffprobe, "-v", "error", "-show_entries", "format=duration",
          "-of", "default=noprint_wrappers=1:nokey=1", str(source)],
         capture_output=True, text=True, timeout=20, check=False,
     )
     if probe.returncode != 0:
-        raise ValueError(f"Не удалось прочитать видео: {probe.stderr.strip()[:300]}")
+        raise ValueError(f"Could not read video: {probe.stderr.strip()[:300]}")
     try:
         duration = float(probe.stdout.strip())
     except (TypeError, ValueError):
-        raise ValueError("Не удалось определить длительность видео")
+        raise ValueError("Could not determine video duration")
     if not (0.5 <= duration <= MAX_VIDEO_DURATION_SECONDS):
         raise ValueError(
-            f"Длительность видео — {duration:.2f} с; ограничение — от 0.5 до "
-            f"{MAX_VIDEO_DURATION_SECONDS} с на один вызов (до 1 кадра/с, "
-            f"не более {MAX_VIDEO_FRAMES} кадров). Раздели более длинное видео "
-            "на фрагменты и сохрани смещение каждого фрагмента относительно исходного видео."
+            f"Video duration is {duration:.2f} s; the allowed range is 0.5 to "
+            f"{MAX_VIDEO_DURATION_SECONDS} s per call (up to 1 frame/s, "
+            f"no more than {MAX_VIDEO_FRAMES} frames). Split longer videos "
+            "into segments and preserve each segment's offset relative to the original video."
         )
     if not isinstance(max_frames, int) or not 1 <= max_frames <= MAX_VIDEO_FRAMES:
         raise ValueError(f"max_frames must be between 1 and {MAX_VIDEO_FRAMES}")
@@ -327,10 +327,10 @@ def extract_video_frames(path: str | Path, *, max_frames: int = MAX_VIDEO_FRAMES
         if result.returncode != 0:
             for partial in cache_dir.glob("frame_*.jpg"):
                 partial.unlink(missing_ok=True)
-            raise ValueError(f"Не удалось извлечь кадры видео: {result.stderr.strip()[:400]}")
+            raise ValueError(f"Could not extract video frames: {result.stderr.strip()[:400]}")
         frames = sorted(cache_dir.glob("frame_*.jpg"))
     if not frames:
-        raise ValueError("Из видео не удалось извлечь ни одного кадра")
+        raise ValueError("No frames could be extracted from the video")
     fps = min(1.0, max_frames / duration)
     return {
         "duration_seconds": round(duration, 2),
@@ -340,7 +340,7 @@ def extract_video_frames(path: str | Path, *, max_frames: int = MAX_VIDEO_FRAMES
         ],
         "frame_count": len(frames),
         "audio_included": False,
-        "note": "Видео нормализовано до JPEG-кадров размером не более 1280×720 (с сохранением пропорций, без увеличения видео меньшего разрешения), не чаще 1 кадра/с и не более 60 секунд; звук обрабатывается отдельным аудиофрагментом.",
+        "note": "Video was normalized into JPEG frames no larger than 1280×720 (aspect ratio preserved; smaller videos are not upscaled), at no more than 1 frame/s and 60 seconds; audio is processed as a separate audio segment.",
     }
 
 
@@ -387,7 +387,7 @@ def _persist_original_in_host_work(name: str, raw: bytes) -> str:
     root = Path(getattr(settings, "workspace_path", settings.database_path.parent / "workspace")).resolve()
     work = root / "work"
     if work.is_symlink():
-        raise ValueError("workspace/work не может быть символической ссылкой")
+        raise ValueError("workspace/work must not be a symbolic link")
     work.mkdir(parents=True, exist_ok=True)
     safe_work = work.resolve()
     safe_work.relative_to(root)
@@ -401,7 +401,7 @@ def save_uploads_to_host_workspace(items: list[dict[str, Any]] | None) -> list[d
     if not items:
         return []
     if not isinstance(items, list) or len(items) > 5:
-        raise ValueError("Можно приложить не более 5 файлов за одно сообщение")
+        raise ValueError("No more than 5 files may be attached to one message")
     root = Path(getattr(settings, "workspace_path", settings.database_path.parent / "workspace")).resolve()
     work = root / "work"
     if work.is_symlink():
@@ -414,34 +414,34 @@ def save_uploads_to_host_workspace(items: list[dict[str, Any]] | None) -> list[d
     try:
         for item in items:
             if not isinstance(item, dict):
-                raise ValueError("Каждое вложение должно быть объектом")
+                raise ValueError("Each attachment must be an object")
             name = _safe_name(item.get("name", "attachment"))
             mime = str(item.get("mime_type") or "application/octet-stream").lower()
             if mime == "application/octet-stream":
                 mime = mimetypes.guess_type(name)[0] or mime
             data = item.get("data_base64")
             if not isinstance(data, str) or len(data) > MAX_VIDEO_BYTES * 2:
-                raise ValueError(f"Некорректные данные вложения: {name}")
+                raise ValueError(f"Invalid attachment data: {name}")
             try:
                 raw = base64.b64decode(data, validate=True)
             except (binascii.Error, ValueError) as exc:
-                raise ValueError(f"Некорректный base64: {name}") from exc
+                raise ValueError(f"Invalid base64: {name}") from exc
             ext = Path(name).suffix.lower()
             is_video = ext in VIDEO_EXTENSIONS or mime in VIDEO_MIME_TYPES
             is_audio = ext in AUDIO_EXTENSIONS or mime in AUDIO_MIME_TYPES
             is_image = ext in {".png", ".jpg", ".jpeg", ".webp", ".gif"} or mime in ALLOWED_IMAGE_TYPES
             if is_video and ext not in VIDEO_EXTENSIONS:
-                raise ValueError(f"Неподдерживаемое расширение видео: {name}")
+                raise ValueError(f"Unsupported video extension: {name}")
             if is_audio and ext not in AUDIO_EXTENSIONS:
-                raise ValueError(f"Неподдерживаемое расширение аудио: {name}")
+                raise ValueError(f"Unsupported audio extension: {name}")
             if is_image and ext not in {".png", ".jpg", ".jpeg", ".webp", ".gif"}:
-                raise ValueError(f"Неподдерживаемое расширение изображения: {name}")
+                raise ValueError(f"Unsupported image extension: {name}")
             file_limit = MAX_VIDEO_BYTES if is_video else MAX_WEB_IMAGE_AUDIO_BYTES if (is_audio or is_image) else MAX_DOCUMENT_UPLOAD_BYTES
             if not raw or len(raw) > file_limit:
-                raise ValueError(f"Файл {name} пустой или превышает {file_limit // (1024 * 1024)} МБ")
+                raise ValueError(f"File {name} is empty or exceeds {file_limit // (1024 * 1024)} MB")
             total += len(raw)
             if total > MAX_TOTAL_ATTACHMENT_BYTES:
-                raise ValueError(f"Общий размер вложений превышает {MAX_TOTAL_ATTACHMENT_BYTES // (1024 * 1024)} МБ")
+                raise ValueError(f"Total attachment size exceeds {MAX_TOTAL_ATTACHMENT_BYTES // (1024 * 1024)} MB")
             target = safe_work / (uuid.uuid4().hex[:12] + "_" + name)
             target.write_bytes(raw)
             saved.append({
@@ -464,7 +464,7 @@ def save_attachments(items: list[dict[str, Any]] | None) -> list[dict[str, Any]]
     total = 0
     result = []
     if ATTACHMENT_ROOT.is_symlink():
-        raise ValueError("Каталог хранения вложений не может быть символической ссылкой")
+        raise ValueError("Attachment storage directory must not be a symbolic link")
     ATTACHMENT_ROOT.mkdir(parents=True, exist_ok=True)
     safe_attachment_root = ATTACHMENT_ROOT.resolve()
     safe_attachment_root.relative_to(settings.database_path.parent.resolve())
@@ -489,12 +489,12 @@ def save_attachments(items: list[dict[str, Any]] | None) -> list[dict[str, Any]]
             raise ValueError(f"Общий размер вложений превышает {MAX_TOTAL_ATTACHMENT_BYTES // (1024 * 1024)} МБ")
         if ext in VIDEO_EXTENSIONS or mime in VIDEO_MIME_TYPES:
             if ext not in VIDEO_EXTENSIONS:
-                raise ValueError(f"Неподдерживаемый формат видео: {name}")
+                raise ValueError(f"Unsupported video format: {name}")
             path = safe_attachment_root / (uuid.uuid4().hex + ext)
             path.write_bytes(raw)
             if not shutil.which("ffprobe"):
                 path.unlink(missing_ok=True)
-                raise ValueError("Для видео установите ffmpeg: sudo apt install ffmpeg")
+                raise ValueError("Install ffmpeg for video support: sudo apt install ffmpeg")
             probe = subprocess.run(
                 [shutil.which("ffprobe"), "-v", "error", "-show_entries", "format=duration",
                  "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
@@ -502,7 +502,7 @@ def save_attachments(items: list[dict[str, Any]] | None) -> list[dict[str, Any]]
             )
             if probe.returncode != 0:
                 path.unlink(missing_ok=True)
-                raise ValueError(f"Некорректный видеофайл: {probe.stderr.strip()[:200]}")
+                raise ValueError(f"Invalid video file: {probe.stderr.strip()[:200]}")
             try:
                 duration = float(probe.stdout.strip())
             except (TypeError, ValueError):
@@ -510,7 +510,7 @@ def save_attachments(items: list[dict[str, Any]] | None) -> list[dict[str, Any]]
                 raise ValueError("Не удалось определить длительность видео")
             if not (0.5 <= duration <= MAX_VIDEO_DURATION_SECONDS):
                 path.unlink(missing_ok=True)
-                raise ValueError("Видео должно длиться от 0.5 до 60 секунд")
+                raise ValueError("Video duration must be between 0.5 and 60 seconds")
             host_workspace_path = _persist_original_in_host_work(name, raw)
             result.append({"name": name, "mime_type": mime, "kind": "video",
                            "path": str(path), "size_bytes": len(raw),
@@ -541,8 +541,8 @@ def save_attachments(items: list[dict[str, Any]] | None) -> list[dict[str, Any]]
             host_workspace_path = _persist_original_in_host_work(name, raw)
             result.append({"name": name, "mime_type": "audio/wav", "kind": "audio", "path": str(wav_path), "size_bytes": len(raw), "duration_seconds": round(duration, 2), "host_workspace_path": host_workspace_path})
         elif mime in ALLOWED_IMAGE_TYPES or ext in {".png", ".jpg", ".jpeg", ".webp", ".gif"}:
-            if mime not in ALLOWED_IMAGE_TYPES: raise ValueError(f"Неподдерживаемый формат изображения: {name}")
-            if not _valid_image_signature(mime, raw): raise ValueError(f"Содержимое файла не соответствует типу изображения: {name}")
+            if mime not in ALLOWED_IMAGE_TYPES: raise ValueError(f"Unsupported image format: {name}")
+            if not _valid_image_signature(mime, raw): raise ValueError(f"File content does not match the declared image type: {name}")
             # Keep the image under an opaque server-generated filename; never trust client paths.
             path = safe_attachment_root / (uuid.uuid4().hex + ext)
             path.write_bytes(raw)
@@ -555,7 +555,7 @@ def save_attachments(items: list[dict[str, Any]] | None) -> list[dict[str, Any]]
             workspace_root = settings.workspace_path.resolve()
             document_dir = workspace_root / ".attachments"
             if document_dir.is_symlink():
-                raise ValueError("workspace/.attachments не может быть символической ссылкой")
+                raise ValueError("workspace/.attachments must not be a symbolic link")
             document_dir.mkdir(parents=True, exist_ok=True)
             safe_document_dir = document_dir.resolve()
             safe_document_dir.relative_to(workspace_root)
@@ -585,17 +585,17 @@ def model_message_content(content: str, attachments: list[dict[str, Any]] | None
     parts = [str(content or "")]
     for attachment in attachments or []:
         host_path = attachment.get("host_workspace_path")
-        path_line = f"\nОригинал файла сохранён в контейнере: {host_path}" if host_path else ""
+        path_line = f"\nOriginal file saved in the container: {host_path}" if host_path else ""
         metadata_line = attachment_metadata_summary(attachment.get("metadata"))
         metadata_line = f"\nMetadata: {metadata_line}" if metadata_line else ""
         if attachment.get("kind") == "document":
-            parts.append(f"\n\n--- Вложенный документ: {attachment.get('name','document')}{path_line}{metadata_line} ---\n{attachment.get('extracted_text','')}")
+            parts.append(f"\n\n--- Attached document: {attachment.get('name','document')}{path_line}{metadata_line} ---\n{attachment.get('extracted_text','')}")
         elif attachment.get("kind") == "video":
             parts.append(f"\n[Video attached: {attachment.get('name','video')}. Original: {host_path}.{metadata_line} The model receives normalized sampled frames; audio is handled separately when available.]")
         elif attachment.get("kind") == "audio":
             parts.append(f"\n[Audio attached: {attachment.get('name','audio')}. Original: {host_path}.{metadata_line} Audio input is normalized to mono 16 kHz float WAV.]")
         else:
-            parts.append(f"\n[Прикреплено изображение: {attachment.get('name','image')}; оригинал: {host_path}; {metadata_line}]")
+            parts.append(f"\n[Attached image: {attachment.get('name','image')}; original: {host_path}; {metadata_line}]")
     return "\n".join(part for part in parts if part).strip()
 
 
