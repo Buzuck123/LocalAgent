@@ -334,6 +334,64 @@ def test_context_forecast_reports_script_aware_estimator():
     assert stats["estimate_kind"] == "conservative_script_aware_heuristic"
 
 
+def test_compaction_preserves_newest_requested_tool_results_verbatim():
+    from agent.context import compact_messages
+
+    messages = [{"role": "system", "content": "system"}, {"role": "user", "content": "goal"}]
+    for index in range(30):
+        messages.append({
+            "role": "assistant",
+            "tool_calls": [{
+                "id": f"call-{index}",
+                "function": {"name": "read_file", "arguments": {"path": f"file-{index}.txt"}},
+            }],
+            "_event_id": f"call-event-{index}",
+        })
+        messages.append({
+            "role": "tool",
+            "tool_name": "read_file",
+            "content": f"FULL-TOOL-RESULT-{index:02d}-" + ("x" * 800),
+            "_event_id": f"result-event-{index}",
+        })
+
+    compacted, summary, archived = compact_messages(
+        messages, goal="goal", keep_recent=0, keep_recent_tool_results=24,
+    )
+    retained_results = [m for m in compacted if m.get("role") == "tool"]
+    assert len(retained_results) == 24
+    assert "FULL-TOOL-RESULT-06-" in retained_results[0]["content"]
+    assert "FULL-TOOL-RESULT-29-" in retained_results[-1]["content"]
+    assert all(
+        any(call.get("role") == "assistant" and call.get("_event_id") == f"call-event-{i}"
+            for call in compacted)
+        for i in range(6, 30)
+    )
+    assert len([m for m in archived if m.get("role") == "tool"]) == 6
+    assert "FULL-TOOL-RESULT-00-" in summary
+    assert "FULL-TOOL-RESULT-29-" not in summary
+
+
+def test_compaction_can_reduce_verbatim_tool_result_retention_to_four():
+    from agent.context import compact_messages
+
+    messages = [{"role": "user", "content": "goal"}]
+    for index in range(10):
+        messages.append({
+            "role": "tool", "tool_name": "terminal",
+            "content": f"FULL-RESULT-{index:02d}", "_event_id": f"result-{index}",
+        })
+
+    compacted, summary, archived = compact_messages(
+        messages, goal="goal", keep_recent=0, keep_recent_tool_results=4,
+    )
+    retained = [m for m in compacted if m.get("role") == "tool"]
+    assert [m["content"] for m in retained] == [
+        "FULL-RESULT-06", "FULL-RESULT-07", "FULL-RESULT-08", "FULL-RESULT-09",
+    ]
+    assert len([m for m in archived if m.get("role") == "tool"]) == 6
+    assert "FULL-RESULT-00" in summary
+
+
 def test_compaction_preserves_every_user_message_verbatim():
     messages = [
         {"role": "system", "content": "system"},
