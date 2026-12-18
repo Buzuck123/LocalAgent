@@ -352,7 +352,7 @@ def test_tool_running_recovers_completed_terminal_from_journal(tmp_path, monkeyp
     actual_result = {"command": arguments["command"], "exit_code": 0, "timed_out": False}
     monkeypatch.setattr(sandbox_manager, "terminal_command", lambda *args, **kwargs: dict(actual_result))
 
-    core.db.create_tool_operation(operation_id, task["id"], "terminal")
+    core.db.create_tool_operation(operation_id, task["id"], "terminal", arguments)
     dispatched_result = agent_tools.dispatch_tool(
         "terminal", arguments, task_id=task["id"], conversation_id=conversation["id"],
         idempotency_key=operation_id,
@@ -416,6 +416,35 @@ def test_tool_running_recovers_completed_terminal_from_journal(tmp_path, monkeyp
     assert recovered_task["result"] == "Команда восстановлена из журнала."
     assert final_checkpoint["phase"] == "completed"
     assert "current_tool" not in final_checkpoint
+
+
+
+def test_journal_result_is_released_only_after_checkpoint_ack(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from agent import db
+
+    database_path = tmp_path / "journal_retention.sqlite3"
+    monkeypatch.setattr(db, "settings", SimpleNamespace(database_path=database_path))
+    db.init_db()
+    conversation = db.create_conversation("Journal retention")
+    task = db.create_task(conversation["id"], "Сохрани результат")
+    operation_id = "operation-retention-test"
+    arguments = {"command": "printf durable"}
+    result = {"exit_code": 0, "stdout": "durable"}
+
+    db.create_tool_operation(operation_id, task["id"], "terminal", arguments)
+    db.complete_tool_operation(operation_id, result)
+
+    before_ack = db.get_tool_operation(operation_id)
+    assert before_ack["status"] == "completed"
+    assert json.loads(before_ack["result_json"]) == result
+
+    assert db.acknowledge_tool_operation_checkpointed(operation_id, task["id"]) is True
+    after_ack = db.get_tool_operation(operation_id)
+    assert after_ack["status"] == "completed"
+    assert after_ack["result_json"] is None
+    assert after_ack["task_id"] == task["id"]
+    assert db.acknowledge_tool_operation_checkpointed(operation_id, task["id"]) is False
 
 
 def test_sqlite_maintenance_reclaims_free_pages_and_truncates_wal(tmp_path, monkeypatch):
