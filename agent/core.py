@@ -7121,12 +7121,16 @@ class Agent:
                     )
                     projected_after = num_ctx
                     compacted, summary, archived = messages, "", []
-                    for reduction_attempt in range(3):
+                    retained_tool_results = 4
+                    # Prefer retaining the newest 24 complete tool results verbatim.
+                    # If that does not fit, step down by four until the minimum of four.
+                    for retained_tool_results in (24, 20, 16, 12, 8, 4):
                         compacted, summary, archived = compact_messages(
                             messages,
                             goal=compaction_goal,
                             previous_summary="",
                             keep_recent=keep_recent,
+                            keep_recent_tool_results=retained_tool_results,
                             max_summary_chars=summary_char_budget,
                             prior_event_messages=prior_archive,
                             goal_event_id=task.get("initial_message_event_id"),
@@ -7136,13 +7140,12 @@ class Agent:
                         ) + int(model_predict or 0)
                         if projected_after <= target_tokens:
                             break
-                        ratio = target_tokens / max(1, projected_after)
-                        summary_char_budget = max(800, int(summary_char_budget * ratio * 0.85))
-                        keep_recent, recent_budget_tokens = calculate_recent_interaction_count(
-                            messages, num_ctx, compaction_threshold, selected_model,
-                            response_reserve_tokens=model_predict,
-                            recent_fraction=max(0.05, 0.25 * (0.5 ** (reduction_attempt + 1))),
-                        )
+                    state["last_condensation_attempt"] = {
+                        "requested_recent_tool_results": retained_tool_results,
+                        "target_tokens": target_tokens,
+                        "projected_tokens": projected_after,
+                        "fit": projected_after <= target_tokens,
+                    }
                     summary_model = str(state.get("context_summary_model") or selected_model)
                     summary_context_limit, _summary_predict = _model_context_budget(
                         summary_model, checkpoint,
