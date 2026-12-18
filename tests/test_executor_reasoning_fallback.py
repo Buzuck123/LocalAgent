@@ -4,7 +4,7 @@ from agent import core
 def test_executor_retries_length_limited_reasoning_only_response_without_thinking(monkeypatch):
     calls = []
 
-    def fake_chat(messages, tools=None, *, reasoning=True, model=None):
+    def fake_chat(messages, tools=None, *, reasoning=True, model=None, parent_request_id=None):
         calls.append({"reasoning": reasoning, "model": model, "messages": messages, "tools": tools})
         if reasoning:
             return {
