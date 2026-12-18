@@ -1,5 +1,6 @@
 import json
 import threading
+import pytest
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -341,6 +342,75 @@ def test_journal_running_operation_is_not_repeated(monkeypatch):
     assert any(u.get("status") == "interrupted" for u in updates)
 
 
+
+@pytest.mark.parametrize(
+    ("operation_change", "current_change", "checkpoint_change", "expected_error"),
+    [
+        ({"task_id": "another-task"}, {}, {}, "другой задаче"),
+        ({"tool_name": "read_file"}, {}, {}, "имя инструмента"),
+        ({}, {"arguments": {"command": "printf wrong"}}, {}, "pending call"),
+        ({"arguments_json": json.dumps({"command": "printf wrong"})}, {}, {}, "Аргументы операции"),
+        ({}, {}, {"next_tool_index": 1}, "next_tool_index"),
+    ],
+)
+def test_completed_journal_receipt_rejects_mismatched_binding(
+    operation_change, current_change, checkpoint_change, expected_error
+):
+    arguments = {"command": "printf test > result.txt"}
+    current_tool = {
+        "operation_id": "op-binding-test",
+        "index": 0,
+        "name": "terminal",
+        "arguments": arguments,
+    }
+    checkpoint = {
+        "next_tool_index": 0,
+        "pending_calls": [{"name": "terminal", "arguments": arguments}],
+    }
+    checkpoint.update(checkpoint_change)
+    current_tool.update(current_change)
+    operation = {
+        "operation_id": "op-binding-test",
+        "task_id": "task-expected",
+        "tool_name": "terminal",
+        "arguments_json": json.dumps(arguments),
+        "status": "completed",
+        "result_json": json.dumps({"exit_code": 0}),
+    }
+    operation.update(operation_change)
+
+    with pytest.raises(ValueError, match=expected_error):
+        core._validate_tool_operation_binding(
+            operation, current_tool, checkpoint, "task-expected"
+        )
+
+
+def test_completed_journal_receipt_accepts_exact_checkpoint_binding():
+    arguments = {"command": "printf test > result.txt"}
+    current_tool = {
+        "operation_id": "op-binding-valid",
+        "index": 0,
+        "name": "terminal",
+        "arguments": arguments,
+    }
+    checkpoint = {
+        "next_tool_index": 0,
+        "pending_calls": [{"name": "terminal", "arguments": arguments}],
+    }
+    operation = {
+        "operation_id": "op-binding-valid",
+        "task_id": "task-expected",
+        "tool_name": "terminal",
+        "arguments_json": json.dumps(arguments),
+        "status": "completed",
+        "result_json": json.dumps({"exit_code": 0}),
+    }
+
+    assert core._validate_tool_operation_binding(
+        operation, current_tool, checkpoint, "task-expected"
+    ) == (0, "terminal", arguments)
+
+
 def test_completed_journal_operation_resumes_without_dispatch(monkeypatch):
     expected_result = {
         "command": "printf test > result.txt",
@@ -418,6 +488,7 @@ def test_completed_journal_operation_resumes_without_dispatch(monkeypatch):
             "operation_id": operation_id,
             "task_id": task["id"],
             "tool_name": "terminal",
+            "arguments_json": json.dumps({"command": "printf test > result.txt"}),
             "status": "completed",
             "result_json": json.dumps(expected_result),
         },
