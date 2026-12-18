@@ -5904,6 +5904,9 @@ class Agent:
             if checkpoint.get("execution_mode", "planned") != "simple":
                 checkpoint.setdefault("planner_model", "bonsai2.5-27b")
                 checkpoint.setdefault("executor_model", "qwen3.5:9b")
+            saved_event_archive = checkpoint.get("event_archive", [])
+            if not isinstance(saved_event_archive, list):
+                raise ValueError("Повреждён event_archive: ожидался список")
             state = {
                 "version": 1,
                 "execution_mode": checkpoint.get("execution_mode", "planned"),
@@ -5934,7 +5937,7 @@ class Agent:
                 "reasoning": reasoning,
                 "activity": checkpoint.get("activity", "Подготовка выполнения"),
                 "context_summary": checkpoint.get("context_summary", ""),
-                "event_archive": checkpoint.get("event_archive", []) if isinstance(checkpoint.get("event_archive", []), list) else [],
+                "event_archive": saved_event_archive,
                 "context_compactions": int(checkpoint.get("context_compactions", 0) or 0),
                 "tool_failure_history": checkpoint.get("tool_failure_history", []),
                 "tool_result_archive": tool_result_archive,
