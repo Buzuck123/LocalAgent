@@ -1139,7 +1139,7 @@ def _guard_loaded_file_context(result: dict[str, Any], messages: list[dict[str, 
         if kind == "text" and visual_tokens and projected > target_limit - safety_margin:
             result["_model_attachments"] = []
             result["note"] = (str(result.get("note") or "").strip() +
-                              " Визуальные страницы/изображения не приложены, чтобы сохранить контекст в пределах 80%; извлечённый текст сохранён.").strip()
+                              " Visual pages/images were omitted to keep context within the 80% budget; extracted text was preserved.").strip()
             loaded_tokens -= visual_tokens
             projected = base_tokens + loaded_tokens + reserve
         # If metadata/estimation overhead still exceeds the target, shrink the text
@@ -1164,7 +1164,7 @@ def _guard_loaded_file_context(result: dict[str, Any], messages: list[dict[str, 
                     result["has_more"] = end_char < total_chars
                     result["next_start"] = end_char if end_char < total_chars else None
                     result["note"] = (str(result.get("note") or "").strip() +
-                                      " Фрагмент автоматически уменьшен по оставшемуся контексту; продолжи с next_start.").strip()
+                                      " The chunk was automatically shortened to fit the remaining context; continue from next_start.").strip()
                     loaded_tokens = estimate_tokens([{"role": "user", "content": result["extracted_text"]}], model=model)
                     projected = base_tokens + loaded_tokens + reserve
         # Keep file payloads below the same 80% target as ordinary Executor context.
@@ -1263,16 +1263,19 @@ def _factual_projection_anchors(line: str) -> set[str]:
     anchors: set[str] = set()
 
     # Tool identity and durable retrieval handles must never be paraphrased.
-    tool_match = re.search(r"(?:Вызов инструмента|Результат|Ошибка инструмента)\s*:?\s+([A-Za-z_][A-Za-z0-9_]*)", text)
+    tool_match = re.search(r"(?:Tool call|Tool result|Tool error)\\s+([A-Za-z_][A-Za-z0-9_]*)", text)
     if tool_match:
         anchors.add(tool_match.group(1))
     for pattern in (
-        r"\btr_[a-fA-F0-9]{8,}\b",
-        r"https?://[^\s\]}>\"']+",
-        r"(?<![A-Za-z0-9])/(?:[A-Za-z0-9_.@+-]+/)*[A-Za-z0-9_.@+-]+",
-        r"\b[A-Za-z0-9_.-]+/(?:[A-Za-z0-9_.@+-]+/)*[A-Za-z0-9_.@+-]+\b",
+        r"\\btr_[a-fA-F0-9]{8,}\\b",
+        r"https?://[^\\s\\]}>\\\"']+",
+        # Quoted/backtick paths may contain Unicode and spaces.
+        r"[\\x60\\\"']([^\\x60\\\"'\\r\\n]*?/[^\\x60\\\"'\\r\\n]*?\\.[\\w.-]+)[\\x60\\\"']",
+        # Absolute paths: retain Unicode directory/file names and spaces.
+        r"(?<![\\w])/(?:[^\\r\\n\\\"'<>|]*?/)?[^\\s/]+\\.[^\\s/.,;:!?)}\\]]+",
+        # Conventional unquoted relative paths (Unicode letters are supported).
+        r"(?<![\\w])(?:[\\w.@+-]+/)+[\\w.@+-]+\\.[\\w.-]+",
     ):
-        anchors.update(match.group(0).rstrip(".,;:") for match in re.finditer(pattern, text))
 
     # Preserve exact outcome/state fields, not merely a narrative claim that
     # an operation succeeded or failed.
@@ -1569,11 +1572,11 @@ def _terminal_diagnostic_tools(actions):
     elif "reset_bash_session" not in attempted:
         recovery = ("reset_bash_session", "Recreate the primary Bash session")
     elif "restart_container" not in attempted:
-        recovery = ("restart_sandbox_container", "Перезапустить sandbox-контейнер")
+        recovery = ("restart_sandbox_container", "Restart the sandbox container")
     if recovery:
         name, description = recovery
         tools.append({"type": "function", "function": {"name": name,
-            "description": description + ". Контроллер проверит результат действия.",
+            "description": description + ". The controller will verify the action's result.",
             "parameters": {"type": "object", "properties": {"reason": {"type": "string", "minLength": 1, "maxLength": 1000}},
                            "required": ["reason"], "additionalProperties": False}}})
     return tools
