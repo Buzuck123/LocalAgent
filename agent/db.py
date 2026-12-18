@@ -702,6 +702,20 @@ def acknowledge_tool_operation_checkpointed(operation_id: str, task_id: str) -> 
         ).fetchone()
         if operation is None or operation["status"] not in {"running", "completed"} or operation["result_json"] is None:
             return False
+        if operation["tool_name"] == "terminal" and operation["status"] == "completed":
+            try:
+                compact_terminal_result = json.loads(operation["result_json"])
+            except (TypeError, json.JSONDecodeError):
+                compact_terminal_result = None
+            if (
+                isinstance(compact_terminal_result, dict)
+                and compact_terminal_result.get("_terminal_operation_id")
+                and "_terminal_text" not in compact_terminal_result
+            ):
+                # Keep the small final-state summary for earlier input handoffs;
+                # the checkpoint carries their transcript, while this summary
+                # records when the underlying remote process actually finished.
+                return False
         task = con.execute(
             "SELECT checkpoint_json FROM tasks WHERE id = ?",
             (task_id,),
