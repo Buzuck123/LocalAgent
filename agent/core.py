@@ -1,6 +1,5 @@
 """Agent loop, task worker and Ollama API client."""
 import json
-import copy
 import logging
 import os
 import http.client
