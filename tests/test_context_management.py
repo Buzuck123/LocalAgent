@@ -552,3 +552,101 @@ def test_terminal_output_fit_respects_remaining_context_tokens():
     assert truncated is True
     assert "ERROR: final failure detail" in clipped
     assert core.estimate_tokens([{"role": "tool", "content": receipt}]) - 32 <= available
+
+
+
+def test_compaction_keeps_facts_beyond_old_160_event_limit_and_soft_char_budget():
+    from agent.context import compact_messages
+
+    messages = [{"role": "system", "content": "system"}, {"role": "user", "content": "goal"}]
+    for index in range(220):
+        messages.append({
+            "role": "tool",
+            "tool_name": "terminal",
+            "content": f"RESULT-FACT-{index:03d}",
+            "_event_id": f"event-{index:03d}",
+        })
+
+    compacted, summary, archived = compact_messages(
+        messages, goal="goal", keep_recent=0, max_summary_chars=256,
+    )
+
+    assert len(archived) == 220
+    assert "RESULT-FACT-000" in summary
+    assert "RESULT-FACT-159" in summary
+    assert "RESULT-FACT-160" in summary
+    assert "RESULT-FACT-219" in summary
+    assert len(summary) > 256  # the limit is soft; facts are not silently discarded
+    assert not any(m.get("role") == "tool" for m in compacted)
+
+
+def test_compaction_does_not_drop_early_facts_when_summary_exceeds_character_budget():
+    from agent.context import compact_messages
+
+    messages = [
+        {"role": "user", "content": "goal"},
+        {"role": "tool", "tool_name": "terminal", "content": "EARLY-CRITICAL-FACT-" + "A" * 800, "_event_id": "early"},
+        {"role": "tool", "tool_name": "terminal", "content": "LATEST-FACT-" + "B" * 800, "_event_id": "latest"},
+    ]
+    _, summary, archived = compact_messages(
+        messages, goal="goal", keep_recent=0, max_summary_chars=300,
+    )
+
+    assert len(archived) == 2
+    assert "EARLY-CRITICAL-FACT-" in summary
+    assert "LATEST-FACT-" in summary
+
+
+def test_llm_compaction_must_preserve_every_deterministic_fact_verbatim():
+    from agent.core import _llm_summary_preserves_factual_projection
+
+    facts = (
+        "[LOCAL_AGENT_CONTEXT_SUMMARY_V3]\n"
+        "header\n"
+        "Вызов инструмента: terminal command=pytest\n"
+        "Результат terminal: exit_code=0, stdout=ALL_TESTS_PASSED"
+    )
+    complete = "Состояние:\nВызов инструмента: terminal command=pytest\nРезультат terminal: exit_code=0, stdout=ALL_TESTS_PASSED"
+    incomplete = "Состояние: pytest завершился успешно."
+
+    assert _llm_summary_preserves_factual_projection(complete, facts) is True
+    assert _llm_summary_preserves_factual_projection(incomplete, facts) is False
+
+
+def test_llm_context_compaction_receives_full_factual_projection_without_50k_truncation(monkeypatch):
+    from agent import core
+
+    captured = {}
+    def fake_chat(messages, tools=None, reasoning=True, model=None, target_client=None):
+        captured["content"] = messages[-1]["content"]
+        return {"message": {"content": "summary"}}
+
+    monkeypatch.setattr(core, "_client_chat", fake_chat)
+    facts = "FACT-" + ("x" * 51000)
+    assert core._compact_context_summary_with_llm("goal", facts) == "Сжатое состояние работы (LLM-компактизация):\nsummary"
+    assert facts in captured["content"]
+
+
+def test_sequential_compactions_keep_old_archive_facts_available_to_projection():
+    from agent.context import append_event_archive, latest_archived_messages, compact_messages
+
+    archive = []
+    first_batch = [
+        {"role": "tool", "tool_name": "terminal", "content": "FIRST-COMPACTION-FACT", "_event_id": "first"}
+    ]
+    append_event_archive(archive, first_batch, scope_id="stage")
+    second_batch = [
+        {"role": "tool", "tool_name": "terminal", "content": "SECOND-COMPACTION-FACT", "_event_id": "second"}
+    ]
+    append_event_archive(archive, second_batch, scope_id="stage")
+
+    _, summary, archived = compact_messages(
+        [{"role": "user", "content": "goal"}],
+        goal="goal",
+        keep_recent=0,
+        prior_event_messages=latest_archived_messages(archive, scope_id="stage"),
+    )
+
+    assert len(archived) == 0
+    assert "FIRST-COMPACTION-FACT" in summary
+    assert "SECOND-COMPACTION-FACT" in summary
