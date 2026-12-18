@@ -1,5 +1,6 @@
 """Agent loop, task worker and Ollama API client."""
 import json
+import copy
 import logging
 import os
 import http.client
@@ -442,26 +443,36 @@ def select_execution_mode_with_llm(goal: str, attachments=None, reasoning: bool 
     return fallback
 
 
-def reconsider_execution_mode_after_errors(goal: str, failure_history: list[dict[str, Any]],
-                                             reasoning: bool = True) -> str:
-    """Ask the active model whether Plan would help; never escalate on a counter alone."""
+def reconsider_execution_mode_after_errors(
+    goal: str,
+    failure_history: list[dict[str, Any]],
+    reasoning: bool = True,
+    conversation_messages: list[dict[str, Any]] | None = None,
+) -> str:
+    """Reconsider Direct vs Plan in the active Direct dialogue when available."""
     prompt = (
         "The agent has been working in Direct mode and encountered repeated tool failures. "
+        "Reassess the strategy using the full conversation and the additional failure evidence below. "
         "Decide whether a multi-stage Plan would genuinely improve the approach. "
         "Do not choose Plan merely because errors occurred. Choose Direct if the task is still "
         "a bounded action or can be corrected locally. Return exactly JSON: "
-        '{"mode":"direct|plan","reason":"brief"}. '
-        "Original user request:\n" + str(goal or "")[:5000] +
-        "\nRecent failure evidence:\n" +
+        '{"mode":"direct|plan","reason":"brief"}.\\n'
+        "Recent failure evidence:\\n" +
         json.dumps(failure_history[-6:], ensure_ascii=False, default=str)[:7000]
     )
+    messages = conversation_messages if isinstance(conversation_messages, list) else [
+        {"role": "system", "content": "Reconsider the execution strategy based on the actual failures."},
+        {"role": "user", "content": "Original user request (source text):\\n" + str(goal or "")[:5000]},
+    ]
+    prompt_message = {"role": "user", "content": prompt}
+    messages.append(prompt_message)
     try:
-        response = _task_client().chat([
-            {"role": "system", "content": "Reconsider the execution strategy based on the actual failures."},
-            {"role": "user", "content": prompt},
-        ], tools=None, reasoning=reasoning)
+        response = _task_client().chat(messages, tools=None, reasoning=reasoning)
         message = response.get("message", {}) if isinstance(response, dict) else {}
-        verdict = _parse_json_object(message.get("content", "") if isinstance(message, dict) else "")
+        raw_content = message.get("content", "") if isinstance(message, dict) else ""
+        if isinstance(conversation_messages, list):
+            messages.append({"role": "assistant", "content": str(raw_content or "")})
+        verdict = _parse_json_object(raw_content)
         mode = verdict.get("mode") if isinstance(verdict, dict) else None
         if mode in {"direct", "plan"}:
             db.record_debug_trace(_CURRENT_MODEL_TASK_ID.get(), "execution_mode_selected", {
@@ -476,6 +487,8 @@ def reconsider_execution_mode_after_errors(goal: str, failure_history: list[dict
         })
         return "direct"
     except Exception as exc:
+        if isinstance(conversation_messages, list) and messages and messages[-1] is prompt_message:
+            messages.pop()
         logger.warning("Could not re-evaluate execution mode after errors (%s)", type(exc).__name__)
         db.record_debug_trace(_CURRENT_MODEL_TASK_ID.get(), "execution_mode_selected", {
             "mode": "direct", "source": "fallback_after_reconsideration",
@@ -4211,32 +4224,25 @@ def _review_step(
 
 
 def _create_plan_with_retries(user_message, max_attempts=3, reasoning=True, attachments=None, model="bonsai2.5-27b"):
-    """Ask for a valid plan; normalize stale dependencies in adaptive fallback plans."""
+    """Ask for a valid plan, keeping validation retries in one Planner dialogue."""
     normalize_dependencies = (
         "Create a NEW plan only for the remaining work" in user_message
     )
-    correction = None
+    planner_messages = [
+        {"role": "system", "content": PLAN_SYSTEM_PROMPT},
+        {"role": "user", "content": user_message, **({"attachments": attachments} if attachments else {})},
+    ]
     last_error = None
     for attempt in range(1, max_attempts + 1):
-        prompt = user_message
-        if correction:
-            prompt = (
-                "Original user request (source text; interpret and plan in English):\n"
-                f"{user_message}\n\n"
-                f"Previous plan validation failed: {correction}\n"
-                "Correct the plan and return the complete list of stages in the same simple plain-text format, without JSON or metadata. Write all generated plan text in English."
-            )
+        response = _client_chat(
+            planner_messages,
+            None,
+            reasoning=reasoning,
+            model=model,
+        )
+        content = response.get("message", {}).get("content", "")
+        planner_messages.append({"role": "assistant", "content": str(content or "")})
         try:
-            response = _client_chat(
-                [
-                    {"role": "system", "content": PLAN_SYSTEM_PROMPT},
-                    {"role": "user", "content": prompt, **({"attachments": attachments} if attachments else {})},
-                ],
-                None,
-                reasoning=reasoning,
-                model=model,
-            )
-            content = response.get("message", {}).get("content", "")
             plan_data = _parse_plan_json(content)
             steps = plan_data["steps"]
             if not isinstance(steps, list) or len(steps) < 2:
@@ -4259,7 +4265,16 @@ def _create_plan_with_retries(user_message, max_attempts=3, reasoning=True, atta
             return create_plan(user_message, steps)
         except (ValueError, TypeError, json.JSONDecodeError, KeyError) as exc:
             last_error = exc
-            correction = f"{type(exc).__name__}: {exc}"
+            if attempt < max_attempts:
+                planner_messages.append({
+                    "role": "user",
+                    "content": (
+                        f"The previous plan failed validation: {type(exc).__name__}: {exc}. "
+                        "Revise your previous answer. Preserve valid parts, fix the reported issue, "
+                        "and return the complete corrected plan in the required format. "
+                        "Do not repeat the original request."
+                    ),
+                })
     # A malformed planner response must not prevent an otherwise actionable task
     # from running. Fall back to one direct execution step; the main agent loop
     # still chooses tools and must verify actual results before completion.
@@ -6939,6 +6954,7 @@ class Agent:
                             task.get("user_message", ""),
                             recent_failures if isinstance(recent_failures, list) else [],
                             reasoning=reasoning,
+                            conversation_messages=messages,
                         )
                         if strategy == "plan":
                             try:
