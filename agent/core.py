@@ -5613,6 +5613,18 @@ class Agent:
                                     checkpoint, ensure_ascii=False
                                 ),
                             )
+                            # Recovery has now durably moved the checkpoint out
+                            # of tool_running and embedded the receipt in messages.
+                            try:
+                                db.acknowledge_tool_operation_checkpointed(
+                                    current_tool["operation_id"], task_id
+                                )
+                            except Exception as archive_exc:
+                                logger.warning(
+                                    "Could not release recovered journal payload %s (%s)",
+                                    current_tool["operation_id"],
+                                    type(archive_exc).__name__,
+                                )
                             recovered = True
                         except (TypeError, ValueError, KeyError, json.JSONDecodeError):
                             recovered = False
