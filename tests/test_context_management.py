@@ -1036,7 +1036,7 @@ def test_message_summary_uses_english_labels_and_preserves_original_source_text(
             "path": "/workspace/Проект/Исходные данные/отчёт.xlsx",
         }],
     })
-    joined_user = "\\n".join(user_rows)
+    joined_user = "\n".join(user_rows)
     assert "User message" in joined_user
     assert original_text in joined_user
     assert "/workspace/Проект/Исходные данные/отчёт.xlsx" in joined_user
@@ -1048,7 +1048,7 @@ def test_message_summary_uses_english_labels_and_preserves_original_source_text(
         "tool_name": "terminal",
         "content": json.dumps({"result": {"stdout": "Сборка завершена", "path": "/workspace/Проект/Исходные данные/отчёт.xlsx"}}, ensure_ascii=False),
     })
-    joined_tool = "\\n".join(tool_rows)
+    joined_tool = "\n".join(tool_rows)
     assert "Tool result terminal" in joined_tool
     assert "Сборка завершена" in joined_tool
     assert "/workspace/Проект/Исходные данные/отчёт.xlsx" in joined_tool
@@ -1058,7 +1058,7 @@ def test_factual_projection_preserves_unicode_paths_with_spaces():
     from agent.core import _factual_projection_anchors, _llm_summary_preserves_factual_projection
 
     path = "/workspace/Проект/Исходные данные/отчёт 2026.xlsx"
-    source = "[LOCAL_AGENT_CONTEXT_SUMMARY_V3]\\nFacts follow.\\nФайл сохранён: " + path
+    source = "[LOCAL_AGENT_CONTEXT_SUMMARY_V3]\nFacts follow.\nФайл сохранён: " + path
     anchors = _factual_projection_anchors("Файл сохранён: " + path)
     assert path in anchors
     assert _llm_summary_preserves_factual_projection("The file was saved at " + path, source)
