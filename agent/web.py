@@ -299,8 +299,8 @@ def _operation_status(operation, checkpoint=None):
     if result.get("error") or result.get("ok") is False:
         return "failed", str(result.get("error") or "Инструмент вернул ошибку")[:500]
     if str(operation.get("tool_name") or "") == "terminal":
-        # Journal status describes this tool invocation, not the shell process's
-        # exit status. Non-zero exit codes are ordinary terminal output for the LLM.
+        # Journal status tracks the remote operation lifecycle, not success.
+        # Non-zero exit codes are ordinary terminal output for the LLM.
         state = str(result.get("state") or "unknown")
         detail = {
             "running": "Терминальная команда продолжает выполняться",
