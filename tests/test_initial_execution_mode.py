@@ -61,3 +61,48 @@ def test_auto_initial_mode_keeps_deterministic_fallback_for_injected_clients(mon
 def test_invalid_initial_mode_is_rejected(invalid_mode):
     with pytest.raises(ValueError, match="initial_mode"):
         core._resolve_initial_execution_mode(invalid_mode, "task")
+
+
+
+def test_submit_persists_initial_mode_in_new_task_checkpoint(monkeypatch):
+    from types import SimpleNamespace
+
+    task = {"id": "task-initial-mode"}
+    updates = []
+
+    class FakeClient:
+        def models(self):
+            return {"selected_model": "test-model", "models": [{"name": "test-model"}]}
+
+        def model_profile(self, model):
+            return {"num_ctx": 4096, "runtime_context_limit": 4096}
+
+    class FakeThread:
+        def __init__(self, target, args, daemon):
+            self.target = target
+            self.args = args
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(core.db, "get_conversation", lambda cid: {"id": cid})
+    monkeypatch.setattr(core.db, "list_tasks", lambda cid: [])
+    monkeypatch.setattr(core.db, "create_task", lambda *args, **kwargs: task)
+    monkeypatch.setattr(core.db, "get_app_setting", lambda key, default=None: default)
+    monkeypatch.setattr(core.db, "update_task", lambda task_id, **fields: updates.append(fields))
+    monkeypatch.setattr(core, "client", FakeClient())
+    monkeypatch.setattr(core, "active_llm_provider", "ollama")
+    monkeypatch.setattr(
+        core, "settings",
+        SimpleNamespace(model="test-model", llama_cpp_context=4096, ollama_context_fallback=4096),
+    )
+    monkeypatch.setattr(core.threading, "Thread", FakeThread)
+
+    submitted = core.Agent().submit(
+        "conversation-1", "Do the task", initial_mode="planned"
+    )
+
+    assert submitted is task
+    checkpoint = json.loads(updates[-1]["checkpoint_json"])
+    assert checkpoint["initial_execution_mode"] == "planned"
+    assert "execution_mode" not in checkpoint
