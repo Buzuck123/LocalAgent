@@ -778,7 +778,7 @@ def test_large_factual_projection_is_compacted_in_bounded_chunks(monkeypatch):
         ids = re.findall(r"tr_[a-f0-9]{16}", prompt)
         codes = re.findall(r'"exit_code":\s*(-?\d+)', prompt)
         compacted = [
-            f"terminal result {result_id} exit_code: {code}"
+            f"terminal result {result_id} exit_code: {code} state: exited"
             for result_id, code in zip(ids, codes)
         ]
         return {"message": {"content": "\n".join(compacted)}}
