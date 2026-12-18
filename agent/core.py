@@ -3803,7 +3803,7 @@ def _finalize_pending_terminal_tool_operations(
     final_result: dict[str, Any],
     current_operation_id: str | None = None,
 ) -> list[str]:
-    """Complete journal entries linked to a SWE-ReX operation after its process exits.
+    """Complete journal entries linked to a SWE-ReX operation after it reaches a terminal state.
 
     A terminal tool call may return at a waiting-input checkpoint while the
     underlying PTY operation remains active. Those journal rows stay running
