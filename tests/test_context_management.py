@@ -650,3 +650,79 @@ def test_sequential_compactions_keep_old_archive_facts_available_to_projection()
     assert len(archived) == 0
     assert "FIRST-COMPACTION-FACT" in summary
     assert "SECOND-COMPACTION-FACT" in summary
+
+
+
+def test_model_context_budget_uses_pinned_profile_for_primary_model(monkeypatch):
+    from agent import core
+
+    monkeypatch.setattr(core.settings, "ollama_context_fallback", 4096, raising=False)
+    monkeypatch.setattr(
+        core, "_task_client",
+        lambda: (_ for _ in ()).throw(AssertionError("pinned profile should not query provider")),
+    )
+    assert core._model_context_budget(
+        "primary-model",
+        {
+            "provider": "ollama",
+            "model": "primary-model",
+            "model_num_ctx": 32768,
+            "model_num_predict": 4096,
+        },
+    ) == (32768, 4096)
+
+
+def test_model_context_budget_resolves_distinct_executor_model(monkeypatch):
+    from agent import core
+
+    class FakeClient:
+        def model_profile(self, model):
+            assert model == "executor-model"
+            return {
+                "num_ctx": 65536,
+                "runtime_context_limit": 49152,
+                "num_predict": 3072,
+            }
+
+    monkeypatch.setattr(core, "_task_client", lambda: FakeClient())
+    assert core._model_context_budget(
+        "executor-model",
+        {
+            "provider": "ollama",
+            "model": "primary-model",
+            "model_num_ctx": 32768,
+            "model_num_predict": 4096,
+        },
+    ) == (49152, 3072)
+
+
+def test_model_context_budget_uses_llama_cpp_runtime_setting(monkeypatch):
+    from agent import core
+
+    monkeypatch.setattr(core.settings, "llama_cpp_context", 65536, raising=False)
+    assert core._model_context_budget(
+        "executor-model",
+        {"provider": "llama_cpp", "model": "primary-model", "model_num_ctx": 32768},
+    ) == (65536, 2048)
+
+
+def test_context_builder_fails_after_all_budget_reduction_attempts():
+    import pytest
+    from agent.context_builder import MAX_REDUCTION_ATTEMPTS, build_context_package
+
+    calls = []
+
+    def llm(messages, tools=None):
+        calls.append(messages[-1]["content"])
+        return {"message": {"content": "too large " * 2000}}
+
+    with pytest.raises(ValueError, match="exceeded its 128-token budget"):
+        build_context_package(
+            llm,
+            "project knowledge",
+            {"description": "stage", "task_prompt": "inspect"},
+            token_budget=128,
+        )
+
+    assert len(calls) == MAX_REDUCTION_ATTEMPTS
+    assert all("Rewrite it shorter" in call for call in calls[1:])
