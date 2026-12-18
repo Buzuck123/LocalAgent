@@ -228,6 +228,6 @@ def test_video_duration_error_reports_actual_duration_and_segment_limit(tmp_path
         attachments.extract_video_frames(video)
     message = str(exc.value)
     assert "75.50" in message
-    assert "60 с" in message
-    assert "не более 60 кадров" in message
-    assert "Раздели более длинное видео" in message
+    assert "60 s" in message
+    assert "no more than 60 frames" in message
+    assert "Split longer videos" in message
