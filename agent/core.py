@@ -6844,9 +6844,29 @@ class Agent:
                     state["context_compactions"] = int(state.get("context_compactions", 0)) + 1
                     state["context_stats_after_compaction"] = context_growth_forecast(
                         [*messages, tool_budget_message], num_ctx,
-                        expected_output_tokens=checkpoint.get("model_num_predict"),
+                        expected_output_tokens=model_predict,
                         model=selected_model,
                     )
+                    post_compaction_stats = state["context_stats_after_compaction"]
+                    if float(post_compaction_stats.get("projected_ratio", 1.0)) > 0.80:
+                        report = (
+                            "Задача приостановлена: после компактизации рабочий контекст всё ещё превышает "
+                            "безопасный бюджет 80%. Следующий запрос к модели не отправлен, чтобы избежать "
+                            "переполнения окна и потери результатов. Сводка и защищённые сообщения сохранены. "
+                            "Нужно сократить объём входных данных или разделить задачу."
+                            f" Текущая оценка: {post_compaction_stats.get('projected_ratio', 0):.1%}."
+                        )
+                        state.update({
+                            "messages": messages,
+                            "phase": "paused",
+                            "pause_reason": "context_budget_exceeded",
+                            "blocked_reason": report,
+                            "activity": "Ожидает сокращения слишком большого рабочего контекста",
+                        })
+                        save_checkpoint(state)
+                        db.update_task(task_id, status="paused", result=report, error=None)
+                        db.add_message(cid, "system", report)
+                        return
                     state["messages"] = messages
                     state["phase"] = "thinking"
                     state["activity"] = "Сокращает рабочий контекст, сохраняя состояние задачи"
