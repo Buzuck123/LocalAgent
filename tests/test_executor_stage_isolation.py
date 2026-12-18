@@ -26,7 +26,7 @@ def test_next_stage_does_not_inherit_previous_stage_tool_receipts():
         "tool_calls": [{
             "id": "call_previous",
             "type": "function",
-            "function": {"name": "read_file", "arguments": "{}"},
+            "function": {"name": "terminal", "arguments": "{}"},
         }],
     }
     previous_stage_tool = {
@@ -51,25 +51,25 @@ def test_next_stage_does_not_inherit_previous_stage_tool_receipts():
 
 
 def test_unscoped_checkpoint_transcript_is_not_imported_into_new_stage():
-    legacy_tool_output = "LEGACY-CHECKPOINT-RECEIPT-SENTINEL"
-    legacy_messages = [
+    unscoped_tool_output = "LEGACY-CHECKPOINT-RECEIPT-SENTINEL"
+    unscoped_messages = [
         {"role": "system", "content": "Base system prompt"},
         {"role": "user", "content": "Old stage"},
         {
             "role": "assistant",
             "content": "",
             "tool_calls": [{
-                "id": "legacy_call",
+                "id": "unscoped_call",
                 "type": "function",
                 "function": {"name": "terminal", "arguments": "{}"},
             }],
         },
-        {"role": "tool", "tool_call_id": "legacy_call", "content": legacy_tool_output},
+        {"role": "tool", "tool_call_id": "unscoped_call", "content": unscoped_tool_output},
     ]
     # A transcript without a current-stage binding is untrusted history.
-    result = _build_executor_stage_messages(legacy_messages, _stage(), str(uuid.uuid4()))
+    result = _build_executor_stage_messages(unscoped_messages, _stage(), str(uuid.uuid4()))
 
-    assert legacy_tool_output not in _serialize(result)
+    assert unscoped_tool_output not in _serialize(result)
     assert "Old stage" not in _serialize(result)
     assert len(result) == 2
 
