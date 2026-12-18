@@ -1268,7 +1268,7 @@ def _factual_projection_anchors(line: str) -> set[str]:
         anchors.add(tool_match.group(1))
     # Quoted/backtick paths may contain Unicode and spaces; retain only the path,
     # not its surrounding quotation marks.
-    quoted_path_pattern = r"[\x60\"']([^\x60\"'\r\n]*?/[\x60\"'\r\n]*?\.[\w.-]+)[\x60\"']"
+    quoted_path_pattern = r"[\x60\"']([^\x60\"'\r\n]*?/[^\x60\"'\r\n]*?\.[\w.-]+)[\x60\"']"
     anchors.update(match.group(1).rstrip(".,;:") for match in re.finditer(quoted_path_pattern, text))
     for pattern in (
         r"\btr_[a-fA-F0-9]{8,}\b",
