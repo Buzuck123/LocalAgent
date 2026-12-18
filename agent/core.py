@@ -6644,6 +6644,20 @@ class Agent:
                         })
                         state.pop("current_tool", None)
                         save_checkpoint(state)
+                        # The checkpoint now contains the complete receipt and
+                        # archive references. Only now may SQLite release its
+                        # duplicate result payload; on checkpoint failure this
+                        # line is never reached and crash recovery keeps its copy.
+                        if operation_id is not None:
+                            try:
+                                db.acknowledge_tool_operation_checkpointed(
+                                    operation_id, task_id
+                                )
+                            except Exception as archive_exc:
+                                logger.warning(
+                                    "Could not release checkpointed tool journal payload %s (%s)",
+                                    operation_id, type(archive_exc).__name__,
+                                )
                         try:
                             activity_payload = json.loads(content)
                             action_succeeded = isinstance(activity_payload, dict) and activity_payload.get("ok") is True
