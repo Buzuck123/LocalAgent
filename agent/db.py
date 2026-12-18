@@ -660,6 +660,29 @@ def complete_tool_operation(
         raise RuntimeError("Не удалось прочитать завершённую операцию")
     return operation
 
+def save_tool_operation_progress(
+    operation_id: str,
+    result: dict[str, Any],
+) -> dict:
+    """Persist an interim terminal receipt without marking the remote command complete."""
+    if not isinstance(result, dict):
+        raise TypeError("result должен быть словарём")
+    result_json = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+    with _lock, connect() as con:
+        cur = con.execute(
+            """UPDATE tool_operations
+               SET result_json = ?, updated_at = ?
+               WHERE operation_id = ? AND status = 'running'""",
+            (result_json, now(), operation_id),
+        )
+        if cur.rowcount != 1:
+            raise ValueError(f"Операция {operation_id!r} не найдена или уже завершена")
+    operation = get_tool_operation(operation_id)
+    if operation is None:
+        raise RuntimeError("Не удалось прочитать промежуточный результат операции")
+    return operation
+
+
 def acknowledge_tool_operation_checkpointed(operation_id: str, task_id: str) -> bool:
     """Release a journal duplicate only when the task checkpoint contains its receipt.
 
@@ -677,7 +700,7 @@ def acknowledge_tool_operation_checkpointed(operation_id: str, task_id: str) -> 
                WHERE operation_id = ? AND task_id = ?""",
             (operation_id, task_id),
         ).fetchone()
-        if operation is None or operation["status"] != "completed" or operation["result_json"] is None:
+        if operation is None or operation["status"] not in {"running", "completed"} or operation["result_json"] is None:
             return False
         task = con.execute(
             "SELECT checkpoint_json FROM tasks WHERE id = ?",
