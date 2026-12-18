@@ -1617,17 +1617,17 @@ def _terminal_command_impact_note(command):
     text = str(command or "").strip()
     lower = text.lower()
     if re.search(r"\b(pip|pip3|uv|poetry|conda|npm|pnpm|yarn|apt|apt-get|dpkg|cargo|go install)\b", lower):
-        impact = "Проверь установленные/обновлённые пакеты и зависимости: установка могла завершиться частично."
+        impact = "Check installed or updated packages and dependencies; installation may have completed only partially."
     elif re.search(r"(>|>>|\b(rm|mv|cp|install|touch|mkdir|rmdir|tee|sed -i|truncate)\b)", lower):
-        impact = "Проверь созданные, изменённые и удалённые файлы: файловые операции могли выполниться частично."
+        impact = "Check created, modified, and deleted files; file operations may have completed only partially."
     elif re.search(r"\b(git|commit|checkout|merge|rebase|reset)\b", lower):
-        impact = "Проверь состояние Git, рабочее дерево и незакоммиченные изменения."
+        impact = "Check Git state, the working tree, and uncommitted changes."
     elif re.search(r"\b(sqlite|migrate|migration|alembic|schema|create table|alter table|drop table)\b", lower):
-        impact = "Проверь состояние базы данных и миграций: транзакция или изменение схемы могли завершиться частично."
+        impact = "Check database and migration state; a transaction or schema change may have completed only partially."
     elif re.search(r"\b(docker|podman|systemctl|service|kill|pkill|chmod|chown)\b", lower):
-        impact = "Проверь состояние процессов, сервисов и прав доступа: системные изменения могли выполниться частично."
+        impact = "Check process, service, and permission state; system changes may have completed only partially."
     else:
-        impact = "Проверь побочные эффекты команды и состояние рабочего каталога/окружения: выполнение могло остановиться после частичных изменений."
+        impact = "Check the command's side effects and the working directory/environment; execution may have stopped after partial changes."
     return f"Последняя команда: {text[:700] or '(не сохранена)'}. {impact}"
 
 
@@ -1703,7 +1703,7 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
     if snapshot.get("new_output_since_cursor"):
         return (
             "continue_waiting",
-            "В основной Bash-сессии появился новый вывод; продолжаем обычное ожидание без диагностики.",
+            "New output appeared in the primary Bash session; continue waiting normally without further diagnosis.",
             diagnostic_id if resuming_diagnostic else None,
             messages if resuming_diagnostic else [],
             actions if resuming_diagnostic else [],
@@ -1712,7 +1712,7 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
     if recovery_needs_next_stage and next_recovery_stage is None:
         return (
             "recovery_exhausted",
-            "Все ступени восстановления исчерпаны; основная Bash-сессия не отвечает.",
+            "All recovery stages are exhausted; the primary Bash session is unresponsive.",
             diagnostic_id, messages, actions, last_recovery_result,
         )
     if observed_state in {"completed", "interrupted", "timed_out", "failed", "waiting_input"}:
@@ -1720,7 +1720,7 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
             # The command resolved itself or is explicitly waiting for input.
             return (
                 "continue_waiting",
-                "Исходная операция завершилась или ожидает ввода; возвращаем её обычный результат агенту.",
+                "The original operation completed or is waiting for input; return its normal result to the primary agent.",
                 diagnostic_id if resuming_diagnostic else None,
                 messages if resuming_diagnostic else [],
                 actions if resuming_diagnostic else [],
@@ -1729,7 +1729,7 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
         if next_recovery_stage is None:
             return (
                 "recovery_exhausted",
-                "Все ступени восстановления исчерпаны; основная Bash-сессия не прошла проверку.",
+                "All recovery stages are exhausted; the primary Bash session did not pass verification.",
                 diagnostic_id, messages, actions, last_recovery_result,
             )
     report, _ = build_diagnostic_context(snapshot)
@@ -1771,7 +1771,7 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
         + json.dumps(model_report, ensure_ascii=False, default=str)[:18000]})
     db.update_terminal_diagnostic(diagnostic_id, messages=messages, actions=actions)
 
-    action, reason, recovery = "continue_waiting", "Недостаточно оснований для вмешательства.", None
+    action, reason, recovery = "continue_waiting", "There is insufficient evidence to intervene.", None
     try:
         for _ in range(7):
             try:
@@ -1787,7 +1787,7 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
             if not isinstance(message, dict) or (not message.get("content") and not message.get("tool_calls")):
                 db.update_terminal_diagnostic(diagnostic_id, status="paused", messages=messages, actions=actions)
                 raise TerminalDiagnosticLLMUnavailable(
-                    "Диагностическая LLM вернула пустой или некорректный ответ.",
+                    "The diagnostic LLM returned an empty or invalid response.",
                     terminal_result=terminal_result, diagnostic_id=diagnostic_id,
                     messages=messages, actions=actions,
                 )
@@ -1816,7 +1816,7 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
                     except json.JSONDecodeError:
                         raw = {}
                 args = raw if isinstance(raw, dict) else {}
-                why = str(args.get("reason") or "Диагностическое действие")[:1000]
+                why = str(args.get("reason") or "Diagnostic action")[:1000]
 
                 if tool_name == "get_additional_terminal_diagnostics":
                     time.sleep(max(0.25, float(getattr(settings, "terminal_poll_interval_seconds", 2))))
@@ -1830,7 +1830,7 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
                         tool_result = {
                             "ok": True,
                             "new_terminal_output": snapshot.get("new_output_since_cursor"),
-                            "message": "Команда снова выдаёт результат; диагностика остановлена, продолжается обычное ожидание.",
+                            "message": "The command is producing output again; diagnosis stopped and normal waiting continues.",
                         }
                         messages.append({
                             "role": "tool", "tool_name": tool_name,
@@ -1841,7 +1841,7 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
                         )
                         return (
                             "continue_waiting",
-                            "В основной Bash-сессии появился новый вывод; продолжаем обычное ожидание без диагностики.",
+                            "New output appeared in the primary Bash session; continue waiting normally without further diagnosis.",
                             diagnostic_id, messages, actions, None,
                         )
                     attempted_stages = {
@@ -1877,7 +1877,7 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
                         )
                         return (
                             "recovery_exhausted",
-                            "Все ступени восстановления исчерпаны; основная Bash-сессия не отвечает.",
+                            "All recovery stages are exhausted; the primary Bash session is unresponsive.",
                             diagnostic_id, messages, actions, last_result,
                         )
                     if additional_state in {"completed", "interrupted", "timed_out", "failed", "waiting_input"}:
@@ -1893,7 +1893,7 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
                             )
                             return (
                                 "continue_waiting",
-                                "Исходная операция завершилась или перешла в ожидание ввода во время диагностики.",
+                                "The original operation completed or began waiting for input during diagnosis.",
                                 diagnostic_id, messages, actions, None,
                             )
                         if next_stage is None:
@@ -1908,7 +1908,7 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
                             )
                             return (
                                 "recovery_exhausted",
-                                "Все ступени восстановления исчерпаны; основная Bash-сессия не отвечает.",
+                                "All recovery stages are exhausted; the primary Bash session is unresponsive.",
                                 diagnostic_id, messages, actions, last_result,
                             )
                     tool_result = {"ok": True, "diagnostics": additional_report,
@@ -1934,7 +1934,7 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
                     "interrupt_terminal_operation", "reset_bash_session",
                     "restart_sandbox_container",
                 } and tool_name in available_tool_names:
-                    reason = str(args.get("reason") or "Диагностическое восстановление")[:1000]
+                    reason = str(args.get("reason") or "Diagnostic recovery")[:1000]
                     recovery_attempted = True
                     action_map = {
                         "interrupt_terminal_operation": "interrupt_operation",
@@ -2010,7 +2010,7 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
                     tool_result = {"action": action, "recovery": recovery}
                     actions.append({"action": action_map[tool_name], "reason": reason, "result": recovery})
                 else:
-                    tool_result = {"ok": False, "error": "Недоступный диагностический инструмент."}
+                    tool_result = {"ok": False, "error": "Unavailable diagnostic tool."}
 
                 messages.append({"role": "tool", "tool_name": tool_name,
                                  "content": json.dumps(tool_result, ensure_ascii=False, default=str)[:10000]})
@@ -2023,13 +2023,13 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
         raise
     except Exception as exc:
         action, reason = "continue_waiting", (
-            f"Диагностика завершилась ошибкой {type(exc).__name__}; продолжаем наблюдение без вмешательства."
+            f"Diagnosis failed with {type(exc).__name__}; continue observation without intervention."
         )
         messages.append({"role": "assistant", "content": json.dumps({"action": action, "reason": reason}, ensure_ascii=False)})
 
     if action == "continue_waiting" and recovery_needs_next_stage:
         action = "recovery_failed"
-        reason = "Предыдущий этап не восстановил основную Bash-сессию; продолжится следующий этап восстановления."
+        reason = "The previous stage did not restore the primary Bash session; proceed to the next recovery stage."
     if not actions or actions[-1].get("action") != action or "result" not in actions[-1]:
         actions.append({"action": action, "reason": reason, "snapshot": report})
     db.update_terminal_diagnostic(diagnostic_id, messages=messages, actions=actions)
