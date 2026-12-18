@@ -208,7 +208,7 @@ def test_ollama_message_boundary_filters_unknown_tool_calls_and_old_publish_argu
     )
 
 
-def test_legacy_result_archive_is_sanitized_without_losing_raw_receipt():
+def test_result_archive_is_sanitized_without_losing_raw_receipt():
     import json
     from agent.core import _sanitize_tool_result_archive_for_model
 
