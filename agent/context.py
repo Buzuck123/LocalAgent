@@ -310,7 +310,7 @@ def _short(value: Any, limit: int = 500) -> str:
         value = json.dumps(value, ensure_ascii=False, default=str)
     value = " ".join(value.split())
     if len(value) > limit:
-        return value[: limit - 30] + " …[сокращено]… " + value[-15:]
+        return value[: limit - 30] + " …[truncated]… " + value[-15:]
     return value
 
 
@@ -320,7 +320,7 @@ def _message_summary(message: dict[str, Any]) -> list[str]:
         return []
     if role == "user":
         is_tool_media = str(message.get("_event_id") or "").startswith("tool-operation:")
-        label = "Медиа-результат инструмента" if is_tool_media else "Сообщение пользователя (сохранено как факт диалога)"
+        label = "Tool media result" if is_tool_media else "User message (preserved as conversation evidence)"
         rows = [label + ": " + _short(message.get("content", ""), 1600 if not is_tool_media else 500)]
         attachments = message.get("attachments", [])
         if isinstance(attachments, list) and attachments:
@@ -330,13 +330,13 @@ def _message_summary(message: dict[str, Any]) -> list[str]:
                     continue
                 refs.append({key: item.get(key) for key in ("name", "kind", "path", "source") if item.get(key) is not None})
             if refs:
-                rows.append(("Вложения результата инструмента: " if is_tool_media else "Вложения пользовательского сообщения: ") + _short(refs, 600))
+                rows.append(("Tool result attachments: " if is_tool_media else "User message attachments: ") + _short(refs, 600))
         return rows
     if role == "assistant" and message.get("tool_calls"):
         rows = []
         for call in message.get("tool_calls", [])[:4]:
             fn = call.get("function", {}) if isinstance(call, dict) else {}
-            rows.append("Вызов инструмента: " + _short({
+            rows.append("Tool call: " + _short({
                 "name": fn.get("name"), "arguments": fn.get("arguments")
             }, 350))
         return rows
@@ -352,7 +352,7 @@ def _message_summary(message: dict[str, Any]) -> list[str]:
             }
             if private_facts:
                 internal_rows.append(
-                    f"Служебное состояние terminal (не часть экранного вывода): {_short(private_facts, 500)}"
+                    f"Terminal metadata (not part of displayed output): {_short(private_facts, 500)}"
                 )
         raw = str(message.get("content", ""))
         try:
@@ -364,7 +364,7 @@ def _message_summary(message: dict[str, Any]) -> list[str]:
             ref = f" [result_id={result_id}]" if result_id else ""
             error = parsed.get("error")
             if error:
-                return internal_rows + [f"Ошибка инструмента {message.get('tool_name', '?')}{ref}: {_short(error, 400)}"]
+                return internal_rows + [f"Tool error {message.get('tool_name', '?')}{ref}: {_short(error, 400)}"]
             result = parsed.get("result", parsed)
             if isinstance(result, dict):
                 useful = {k: result[k] for k in (
@@ -377,9 +377,9 @@ def _message_summary(message: dict[str, Any]) -> list[str]:
                 ) if k in result}
                 if not useful:
                     useful = result
-                return internal_rows + [f"Результат {message.get('tool_name', '?')}{ref}: {_short(useful, 500)}"]
-            return internal_rows + [f"Результат {message.get('tool_name', '?')}{ref}: {_short(parsed, 400)}"]
-        return internal_rows + [f"Результат {message.get('tool_name', '?')}: {_short(parsed, 400)}"]
+                return internal_rows + [f"Tool result {message.get('tool_name', '?')}{ref}: {_short(useful, 500)}"]
+            return internal_rows + [f"Tool result {message.get('tool_name', '?')}{ref}: {_short(parsed, 400)}"]
+        return internal_rows + [f"Tool result {message.get('tool_name', '?')}: {_short(parsed, 400)}"]
     # Free-form assistant prose is deliberately not promoted into durable facts or
     # instructions. The current plan and controller state are re-injected separately;
     # tool calls/results and user messages are the reliable execution record.
@@ -393,7 +393,7 @@ def compact_tool_output(text: str, max_chars: int, mode: str = "unknown") -> str
     if len(value) <= limit:
         return value
     if limit < 300:
-        return value[:limit] + "\n[вывод сокращён; полный результат доступен через get_tool_result]"
+        return value[:limit] + "\n[output truncated; the full result is available through get_tool_result]"
     lines = value.splitlines()
     patterns = r"(?i)(error|fatal|failed|failure|exception|traceback|warning|ошибк|сбой|не удалось|предупрежден|успешно|success|installed|already satisfied|built target|build complete|passed|skipped|collected|tests? ran|итог|завершен|exit code|https?://|title|url|snippet|search result)"
     important, seen = [], set()
@@ -403,7 +403,7 @@ def compact_tool_output(text: str, max_chars: int, mode: str = "unknown") -> str
             if key and key not in seen:
                 important.append((index, key))
                 seen.add(key)
-    marker = "\n...[средняя часть вывода сокращена; полный результат доступен через get_tool_result]...\n"
+    marker = "\n...[middle section omitted; the full result is available through get_tool_result]...\n"
     head_budget = max(100, int(limit * (0.25 if mode == "install" else 0.30)))
     tail_budget = max(100, int(limit * 0.20))
     head, tail = value[:head_budget], value[-tail_budget:]
@@ -416,7 +416,7 @@ def compact_tool_output(text: str, max_chars: int, mode: str = "unknown") -> str
         remaining -= len(line) + 1
     middle = "\n".join(selected)
     result = head.rstrip() + marker + (middle + "\n" if middle else "") + tail.lstrip()
-    return result if len(result) <= limit else result[:limit - 80].rstrip() + "\n...[обрезано]..."
+    return result if len(result) <= limit else result[:limit - 80].rstrip() + "\n...[truncated]..."
 
 
 def _is_protected_user_message(message: dict[str, Any]) -> bool:
@@ -540,7 +540,7 @@ def compact_messages(
             seen_lines.add(line)
     summary_parts = [
         "[LOCAL_AGENT_CONTEXT_SUMMARY_V3]",
-        "Исходный запрос и все пользовательские сообщения текущей задачи сохранены отдельно и полностью. Ниже — полная детерминированная фактическая проекция архивированных взаимодействий. Факты не удаляются ради ограничения размера; при необходимости дальнейшее сокращение должно пройти проверку покрытия:",
+        "The original request and all user messages for this task are stored separately and in full. The following is the complete deterministic factual projection of archived interactions. Facts must not be dropped to meet a size target; any further compaction must pass factual-coverage validation:",
         *deduped,
     ]
     # max_summary_chars is intentionally a soft target. A hard character cap
