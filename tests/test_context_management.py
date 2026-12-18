@@ -1010,3 +1010,12 @@ def test_internal_llm_prompts_enforce_english_language_policy():
     assert "final stage report must be in English" in core.SYSTEM_PROMPT
     assert "package in English" in context_builder.SYSTEM_PROMPT
     assert "diagnostic reasoning and free-text responses must be in English" in core.TERMINAL_DIAGNOSTIC_SYSTEM_PROMPT
+
+def test_factual_projection_allows_translation_of_russian_narrative_but_keeps_machine_facts():
+    from agent.core import _factual_projection_anchors, _llm_summary_preserves_factual_projection
+
+    source_line = "Проверка завершилась успешно; создан файл app.py."
+    assert "app.py" in _factual_projection_anchors(source_line)
+    source = "[LOCAL_AGENT_CONTEXT_SUMMARY_V3]\nFacts follow.\n" + source_line
+    candidate = "Verification succeeded; file app.py was created."
+    assert _llm_summary_preserves_factual_projection(candidate, source)
