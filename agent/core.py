@@ -6792,9 +6792,16 @@ class Agent:
                             recent_fraction=max(0.05, 0.25 * (0.5 ** (reduction_attempt + 1))),
                         )
                     summary_model = str(state.get("context_summary_model") or selected_model)
+                    summary_context_limit, _summary_predict = _model_context_budget(
+                        summary_model, checkpoint,
+                    )
+                    summary_input_budget = max(512, int(summary_context_limit * 0.65))
                     llm_summary = _compact_context_summary_with_llm(
                         task["user_message"] if state.get("execution_mode") == "simple" else str((current_step(plan) or {}).get("task_prompt") or (current_step(plan) or {}).get("description") or "Текущий этап"),
-                        summary, reasoning=reasoning, model=summary_model,
+                        summary,
+                        reasoning=reasoning,
+                        model=summary_model,
+                        input_budget_tokens=summary_input_budget,
                     )
                     if llm_summary and _llm_summary_preserves_factual_projection(llm_summary, summary) and estimate_tokens(
                         [{"role": "system", "content": llm_summary}], model=selected_model
