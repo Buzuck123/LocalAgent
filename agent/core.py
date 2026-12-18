@@ -349,7 +349,7 @@ def _validate_tool_result_archives(archive, raw_archive, messages=None):
 def _sanitize_tool_result_archive_for_model(archive, raw_archive=None):
     """Build a provider-safe view of current tool receipts without migrating old formats."""
     safe_archive = {}
-    raw_copy = dict(raw_archive)
+    raw_copy = dict(raw_archive) if isinstance(raw_archive, dict) else {}
     for result_id, value in (archive.items() if isinstance(archive, dict) else []):
         try:
             payload = json.loads(value) if isinstance(value, str) else value
