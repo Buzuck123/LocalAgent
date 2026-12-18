@@ -100,6 +100,39 @@ def test_final_remote_result_completes_all_terminal_calls_for_same_process(monke
     assert json.loads(retained["result_json"])["state"] == "completed"
 
 
+def test_out_of_band_cancel_finalizes_waiting_terminal_journal_row(monkeypatch, tmp_path):
+    task = setup_db(monkeypatch, tmp_path)
+    journal_id = "terminal-call-cancelled"
+    remote_id = "swerex-operation-cancelled"
+    db.create_tool_operation(journal_id, task["id"], "terminal", {"command": "npx create-vite"})
+    db.save_tool_operation_progress(journal_id, {
+        "state": "waiting_input",
+        "operation_id": remote_id,
+        "_terminal_operation_id": remote_id,
+    })
+    checkpoint = {"version": 4, "messages": [_receipt(journal_id, remote_id)]}
+    with db.connect() as con:
+        con.execute(
+            "UPDATE tasks SET checkpoint_json = ? WHERE id = ?",
+            (json.dumps(checkpoint), task["id"]),
+        )
+
+    finalized = core._finalize_terminal_journal_after_remote_control(
+        task["id"],
+        {
+            "state": "interrupted",
+            "operation_id": remote_id,
+            "interrupted": True,
+            "exit_code": None,
+        },
+    )
+
+    assert finalized == [journal_id]
+    operation = db.get_tool_operation(journal_id)
+    assert operation["status"] == "completed"
+    assert json.loads(operation["result_json"])["state"] == "interrupted"
+
+
 def test_final_remote_result_can_finalize_receipts_kept_in_event_archive(monkeypatch, tmp_path):
     task = setup_db(monkeypatch, tmp_path)
     remote_id = "swerex-operation-3"
