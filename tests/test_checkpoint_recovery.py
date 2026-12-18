@@ -411,6 +411,41 @@ def test_completed_journal_receipt_accepts_exact_checkpoint_binding():
     ) == (0, "terminal", arguments)
 
 
+
+def test_completed_journal_binding_validates_hashed_bulky_arguments():
+    arguments = {"rows": [{"sku": "A-100", "quantity": 3}]}
+    current_tool = {
+        "operation_id": "op-bulky-binding",
+        "index": 0,
+        "name": "write_spreadsheet",
+        "arguments": arguments,
+    }
+    checkpoint = {
+        "next_tool_index": 0,
+        "pending_calls": [{"name": "write_spreadsheet", "arguments": arguments}],
+    }
+    operation = {
+        "operation_id": "op-bulky-binding",
+        "task_id": "task-expected",
+        "tool_name": "write_spreadsheet",
+        "arguments_json": core.db._tool_arguments_summary(arguments),
+        "status": "completed",
+        "result_json": json.dumps({"ok": True}),
+    }
+
+    assert core._validate_tool_operation_binding(
+        operation, current_tool, checkpoint, "task-expected"
+    ) == (0, "write_spreadsheet", arguments)
+
+    tampered_arguments = {"rows": [{"sku": "A-100", "quantity": 4}]}
+    current_tool["arguments"] = tampered_arguments
+    checkpoint["pending_calls"][0]["arguments"] = tampered_arguments
+    with pytest.raises(ValueError, match="Аргументы операции"):
+        core._validate_tool_operation_binding(
+            operation, current_tool, checkpoint, "task-expected"
+        )
+
+
 def test_completed_journal_operation_resumes_without_dispatch(monkeypatch):
     expected_result = {
         "command": "printf test > result.txt",
