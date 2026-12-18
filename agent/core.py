@@ -4287,7 +4287,7 @@ def _prepare_messages_for_next_model_turn(messages: list[dict], continuation_pro
         prepared.append(item)
 
     if prepared and prepared[-1].get("role") == "assistant" and not prepared[-1].get("tool_calls"):
-        prompt = str(continuation_prompt or "Продолжай выполнение исходной задачи. Учти уже полученные результаты и ошибки; не повторяй успешные действия. Если задача выполнена, дай итоговый ответ.").strip()
+        prompt = str(continuation_prompt or "Continue the original task. Account for all results and errors already received; do not repeat successful actions. If the task is complete, provide the final answer in the user's language.").strip()
         prepared.append({"role": "user", "content": prompt})
     return prepared
 
