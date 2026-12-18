@@ -537,7 +537,7 @@ def task_operation_detail(tid: str, operation_id: str):
         # checkpoint transcript/archive back into it without replacing final state.
         for key in ("_terminal_text", "_terminal_output", "_terminal_command", "result_id"):
             if key not in result_value and key in recovered_result:
-                result_value[key] = parse_bounded(recovered_result[key])
+                result_value[key] = bound(recovered_result[key])
     return {
         "operation_id": operation_id,
         "task_id": tid,
