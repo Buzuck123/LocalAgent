@@ -10,52 +10,57 @@ MAX_REDUCTION_ATTEMPTS = 3
 
 
 def build_context_package(llm_call, knowledge: str, stage: dict,
-                          max_chars: int = 1_000_000, *, token_budget: int | None = None,
-                          model: str | None = None) -> str:
+                           max_chars: int = 1_000_000, *, token_budget: int | None = None,
+                           model: str | None = None) -> str:
     from .context import estimate_tokens
 
     payload = (
-        f"Project knowledge (authoritative description, not guaranteed to match files):\n{knowledge}\n\n"
-        f"Current stage:\n{stage.get('description', '')}\n"
-        f"Expected result:\n{stage.get('expected_result', '')}\n"
-        f"Success criteria:\n{stage.get('success_criteria', [])}\n"
-        f"Executor stage instruction:\n{stage.get('task_prompt', '')}"
+        f"Project knowledge (authoritative description, not guaranteed to match files):\\n{knowledge}\\n\\n"
+        f"Current stage:\\n{stage.get('description', '')}\\n"
+        f"Expected result:\\n{stage.get('expected_result', '')}\\n"
+        f"Success criteria:\\n{stage.get('success_criteria', [])}\\n"
+        f"Executor stage instruction:\\n{stage.get('task_prompt', '')}"
     )
     budget = max(1, int(token_budget)) if token_budget is not None else None
-    previous_output = ""
+    if budget is not None:
+        payload += (
+            f"\\n\\nHARD OUTPUT LIMIT: no more than {budget} tokens, estimated with the "
+            "same conservative tokenizer used by LocalAgent. This is a strict limit."
+        )
+    messages = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": payload},
+    ]
     feedback = ""
     for attempt in range(1, MAX_REDUCTION_ATTEMPTS + 1):
-        request = payload
-        if budget is not None:
-            request += (
-                f"\n\nHARD OUTPUT LIMIT: no more than {budget} tokens, estimated with the "
-                "same conservative tokenizer used by LocalAgent. This is a strict limit."
-            )
-        if previous_output:
-            request += (
-                "\n\nYour previous Context Package exceeded the allocated budget. "
-                "Rewrite it shorter; do not merely append a note. Preserve stage-critical "
-                "constraints, decisions, contracts, and exact file paths. Remove background "
-                f"details first. Attempt {attempt}/{MAX_REDUCTION_ATTEMPTS}.\n"
-                f"Previous package:\n{previous_output}\n"
-                f"Measured size: {feedback}"
-            )
-        response = llm_call([
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": request},
-        ], None)
+        response = llm_call(messages, None)
         content = str((response.get("message") or {}).get("content") or "").strip()
         if not content:
             raise ValueError("Context Builder returned an empty Context Package")
         if budget is None:
             if len(content) > max_chars:
-                content = content[:max_chars].rstrip() + "\n\n[Context Package trimmed to its configured character budget.]"
+                content = content[:max_chars].rstrip() + "\\n\\n[Context Package trimmed to its configured character budget.]"
             return content
         measured = estimate_tokens([{"role": "user", "content": content}], model=model)
         if measured <= budget and len(content) <= max_chars:
             return content
-        previous_output = content[:max_chars]
-        feedback = f"{measured} tokens, {len(content)} characters; allowed {budget} tokens"
+        if attempt < MAX_REDUCTION_ATTEMPTS:
+            messages.extend([
+                {"role": "assistant", "content": content[:max_chars]},
+                {
+                    "role": "user",
+                    "content": (
+                        "Your previous Context Package exceeded the allocated budget. "
+                        "Rewrite your previous answer shorter; do not merely append a note. "
+                        "Preserve stage-critical constraints, decisions, contracts, and exact file paths. "
+                        "Remove background details first. Do not repeat the Project Knowledge or stage input. "
+                        f"Attempt {attempt + 1}/{MAX_REDUCTION_ATTEMPTS}. "
+                        f"Measured size: {measured} tokens and {len(content)} characters; "
+                        f"allowed: {budget} tokens and {max_chars} characters."
+                    ),
+                },
+            ])
+            feedback = f"{measured} tokens, {len(content)} characters; allowed {budget} tokens"
     raise ValueError(
         f"Context Builder exceeded its {budget}-token budget after "
         f"{MAX_REDUCTION_ATTEMPTS} reduction attempts ({feedback})"
