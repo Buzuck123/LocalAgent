@@ -65,6 +65,7 @@ def test_swerex_background_api_adapter_preserves_idempotency_timeout_and_cursor(
     import re
     assert any(re.search(pattern, "Ok to proceed? (y)") for pattern in prompt_patterns)
     assert any(re.search(pattern, "Package name:") for pattern in prompt_patterns)
+    assert any(re.search(pattern, "What is your name?") for pattern in prompt_patterns)
     assert not any(re.search(pattern, "added 84 packages") for pattern in prompt_patterns)
 
     polled = adapter.get_operation("remote-1", cursor=7, max_output_chars=100, wait_timeout=2.5)
