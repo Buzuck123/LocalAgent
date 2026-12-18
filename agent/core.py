@@ -1228,7 +1228,7 @@ def _replace_overflowed_file_load_with_error(messages: list[dict[str, Any]]) -> 
         else:
             recovery = "Reduce the image size or audio/video duration, or process the file through terminal."
         error = (
-            "Не удалось загрузить файл непосредственно в модель.\n"
+            "Could not load the file directly into the model.\n"
             "Reason: Ollama reported a context-window overflow.\n"
             "The file was not provided for analysis. " + recovery
         )
