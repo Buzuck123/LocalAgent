@@ -39,7 +39,8 @@ def test_planner_retries_after_invalid_plan(monkeypatch):
     monkeypatch.setattr(core, "client", FakeClient())
     plan = core._create_plan_with_retries("Составь план")
     assert len(captured) == 2
-    assert "не прошёл проверку" in captured[1][-1]["content"]
+    assert "Previous plan validation failed:" in captured[1][-1]["content"]
+    assert "Correct the plan" in captured[1][-1]["content"]
     assert validate_plan(plan)
 
 
