@@ -45,16 +45,16 @@ def test_attachment_questions_skip_planner_but_workflows_do_not():
 
 def test_tool_scope_matches_only_the_tools_sent_to_ollama():
     definitions = [
-        {"type": "function", "function": {"name": "read_file", "parameters": {"type": "object"}}},
-        {"type": "function", "function": {"name": "copy_file", "parameters": {"type": "object"}}},
+        {"type": "function", "function": {"name": "terminal", "parameters": {"type": "object"}}},
+        {"type": "function", "function": {"name": "publish_file", "parameters": {"type": "object"}}},
     ]
     messages = core._messages_with_tool_scope(
         [{"role": "system", "content": core.SYSTEM_PROMPT}, {"role": "user", "content": "copy"}],
         definitions,
     )
     scope = messages[1]["content"]
-    assert "read_file, copy_file" in scope
-    assert "run_python" not in scope
+    assert "terminal, publish_file" in scope
+    assert "copy_file" not in scope
 
 
 def test_empty_tool_scope_explicitly_disables_tools():
@@ -69,37 +69,11 @@ def test_empty_tool_registry_rejects_every_model_tool_call():
         core._run_internal_tool("write_file", {"path": "x.txt", "content": "x"}, {}, tool_definitions=[])
 
 
-def test_copy_file_from_work_to_workspace_and_back(tmp_path, monkeypatch):
-    root = tmp_path / "workspace"
-    root.mkdir()
-    monkeypatch.setattr(tools, "settings", SimpleNamespace(workspace_path=root.resolve()))
-    (root / "out").mkdir()
-    work, _ = tools._task_work_directory(root, "task-a")
-    (work / "data.csv").write_text("a,b\n1,2\n", encoding="utf-8")
-
-    published = tools.dispatch_tool(
-        "copy_file", {"source": "/work/data.csv", "destination": "out/data.csv"}, task_id="task-a"
-    )
-    assert published["ok"] is True
-    assert published["verified"] is True
-    assert (root / "out/data.csv").read_text(encoding="utf-8") == "a,b\n1,2\n"
-
-    copied_back = tools.dispatch_tool(
-        "copy_file", {"source": "out/data.csv", "destination": "/work/copy.csv"}, task_id="task-a"
-    )
-    assert copied_back["ok"] is True
-    assert (work / "copy.csv").read_bytes() == (root / "out/data.csv").read_bytes()
-
-
-def test_copy_file_protects_existing_destination(tmp_path, monkeypatch):
-    root = tmp_path / "workspace"
-    root.mkdir()
-    monkeypatch.setattr(tools, "settings", SimpleNamespace(workspace_path=root.resolve()))
-    (root / "source.txt").write_text("new", encoding="utf-8")
-    (root / "target.txt").write_text("old", encoding="utf-8")
-    with pytest.raises(FileExistsError):
-        tools.dispatch_tool("copy_file", {"source": "source.txt", "destination": "target.txt"})
-    assert (root / "target.txt").read_text(encoding="utf-8") == "old"
+def test_retired_copy_file_tool_is_not_registered_or_dispatched():
+    definitions = _names(tools.TOOL_DEFINITIONS)
+    assert "copy_file" not in definitions
+    with pytest.raises(ValueError, match="Unknown tool"):
+        tools.dispatch_tool("copy_file", {"source": "/work/a.txt", "destination": "/workspace/a.txt"})
 
 
 def test_copy_file_rejects_symlinks_and_path_traversal(tmp_path, monkeypatch):
