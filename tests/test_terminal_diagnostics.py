@@ -89,9 +89,22 @@ def test_swerex_start_operation_enables_interactive_prompt_matching(monkeypatch)
 
     action = captured["request"].action
     assert result["operation_id"] == "op-1"
-    assert action.is_interactive_command is True
+    assert action.is_interactive_command is False
     assert action.expect == list(runtime_module.DEFAULT_INTERACTIVE_PROMPT_PATTERNS)
     assert action.check == "silent"
+
+
+def test_terminal_instructions_keep_interactive_prompts_visible():
+    from agent.tools import TOOL_DEFINITIONS
+
+    description = next(
+        item["function"]["description"]
+        for item in TOOL_DEFINITIONS
+        if item.get("function", {}).get("name") == "terminal"
+    )
+    warning = "Do not pipe commands that may prompt through tail, head, grep, or other output filters"
+    assert warning in core.SYSTEM_PROMPT
+    assert warning in description
 
 
 def test_terminal_returns_control_for_interactive_prompts_and_accepts_input(monkeypatch):
