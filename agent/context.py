@@ -89,7 +89,7 @@ def validate_event_archive(event_archive: list[dict[str, Any]]) -> bool:
     if not isinstance(event_archive, list):
         raise ValueError("event_archive должен быть списком")
 
-    archive_ids: dict[str, tuple[int, str | None]] = {}
+    archive_ids: dict[str, tuple[int, str | None, str]] = {}
     message_refs: dict[tuple[str | None, str], int] = {}
     version_refs: set[tuple[str | None, str, str]] = set()
 
@@ -105,7 +105,7 @@ def validate_event_archive(event_archive: list[dict[str, Any]]) -> bool:
         if scope_id is not None and not isinstance(scope_id, str):
             raise ValueError(f"Некорректный scope_id в archive entry {archive_id}")
         entry_type = item.get("type")
-        archive_ids[archive_id] = (index, scope_id)
+        archive_ids[archive_id] = (index, scope_id, entry_type)
 
         if entry_type == "message":
             event_id = item.get("event_id")
@@ -145,7 +145,8 @@ def validate_event_archive(event_archive: list[dict[str, Any]]) -> bool:
             message_index = message_refs.get((scope_id, reference))
             archive_ref = archive_ids.get(reference)
             condensation_index = (
-                archive_ref[0] if archive_ref is not None and archive_ref[1] == scope_id else None
+                archive_ref[0] if archive_ref is not None and archive_ref[1] == scope_id
+                and archive_ref[2] == "condensation" else None
             )
             referenced_index = message_index if message_index is not None else condensation_index
             if referenced_index is None or referenced_index >= index:
