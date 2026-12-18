@@ -5990,8 +5990,8 @@ class Agent:
                     if execution_mode == "simple":
                         plan = create_plan(task["user_message"], [{
                             "id": "simple_action",
-                            "description": "Выполнить запрос пользователя и проверить непосредственный результат",
-                            "expected_result": "Запрос выполнен либо дан точный ответ с подтверждением результата",
+                            "description": "Execute the user's request and inspect the immediate result",
+                            "expected_result": "The request is completed or an accurate answer is provided with supporting evidence",
                         }])
                     else:
                         set_activity("Составляю план задачи")
