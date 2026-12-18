@@ -556,7 +556,7 @@ TOOL_DEFINITIONS.insert(1, {"type": "function", "function": {
         "the main executor must not diagnose, interrupt, reset, or recover the environment. "
         "Normal long-running commands return only their terminal output unless the diagnostic agent intervenes. "
         "Use text in command only to answer a genuine interactive prompt reported by the terminal. "
-        "Never pipe a command that may prompt through tail, head, grep, or another output filter: such filters can buffer the prompt until the command exits, preventing the controller from returning control to the LLM. "
+        "Do not pipe commands that may prompt through tail, head, grep, or other output filters. Such filters such filters can buffer the prompt until the command exits, preventing the controller from returning control to the LLM. "
         "Run potentially interactive commands directly; LocalAgent bounds and archives long output. "
         "While a command is active, non-empty command is input to that process, not a new shell command. "
         "A completed call returns terminal output without a separate exit code. Bash state and files persist between calls."
