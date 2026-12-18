@@ -239,7 +239,23 @@ def _checkpoint_tool_receipt(checkpoint, operation):
                     internal = message.get("_localagent_internal")
                     recovered = dict(internal) if isinstance(internal, dict) else {}
                     recovered["_terminal_text"] = content
-                    recovered.setdefault("_terminal_output", content)
+                    result_id = recovered.get("result_id")
+                    archived_results = checkpoint.get("tool_result_archive")
+                    archived_receipt = (
+                        _parse_json_dict(archived_results.get(result_id))
+                        if isinstance(result_id, str) and isinstance(archived_results, dict)
+                        else {}
+                    )
+                    archived_output = archived_receipt.get("content")
+                    if (
+                        archived_receipt.get("tool_name") == tool_name
+                        and isinstance(archived_output, str)
+                    ):
+                        # The active transcript may be clipped for the model;
+                        # the durable safe archive retains the complete output.
+                        recovered["_terminal_output"] = archived_output
+                    else:
+                        recovered.setdefault("_terminal_output", content)
                     return recovered
                 try:
                     parsed = json.loads(content)
