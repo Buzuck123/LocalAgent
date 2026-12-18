@@ -630,8 +630,10 @@ def _model_context_budget(model: str | None, checkpoint: dict | None = None) -> 
         predict = positive_int(state.get("model_num_predict")) if model_name == pinned_model else None
         return context_limit, predict or 2048
 
-    # Reuse the pinned profile only when it belongs to this exact model.
-    if model_name and model_name == pinned_model:
+    # A checkpoint with no model label can occur in isolated tool/file-load
+    # paths and tests. Its context values still describe the active task; use
+    # them rather than falling back to an unrelated provider default.
+    if state.get("model_num_ctx") and (not pinned_model or model_name == pinned_model):
         context_limit = positive_int(state.get("model_num_ctx"))
         predict = positive_int(state.get("model_num_predict"))
         if context_limit:
