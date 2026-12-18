@@ -196,7 +196,10 @@ def test_load_file_for_model_returns_oversized_text_in_bounded_default_chunk(tmp
         sandbox_manager_module, "sandbox_manager",
         SimpleNamespace(download_file=fake_download),
     )
-    result = tools.load_file_for_model("/tmp/large.txt", conversation_id="conversation-large")
+    result = tools.dispatch_tool(
+        "load_file_for_model", {"path": "/tmp/large.txt"},
+        conversation_id="conversation-large",
+    )
     assert result["ok"] is True
     assert result["total_chars"] == 80001
     assert len(result["extracted_text"]) == 80000
