@@ -50,7 +50,7 @@ def test_waiting_input_keeps_tool_journal_running_after_checkpoint_ack(monkeypat
             (json.dumps(checkpoint), task["id"]),
         )
 
-    assert db.acknowledge_tool_operation_checkpointed(journal_id, task["id"]) is True
+    assert db.acknowledge_checkpointed_tool_operations(task["id"]) == 1
     operation = db.get_tool_operation(journal_id)
     assert operation["status"] == "running"
     assert operation["result_json"] is None
