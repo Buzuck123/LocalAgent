@@ -747,7 +747,7 @@ def test_llm_compaction_allows_paraphrase_when_exact_evidence_anchors_survive():
     paraphrased = (
         "The API check ran through terminal: pytest -q tests/test_api.py. "
         "src/api.py was modified; the operation completed successfully with exit_code: 0, "
-        "state: exited; результат доступен как tr_0123456789abcdef."
+        "state: exited; result is available as tr_0123456789abcdef."
     )
     assert _llm_summary_preserves_factual_projection(paraphrased, facts) is True
 
@@ -792,7 +792,7 @@ def test_large_factual_projection_is_compacted_in_bounded_chunks(monkeypatch):
 
     monkeypatch.setattr(core, "_client_chat", fake_chat)
     facts = "[LOCAL_AGENT_CONTEXT_SUMMARY_V3]\nheader\n" + "\n".join(
-        f'Результат terminal [result_id=tr_{index:016x}]: {{"exit_code": {index % 2}, "state": "exited"}}'
+        f'Tool result terminal [result_id=tr_{index:016x}]: {{"exit_code": {index % 2}, "state": "exited"}}'
         for index in range(24)
     )
 
@@ -822,7 +822,7 @@ def test_chunk_compaction_falls_back_to_source_when_a_chunk_loses_facts(monkeypa
 
     monkeypatch.setattr(core, "_client_chat", fake_chat)
     facts = "[LOCAL_AGENT_CONTEXT_SUMMARY_V3]\nheader\n" + "\n".join(
-        f'Результат terminal [result_id=tr_{index:016x}]: {{"exit_code": 1, "state": "exited"}}'
+        f'Tool result terminal [result_id=tr_{index:016x}]: {{"exit_code": 1, "state": "exited"}}'
         for index in range(20)
     )
 
