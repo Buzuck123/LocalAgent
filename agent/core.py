@@ -3786,6 +3786,80 @@ def _build_tool_messages(tool_name: str, content: str) -> list[dict]:
     return [message]
 
 
+def _terminal_result_keeps_remote_operation_open(result: dict[str, Any]) -> bool:
+    return (
+        isinstance(result, dict)
+        and result.get("state") in {"running", "waiting_input"}
+        and isinstance(result.get("operation_id"), str)
+        and bool(result.get("operation_id"))
+    )
+
+
+def _finalize_pending_terminal_tool_operations(
+    task_id: str,
+    messages,
+    event_archive,
+    remote_operation_id: str | None,
+    final_result: dict[str, Any],
+    current_operation_id: str | None = None,
+) -> list[str]:
+    """Complete journal entries linked to a SWE-ReX operation after its process exits.
+
+    A terminal tool call may return at a waiting-input checkpoint while the
+    underlying PTY operation remains active. Those journal rows stay running
+    until a later terminal call observes the remote operation's final state.
+    """
+    if not isinstance(remote_operation_id, str) or not remote_operation_id:
+        return []
+    candidates = list(messages) if isinstance(messages, list) else []
+    if isinstance(event_archive, list):
+        candidates.extend(
+            entry.get("message") for entry in event_archive
+            if isinstance(entry, dict) and entry.get("type") == "message"
+        )
+    journal_ids = set()
+    for message in candidates:
+        if not isinstance(message, dict) or message.get("role") != "tool" or message.get("tool_name") != "terminal":
+            continue
+        internal = message.get("_localagent_internal")
+        if not isinstance(internal, dict):
+            continue
+        linked_remote_id = internal.get("_terminal_operation_id") or internal.get("operation_id")
+        if linked_remote_id != remote_operation_id:
+            continue
+        event_id = str(message.get("_event_id") or "")
+        prefix = "tool-operation:"
+        if not event_id.startswith(prefix):
+            continue
+        journal_id = event_id[len(prefix):].split(":media:", 1)[0]
+        if journal_id and journal_id != current_operation_id:
+            journal_ids.add(journal_id)
+
+    summary = {
+        "state": str(final_result.get("state") or "unknown"),
+        "exit_code": final_result.get("exit_code"),
+        "timed_out": bool(final_result.get("timed_out")),
+        "interrupted": bool(final_result.get("interrupted")),
+        "duration_seconds": final_result.get("duration_seconds"),
+        "_terminal_operation_id": remote_operation_id,
+        "completed_by_tool_operation_id": current_operation_id,
+    }
+    completed = []
+    for journal_id in sorted(journal_ids):
+        operation = db.get_tool_operation(journal_id)
+        if not operation or operation.get("task_id") != task_id or operation.get("status") != "running":
+            continue
+        try:
+            db.complete_tool_operation(journal_id, summary)
+            completed.append(journal_id)
+        except Exception as exc:
+            logger.warning(
+                "Could not finalize terminal journal entry %s for remote operation %s (%s)",
+                journal_id, remote_operation_id, type(exc).__name__,
+            )
+    return completed
+
+
 def _review_completed_steps_on_resume(
     plan, messages, step_attempts, step_tool_evidence=None,
     task_id=None, conversation_id=None, reasoning=True, planner_model="bonsai2.5-27b",
@@ -6045,7 +6119,16 @@ class Agent:
                     raise RuntimeError("Контрольная точка диагностики не содержит идентификатор исходной операции.")
                 tool_name = str(current_tool.get("name") or "terminal")
                 tool_arguments = current_tool.get("arguments") if isinstance(current_tool.get("arguments"), dict) else {}
-                db.complete_tool_operation(receipt_id, recovered_terminal_result)
+                if _terminal_result_keeps_remote_operation_open(recovered_terminal_result):
+                    db.save_tool_operation_progress(receipt_id, recovered_terminal_result)
+                else:
+                    db.complete_tool_operation(receipt_id, recovered_terminal_result)
+                    _finalize_pending_terminal_tool_operations(
+                        task_id, messages, state.get("event_archive"),
+                        recovered_terminal_result.get("_terminal_operation_id")
+                        or recovered_terminal_result.get("operation_id"),
+                        recovered_terminal_result, receipt_id,
+                    )
                 recovered_payload = _restore_tool_operation_payload(
                     recovered_terminal_result, tool_name, tool_arguments, state
                 )
@@ -6581,9 +6664,16 @@ class Agent:
                             # ambiguous rather than execute it again.
                             if operation_id is not None:
                                 try:
-                                    db.complete_tool_operation(
-                                        operation_id, result
-                                    )
+                                    if name == "terminal" and _terminal_result_keeps_remote_operation_open(result):
+                                        db.save_tool_operation_progress(operation_id, result)
+                                    else:
+                                        db.complete_tool_operation(operation_id, result)
+                                        if name == "terminal" and isinstance(result, dict):
+                                            _finalize_pending_terminal_tool_operations(
+                                                task_id, messages, state.get("event_archive"),
+                                                result.get("_terminal_operation_id") or result.get("operation_id"),
+                                                result, operation_id,
+                                            )
                                 except Exception as exc:
                                     raise ToolReceiptError(
                                         f"Инструмент {name} мог выполниться, "
