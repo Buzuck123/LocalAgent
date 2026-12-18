@@ -961,3 +961,20 @@ def test_tool_result_archives_reject_malformed_or_partial_receipts():
             {"result-1": '{"tool_name":"terminal","arguments":{},"content":"ok"}'},
             {"result-1": "raw"},
         )
+
+
+
+def test_tool_result_archives_reject_dangling_receipt_references():
+    import json
+    import pytest
+    from agent.core import _validate_tool_result_archives
+
+    with pytest.raises(ValueError, match="отсутствующие результаты"):
+        _validate_tool_result_archives(
+            {}, {},
+            [{
+                "role": "tool",
+                "tool_name": "terminal",
+                "content": "output\n[result_id=tr_0123456789abcdef]",
+            }],
+        )
