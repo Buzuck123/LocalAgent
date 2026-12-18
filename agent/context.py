@@ -121,7 +121,7 @@ def validate_event_archive(event_archive: list[dict[str, Any]]) -> bool:
             if item.get("version_hash") != expected_hash:
                 raise ValueError(f"Нарушена целостность message archive entry {archive_id}")
             message_key = (scope_id, event_id)
-            message_refs[message_key] = index
+            message_refs.setdefault(message_key, index)
             version_key = (scope_id, event_id, expected_hash)
             if version_key in version_refs:
                 raise ValueError(f"Дублируется версия события {event_id} в scope {scope_id!r}")
