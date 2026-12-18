@@ -455,13 +455,13 @@ def reconsider_execution_mode_after_errors(
         "Decide whether a multi-stage Plan would genuinely improve the approach. "
         "Do not choose Plan merely because errors occurred. Choose Direct if the task is still "
         "a bounded action or can be corrected locally. Return exactly JSON: "
-        '{"mode":"direct|plan","reason":"brief"}.\\n'
-        "Recent failure evidence:\\n" +
+        '{"mode":"direct|plan","reason":"brief"}.\n'
+        "Recent failure evidence:\n" +
         json.dumps(failure_history[-6:], ensure_ascii=False, default=str)[:7000]
     )
     messages = conversation_messages if isinstance(conversation_messages, list) else [
         {"role": "system", "content": "Reconsider the execution strategy based on the actual failures."},
-        {"role": "user", "content": "Original user request (source text):\\n" + str(goal or "")[:5000]},
+        {"role": "user", "content": "Original user request (source text):\n" + str(goal or "")[:5000]},
     ]
     prompt_message = {"role": "user", "content": prompt}
     messages.append(prompt_message)
