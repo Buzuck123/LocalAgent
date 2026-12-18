@@ -964,7 +964,11 @@ def _validate_tool_operation_binding(operation, current_tool, checkpoint, task_i
         journal_arguments = json.loads(operation.get("arguments_json") or "")
     except (TypeError, json.JSONDecodeError) as exc:
         raise ValueError("Аргументы операции в журнале повреждены") from exc
-    if _canonical_tool_arguments(journal_arguments) != _canonical_tool_arguments(current_arguments):
+    # The journal intentionally stores hashes/size metadata for bulky payload
+    # arguments. Rebuild that exact projection before comparing; never treat an
+    # omitted payload as an unchecked wildcard.
+    expected_journal_arguments = json.loads(db._tool_arguments_summary(current_arguments))
+    if _canonical_tool_arguments(journal_arguments) != _canonical_tool_arguments(expected_journal_arguments):
         raise ValueError("Аргументы операции в журнале не совпадают с checkpoint")
     return index, tool_name, current_arguments
 
