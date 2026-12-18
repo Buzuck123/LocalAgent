@@ -11,6 +11,21 @@ from typing import Any, Protocol
 logger = logging.getLogger(__name__)
 
 
+# SWE-ReX only yields control for prompts listed in BashAction.expect.
+# Cover common package-manager/scaffolding prompts without treating arbitrary
+# output lines as requests for input.
+DEFAULT_INTERACTIVE_PROMPT_PATTERNS = (
+    r"(?i)ok to proceed\?\s*\([^)]+\)\s*$",
+    r"(?im)(?:^|\r?\n)\s*\[[yYnN]/[yYnN]\]\s*$",
+    r"(?im)(?:^|\r?\n)\s*\([yYnN]/[yYnN]\)\s*$",
+    r"(?im)(?:^|\r?\n)\s*(?:package name|project name|directory|destination|target path|username|user name|password|passphrase|email|access token|branch name)\s*:\s*$",
+    r"(?im)(?:^|\r?\n)\s*enter\b[^\r\n]{0,100}:\s*$",
+    r"(?im)(?:^|\r?\n)\s*(?:[?›>]\s*)?select\s+(?:a|an|the)?\s*[^\r\n]{1,100}:\s*$",
+    r"(?i)press any key to continue\.?\s*$",
+    r"(?i)(?:continue|proceed|confirm|overwrite|replace|install)\?\s*(?:\[[yYnN/]+\]|\([^)]+\))?\s*$",
+)
+
+
 class SandboxRuntime(Protocol):
     def is_alive(self) -> bool: ...
     def ensure_session(self, session: str = "main") -> bool: ...
@@ -235,7 +250,10 @@ class SwerexRemoteRuntime:
                         idempotency_key: str | None = None) -> dict[str, Any]:
         """Start a SWE-ReX background operation without waiting for process exit."""
         from swerex.runtime.abstract import BashAction, StartOperationRequest
-        action = BashAction(command=command, session=session, timeout=timeout, check="silent")
+        action = BashAction(
+            command=command, session=session, timeout=timeout, check="silent",
+            expect=list(DEFAULT_INTERACTIVE_PROMPT_PATTERNS),
+        )
         request = StartOperationRequest(action=action, idempotency_key=idempotency_key or uuid.uuid4().hex)
         result = self._call(self._runtime.start_operation(request), timeout=30)
         return self._dump_model(result)

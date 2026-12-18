@@ -116,6 +116,29 @@ def test_active_terminal_routes_text_as_input_and_ctrl_c_as_interrupt(monkeypatc
     assert interrupted[-1] == ("conversation-3", "op-4")
 
 
+def test_terminal_returns_control_on_interactive_prompt_and_resumes_with_input(monkeypatch):
+    manager = _manager(monkeypatch)
+    manager.start_operation = lambda *a, **k: {"operation_id": "op-prompt", "state": "running"}
+    polls = iter([
+        {"state": "waiting_input", "stdout": "Ok to proceed? (y) ", "next_cursor": 19},
+        {"state": "completed", "stdout": "installed\n", "next_cursor": 28, "exit_code": 0},
+    ])
+    manager.get_operation = lambda *a, **k: next(polls)
+    sent = []
+    manager.send_operation_input = lambda cid, oid, value, sendline=True: sent.append((cid, oid, value, sendline)) or {"state": "running"}
+
+    waiting = manager.terminal_command("conversation-prompt", "npm install")
+    assert waiting["state"] == "waiting_input"
+    assert waiting["operation_id"] == "op-prompt"
+    assert waiting["_diagnostic_due"] is False
+    assert "waiting for input" in waiting["_terminal_text"].lower()
+
+    completed = manager.terminal_command("conversation-prompt", "y")
+    assert sent == [("conversation-prompt", "op-prompt", "y", True)]
+    assert completed["state"] == "completed"
+    assert "installed\n" in completed["_terminal_output"]
+
+
 def test_terminal_recovers_persisted_operation_and_accumulated_output(monkeypatch):
     manager = _manager(monkeypatch)
     manager._find_persisted_active_operation_details = lambda cid: {

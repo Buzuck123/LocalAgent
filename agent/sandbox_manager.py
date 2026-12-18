@@ -566,17 +566,17 @@ print(json.dumps(result))
                                continuation_input: bool = False) -> str:
         text = output or ""
         if continuation_input:
-            notice = "[Bash ожидает продолжения незавершённой команды (например, закрывающий EOF heredoc или кавычку). Передай недостающий текст через terminal.]"
+            notice = "[Bash is waiting for the rest of an incomplete command (for example, a closing heredoc delimiter or quote). Send the missing text through terminal.]"
         elif waiting_input:
-            notice = "[Терминал ожидает ввода. Передай ответ следующей командой terminal.]"
+            notice = "[The terminal is waiting for input. Send the response in the next terminal call.]"
         elif state in {"running", "waiting_input"}:
             if idle_seconds >= 0:
                 notice = (
-                    f"[Команда ещё выполняется ({elapsed:.1f} с); последний вывод был {idle_seconds:.1f} с назад. "
-                    "Контроллер продолжает наблюдение; при подтверждённом отсутствии прогресса управление перейдёт диагносту.]"
+                    f"[The command is still running ({elapsed:.1f}s); last output was {idle_seconds:.1f}s ago. "
+                    "The controller is still monitoring it; if lack of progress is confirmed, control will pass to diagnostics.]"
                 )
             else:
-                notice = f"[Команда ещё выполняется ({elapsed:.1f} с).]"
+                notice = f"[The command is still running ({elapsed:.1f}s).]"
         else:
             notice = ""
         if notice:
@@ -1295,27 +1295,68 @@ print(json.dumps(result))
                     self._active_operations.pop(conversation_id, None)
         return result
 
+    @staticmethod
+    def _terminal_receipt_from_checkpoint(checkpoint_json: str | None, journal_operation_id: str,
+                                          tool_name: str) -> dict[str, Any] | None:
+        """Restore the private terminal receipt after result_json was acknowledged."""
+        try:
+            checkpoint = json.loads(checkpoint_json or "{}")
+        except (TypeError, json.JSONDecodeError):
+            return None
+        if not isinstance(checkpoint, dict):
+            return None
+        expected_event_id = f"tool-operation:{journal_operation_id}"
+        candidates = []
+        messages = checkpoint.get("messages")
+        if isinstance(messages, list):
+            candidates.extend(messages)
+        archive = checkpoint.get("event_archive")
+        if isinstance(archive, list):
+            candidates.extend(
+                entry.get("message") for entry in archive
+                if isinstance(entry, dict) and entry.get("type") == "message"
+            )
+        for message in reversed(candidates):
+            if not (
+                isinstance(message, dict)
+                and message.get("role") == "tool"
+                and message.get("tool_name") == tool_name
+                and message.get("_event_id") == expected_event_id
+            ):
+                continue
+            internal = message.get("_localagent_internal")
+            if not isinstance(internal, dict):
+                return None
+            recovered = dict(internal)
+            content = message.get("content")
+            if isinstance(content, str):
+                recovered.setdefault("_terminal_text", content)
+                recovered.setdefault("_terminal_output", content)
+            return recovered
+        return None
+
     def _find_persisted_active_operation_details(self, conversation_id: str) -> dict[str, Any] | None:
-        """Recover the latest live operation receipt, including its private cursor/transcript."""
+        """Recover the latest live operation receipt from its result or checkpoint."""
         try:
             with db.connect() as con:
                 rows = con.execute(
-                    "SELECT o.result_json FROM tool_operations o JOIN tasks t ON t.id=o.task_id "
-                    "WHERE t.conversation_id=? AND o.status='completed' "
-                    "AND o.tool_name IN ('terminal','terminal_start','terminal_poll','reset_terminal_session') "
-                    "ORDER BY o.rowid DESC LIMIT 100", (conversation_id,),
+                    "SELECT o.operation_id, o.tool_name, o.result_json, t.checkpoint_json "
+                    "FROM tool_operations o JOIN tasks t ON t.id=o.task_id "
+                    "WHERE t.conversation_id=? AND o.status='completed' AND o.tool_name='terminal' "
+                    "ORDER BY o.rowid DESC LIMIT 1", (conversation_id,),
                 ).fetchall()
             for row in rows:
                 try:
-                    payload = json.loads(row[0] or "{}")
+                    payload = json.loads(row[2] or "{}")
                 except (TypeError, json.JSONDecodeError):
-                    continue
-                if not isinstance(payload, dict):
-                    continue
+                    payload = {}
+                if not isinstance(payload, dict) or not payload:
+                    payload = self._terminal_receipt_from_checkpoint(row[3], str(row[0]), str(row[1])) or {}
                 if payload.get("state") in {"running", "waiting_input"} and payload.get("operation_id"):
                     return payload
-                if payload.get("state") in {"completed", "interrupted", "timed_out", "failed", "reset", "restarted", "idle"}:
-                    return None
+                # The newest terminal receipt is authoritative. Never resurrect
+                # an older operation if its result cannot be recovered.
+                return None
         except Exception as exc:
             logger.warning("Could not recover persisted terminal operation (%s)", type(exc).__name__)
         return None

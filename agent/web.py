@@ -236,7 +236,11 @@ def _checkpoint_tool_receipt(checkpoint, operation):
             content = message.get("content")
             if isinstance(content, str):
                 if tool_name == "terminal":
-                    return {"_terminal_text": content, "_terminal_output": content}
+                    internal = message.get("_localagent_internal")
+                    recovered = dict(internal) if isinstance(internal, dict) else {}
+                    recovered["_terminal_text"] = content
+                    recovered.setdefault("_terminal_output", content)
+                    return recovered
                 try:
                     parsed = json.loads(content)
                     return parsed if isinstance(parsed, dict) else {"output": content}
@@ -266,6 +270,21 @@ def _operation_status(operation, checkpoint=None):
         return "failed", str(error_record.get("error") or "Ошибка инструмента")[:500]
     if result.get("error") or result.get("ok") is False:
         return "failed", str(result.get("error") or "Инструмент вернул ошибку")[:500]
+    if str(operation.get("tool_name") or "") == "terminal":
+        # Journal status describes this tool invocation, not the shell process's
+        # exit status. Non-zero exit codes are ordinary terminal output for the LLM.
+        state = str(result.get("state") or "unknown")
+        detail = {
+            "running": "Терминальная команда продолжает выполняться",
+            "waiting_input": "Терминал ожидает интерактивный ввод",
+            "completed": "Терминальная команда завершилась",
+            "interrupted": "Терминальная команда прервана",
+            "timed_out": "Терминальная команда остановлена по тайм-ауту",
+            "failed": "Терминальная операция завершилась с ошибкой runtime",
+        }.get(state, "Вызов терминала завершён")
+        if result.get("exit_code") is not None:
+            detail += f"; exit_code={result.get('exit_code')}"
+        return "completed", detail[:500]
     if result.get("timed_out") is True:
         return "failed", "Выполнение завершилось по тайм-ауту"
     if "exit_code" in result and result.get("exit_code") not in (0, None):
@@ -326,7 +345,7 @@ def _pause_report(task, checkpoint):
         if question and not clarification.get("resolved"):
             sections.append("Вопрос агента — ответьте обычным сообщением в этом диалоге:\n" + question)
     if statuses["completed"]:
-        sections.append("Успешные операции (это подтверждает выполнение самих вызовов, не обязательно всей цели):\n- " + "\n- ".join(statuses["completed"][-8:]))
+        sections.append("Завершённые вызовы инструментов (это не означает, что каждая команда вернула нулевой exit code или что цель задачи достигнута):\n- " + "\n- ".join(statuses["completed"][-8:]))
     if statuses["failed"]:
         sections.append("Ошибки:\n- " + "\n- ".join(statuses["failed"][-8:]))
     if statuses["running"]:

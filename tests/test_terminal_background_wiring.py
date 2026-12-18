@@ -98,6 +98,42 @@ def test_persisted_running_operation_can_be_found_after_manager_restart(monkeypa
     assert manager._find_persisted_active_operation(conversation["id"]) == "remote-op"
 
 
+def test_persisted_running_operation_recovers_from_checkpoint_after_result_cleanup(monkeypatch, tmp_path):
+    import json
+    from types import SimpleNamespace
+    from agent import db
+    from agent.sandbox_manager import SandboxManager
+
+    monkeypatch.setattr(db, "settings", SimpleNamespace(database_path=tmp_path / "ops-checkpoint.sqlite3"))
+    db.init_db()
+    conversation = db.create_conversation("recover checkpoint operation")
+    task = db.create_task(conversation["id"], "long command")
+    db.create_tool_operation("journal-2", task["id"], "terminal", {"command": "npm install"})
+    db.complete_tool_operation("journal-2", {
+        "operation_id": "remote-op-2", "state": "waiting_input", "cursor": 19,
+    })
+    checkpoint = {
+        "messages": [{
+            "role": "tool", "tool_name": "terminal",
+            "_event_id": "tool-operation:journal-2", "content": "Ok to proceed? (y)",
+            "_localagent_internal": {
+                "operation_id": "remote-op-2", "state": "waiting_input", "cursor": 19,
+                "_terminal_output": "Ok to proceed? (y)", "_terminal_command": "npm install",
+            },
+        }],
+    }
+    with db.connect() as con:
+        con.execute("UPDATE tool_operations SET result_json=NULL WHERE operation_id=?", ("journal-2",))
+        con.execute("UPDATE tasks SET checkpoint_json=? WHERE id=?", (json.dumps(checkpoint), task["id"]))
+
+    manager = SandboxManager(command_runner=lambda *a, **k: None)
+    recovered = manager._find_persisted_active_operation_details(conversation["id"])
+    assert recovered["operation_id"] == "remote-op-2"
+    assert recovered["state"] == "waiting_input"
+    assert recovered["cursor"] == 19
+    assert recovered["_terminal_command"] == "npm install"
+
+
 def test_single_terminal_result_is_classified_without_controller_polling():
     from agent.core import _tool_result_is_successful
 

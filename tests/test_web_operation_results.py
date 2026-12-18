@@ -26,6 +26,10 @@ def test_operation_detail_recovers_terminal_output_from_checkpoint(monkeypatch):
             "tool_name": "terminal",
             "_event_id": "tool-operation:op-1",
             "content": output,
+            "_localagent_internal": {
+                "state": "completed", "exit_code": 7, "duration_seconds": 4.2,
+                "operation_id": "remote-op-1", "timed_out": False,
+            },
         }],
     }
     monkeypatch.setattr(web.db, "get_task", lambda task_id: {
@@ -38,6 +42,20 @@ def test_operation_detail_recovers_terminal_output_from_checkpoint(monkeypatch):
     assert result["status"] == "completed"
     assert result["result"]["_terminal_text"] == output
     assert result["result"]["_terminal_output"] == output
+    assert result["result"]["state"] == "completed"
+    assert result["result"]["exit_code"] == 7
+    assert result["result"]["duration_seconds"] == 4.2
+    assert result["result"]["operation_id"] == "remote-op-1"
+
+
+def test_terminal_nonzero_exit_code_is_not_reported_as_tool_failure():
+    operation = _operation()
+    operation["result_json"] = json.dumps({
+        "_terminal_text": "npm reported a package warning", "state": "completed", "exit_code": 1,
+    })
+    status, detail = web._operation_status(operation)
+    assert status == "completed"
+    assert "exit_code=1" in detail
 
 
 def test_operation_status_uses_archived_checkpoint_receipt():
@@ -50,6 +68,10 @@ def test_operation_status_uses_archived_checkpoint_receipt():
                 "tool_name": "terminal",
                 "_event_id": "tool-operation:op-1",
                 "content": "build passed",
+                "_localagent_internal": {
+                    "state": "completed", "exit_code": 5, "duration_seconds": 2.0,
+                    "operation_id": "remote-archived-op",
+                },
             },
         }],
     }
@@ -57,4 +79,7 @@ def test_operation_status_uses_archived_checkpoint_receipt():
     status, detail = web._operation_status(operation, checkpoint)
 
     assert status == "completed"
-    assert "Операция завершена" in detail
+    assert "exit_code=5" in detail
+    recovered = web._checkpoint_tool_receipt(checkpoint, operation)
+    assert recovered["operation_id"] == "remote-archived-op"
+    assert recovered["duration_seconds"] == 2.0
