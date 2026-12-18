@@ -661,20 +661,65 @@ def complete_tool_operation(
     return operation
 
 def acknowledge_tool_operation_checkpointed(operation_id: str, task_id: str) -> bool:
-    """Drop the duplicate journal payload only after its receipt is in a durable checkpoint.
+    """Release a journal duplicate only when the task checkpoint contains its receipt.
 
-    The operation row remains as an audit record. Full results stay in the task
-    checkpoint archives; a result_json is retained until the checkpoint write
-    has succeeded so crash recovery can still reconstruct the tool receipt.
+    The checkpoint is inspected and the journal payload cleared in one SQLite
+    transaction. A caller cannot acknowledge an operation merely by supplying
+    its ID: the matching tool receipt must already be durably present.
     """
     if not isinstance(operation_id, str) or not operation_id:
         raise ValueError("operation_id is required")
     if not isinstance(task_id, str) or not task_id:
         raise ValueError("task_id is required")
     with _lock, connect() as con:
+        operation = con.execute(
+            """SELECT tool_name, status, result_json FROM tool_operations
+               WHERE operation_id = ? AND task_id = ?""",
+            (operation_id, task_id),
+        ).fetchone()
+        if operation is None or operation["status"] != "completed" or operation["result_json"] is None:
+            return False
+        task = con.execute(
+            "SELECT checkpoint_json FROM tasks WHERE id = ?",
+            (task_id,),
+        ).fetchone()
+        if task is None:
+            return False
+        try:
+            checkpoint = json.loads(task["checkpoint_json"] or "")
+        except (TypeError, json.JSONDecodeError):
+            return False
+        if not isinstance(checkpoint, dict) or checkpoint.get("version") != 4:
+            return False
+        current_tool = checkpoint.get("current_tool")
+        if isinstance(current_tool, dict) and current_tool.get("operation_id") == operation_id:
+            return False
+
+        expected_event_id = f"tool-operation:{operation_id}"
+        receipt_found = any(
+            isinstance(message, dict)
+            and message.get("role") == "tool"
+            and message.get("tool_name") == operation["tool_name"]
+            and message.get("_event_id") == expected_event_id
+            for message in checkpoint.get("messages", [])
+        ) if isinstance(checkpoint.get("messages"), list) else False
+        if not receipt_found:
+            for entry in checkpoint.get("event_archive", []) if isinstance(checkpoint.get("event_archive"), list) else []:
+                message = entry.get("message") if isinstance(entry, dict) else None
+                if (
+                    isinstance(entry, dict) and entry.get("type") == "message"
+                    and isinstance(message, dict)
+                    and message.get("role") == "tool"
+                    and message.get("tool_name") == operation["tool_name"]
+                    and message.get("_event_id") == expected_event_id
+                ):
+                    receipt_found = True
+                    break
+        if not receipt_found:
+            return False
+
         cur = con.execute(
-            """UPDATE tool_operations
-               SET result_json = NULL, updated_at = ?
+            """UPDATE tool_operations SET result_json = NULL, updated_at = ?
                WHERE operation_id = ? AND task_id = ?
                  AND status = 'completed' AND result_json IS NOT NULL""",
             (now(), operation_id, task_id),
