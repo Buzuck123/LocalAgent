@@ -1074,6 +1074,20 @@ def _is_context_overflow_error(error: BaseException) -> bool:
     return any(marker in text for marker in markers)
 
 
+def _llm_summary_preserves_factual_projection(candidate: str, factual_summary: str) -> bool:
+    """Accept lossy LLM compaction only when every deterministic fact survives verbatim.
+
+    This deliberately conservative check prefers a larger deterministic summary
+    over a shorter paraphrase that may have omitted a path, value, error or result.
+    """
+    candidate_text = str(candidate or "")
+    source_lines = [
+        line.strip() for line in str(factual_summary or "").splitlines()[2:]
+        if line.strip()
+    ]
+    return bool(candidate_text.strip()) and all(line in candidate_text for line in source_lines)
+
+
 def _compact_context_summary_with_llm(goal: str, factual_summary: str,
                                       reasoning: bool = True, model: str | None = None) -> str | None:
     """LLM compaction over the deterministic factual projection; never replaces the raw archive."""
@@ -1083,7 +1097,7 @@ def _compact_context_summary_with_llm(goal: str, factual_summary: str,
             {"role": "user", "content": (
                 "Точный исходный запрос пользователя:\n" + str(goal or "")[:20000] +
                 "\n\nДетерминированная фактическая проекция истории:\n" +
-                str(factual_summary or "")[:50000]
+                str(factual_summary or "")
             )},
         ], None, reasoning=reasoning, model=model)
         message = response.get("message", {}) if isinstance(response, dict) else {}
@@ -6555,7 +6569,7 @@ class Agent:
                         task["user_message"] if state.get("execution_mode") == "simple" else str((current_step(plan) or {}).get("task_prompt") or (current_step(plan) or {}).get("description") or "Текущий этап"),
                         summary, reasoning=reasoning, model=summary_model,
                     )
-                    if llm_summary and estimate_tokens(
+                    if llm_summary and _llm_summary_preserves_factual_projection(llm_summary, summary) and estimate_tokens(
                         [{"role": "system", "content": llm_summary}], model=selected_model
                     ) < estimate_tokens(
                         [{"role": "system", "content": summary}], model=selected_model
