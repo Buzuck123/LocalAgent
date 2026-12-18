@@ -917,6 +917,52 @@ def _active_terminal_operation_blocker(conversation_id, *, terminal_command=None
     }
 
 
+def _canonical_tool_arguments(value):
+    """Serialize tool arguments deterministically for journal/checkpoint binding."""
+    if not isinstance(value, dict):
+        raise ValueError("Аргументы инструмента должны быть объектом")
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
+
+
+def _validate_tool_operation_binding(operation, current_tool, pending_calls, task_id):
+    """Reject a journal receipt unless it is bound to this exact task and call."""
+    if not isinstance(operation, dict) or not isinstance(current_tool, dict):
+        raise ValueError("Отсутствует запись операции или текущий вызов")
+    operation_id = current_tool.get("operation_id")
+    if not isinstance(operation_id, str) or not operation_id:
+        raise ValueError("У текущего вызова отсутствует operation_id")
+    if operation.get("operation_id") != operation_id:
+        raise ValueError("operation_id записи журнала не совпадает с checkpoint")
+    if operation.get("task_id") != task_id:
+        raise ValueError("Запись журнала принадлежит другой задаче")
+    tool_name = current_tool.get("name")
+    if not isinstance(tool_name, str) or not tool_name:
+        raise ValueError("В checkpoint отсутствует имя инструмента")
+    if operation.get("tool_name") != tool_name:
+        raise ValueError("Имя инструмента в журнале не совпадает с checkpoint")
+    index = current_tool.get("index")
+    if isinstance(index, bool) or not isinstance(index, int) or index < 0:
+        raise ValueError("Некорректный индекс текущего вызова")
+    if not isinstance(pending_calls, list) or index >= len(pending_calls):
+        raise ValueError("Индекс текущего вызова выходит за пределы pending_calls")
+    pending = pending_calls[index]
+    if not isinstance(pending, dict):
+        raise ValueError("Повреждён pending call")
+    if pending.get("name") != tool_name:
+        raise ValueError("Имя инструмента не совпадает с pending call")
+    current_arguments = current_tool.get("arguments")
+    pending_arguments = pending.get("arguments")
+    if _canonical_tool_arguments(current_arguments) != _canonical_tool_arguments(pending_arguments):
+        raise ValueError("Аргументы current_tool не совпадают с pending call")
+    try:
+        journal_arguments = json.loads(operation.get("arguments_json") or "")
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise ValueError("Аргументы операции в журнале повреждены") from exc
+    if _canonical_tool_arguments(journal_arguments) != _canonical_tool_arguments(current_arguments):
+        raise ValueError("Аргументы операции в журнале не совпадают с checkpoint")
+    return index, tool_name, current_arguments
+
+
 def _restore_tool_operation_payload(record, tool_name, arguments, diagnosis_state=None):
     """Convert a durable journal receipt into the normal tool message payload."""
     if isinstance(record, dict) and isinstance(record.get(_TOOL_OPERATION_ERROR_KEY), dict):
@@ -5514,21 +5560,15 @@ class Agent:
 
                     if operation and operation.get("status") == "completed":
                         try:
-                            stored_result = json.loads(operation["result_json"])
-                            index = current_tool["index"]
-                            tool_name = current_tool.get("name", operation.get("tool_name", "unknown"))
-                            tool_arguments = current_tool.get("arguments", {})
+                            index, tool_name, tool_arguments = _validate_tool_operation_binding(
+                                operation, current_tool, checkpoint.get("pending_calls"), task_id
+                            )
+                            stored_result = json.loads(operation.get("result_json") or "")
+                            if not isinstance(stored_result, dict):
+                                raise ValueError("Результат операции должен быть JSON-объектом")
                             saved_messages = checkpoint.get("messages")
-                            pending = checkpoint.get("pending_calls")
-
-                            if (
-                                not isinstance(index, int)
-                                or index < 0
-                                or not isinstance(saved_messages, list)
-                                or not isinstance(pending, list)
-                                or index >= len(pending)
-                            ):
-                                raise ValueError("Некорректные данные операции")
+                            if not isinstance(saved_messages, list):
+                                raise ValueError("Некорректная история checkpoint")
 
                             recovered_payload = _restore_tool_operation_payload(
                                 stored_result, tool_name, tool_arguments, checkpoint
