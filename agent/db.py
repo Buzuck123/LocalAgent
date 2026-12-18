@@ -688,7 +688,8 @@ def acknowledge_tool_operation_checkpointed(operation_id: str, task_id: str) -> 
 
     The checkpoint is inspected and the journal payload cleared in one SQLite
     transaction. A caller cannot acknowledge an operation merely by supplying
-    its ID: the matching tool receipt must already be durably present.
+    its ID: the matching tool receipt must already be durably present. Compact
+    terminal summaries that close an earlier interactive handoff are retained.
     """
     if not isinstance(operation_id, str) or not operation_id:
         raise ValueError("operation_id is required")
