@@ -997,9 +997,11 @@ def _validate_tool_operation_binding(operation, current_tool, checkpoint, task_i
     """Reject a journal receipt unless it is bound to this exact task and call."""
     if not isinstance(operation, dict) or not isinstance(current_tool, dict):
         raise ValueError("Отсутствует запись операции или текущий вызов")
-    operation_id = current_tool.get("operation_id")    if not isinstance(operation_id, str) or not operation_id:
+    operation_id = current_tool.get("operation_id")
+    if not isinstance(operation_id, str) or not operation_id:
         raise ValueError("У текущего вызова отсутствует operation_id")
-    if operation.get("operation_id") != operation_id:        raise ValueError("operation_id записи журнала не совпадает с checkpoint")
+    if operation.get("operation_id") != operation_id:
+        raise ValueError("operation_id записи журнала не совпадает с checkpoint")
     if operation.get("task_id") != task_id:
         raise ValueError("Запись журнала принадлежит другой задаче")
     tool_name = current_tool.get("name")
@@ -1996,10 +1998,12 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
                                 action = "recovery_failed"
                     except Exception as exc:
                         recovery = {
-                            "state": "recovery_failed", "action_attempted": action,                            "error": f"{type(exc).__name__}: {str(exc)[:1000]}", "verified": False,
+                            "state": "recovery_failed", "action_attempted": action,
+                            "error": f"{type(exc).__name__}: {str(exc)[:1000]}", "verified": False,
                         }
                         action = "recovery_failed"
-                    tool_result = {"action": action, "recovery": recovery}                    actions.append({"action": action_map[tool_name], "reason": reason, "result": recovery})
+                    tool_result = {"action": action, "recovery": recovery}
+                    actions.append({"action": action_map[tool_name], "reason": reason, "result": recovery})
                 else:
                     tool_result = {"ok": False, "error": "Недоступный диагностический инструмент."}
 
@@ -2997,8 +3001,10 @@ def _ask_model_tool(arguments, *, conversation_id, context_messages, main_model,
         )
     return result
 
+
 PLAN_CONTEXT_MARKER = "[LOCAL_AGENT_PLAN_CONTEXT]"
-PLAN_SYSTEM_PROMPT = """You are LocalAgent's Planner. All generated plan content must be in English, regardless of the language of the original user request. Translate the user's intent into English internally, while preserving exact names, paths, commands, quoted literals, and other source identifiers. Create a concise execution plan for LocalAgent.
+
+PLAN_SYSTEM_PROMPT = ""You are LocalAgent's Planner. All generated plan content must be in English, regardless of the language of the original user request. Translate the user's intent into English internally, while preserving exact names, paths, commands, quoted literals, and other source identifiers. Create a concise execution plan for LocalAgent.
 Do not create a final-answer, final-report, or user-facing summary stage. The final response is produced after the plan is resolved, outside the plan.
 Return a SIMPLE numbered or bulleted plain-text list. Do NOT return JSON, code fences, ids, dependencies, acceptance checks, or other metadata.
 Use only top-level numbered or bulleted entries as stage boundaries; indented bullets are details of their parent stage, never separate stages. Each stage must be a self-contained task specification: identify its input data or existing project state, the concrete work to perform, and the observable result to produce. A stage must be executable independently without seeing the user's overall request. Keep each stage independently reviewable. Use a plan only when the work genuinely has multiple distinct stages; do not create a one-stage plan. For complex tasks, usually use 3-6 stages. Do not split work into tiny tool-level actions. Do not put the entire project implementation into the first stage; keep stages distinct and avoid making an early stage a vague instruction to "build the project". Do not plan every implementation detail in advance; leave details of later stages to be refined when they become current. Keep stages in a sensible order, but do not invent dependencies or filenames.
@@ -3008,13 +3014,13 @@ Never replace a directory existence check with a fabricated marker file. Do not 
 Do not execute the task; only plan it.
 """
 
-STEP_TASK_PROMPT_SYSTEM = """You are LocalAgent's Planner. Write the task_prompt in English, regardless of the user's language. Preserve exact identifiers, paths, commands, and literal source strings. Prepare a concise working instruction for the current plan step.
+STEP_TASK_PROMPT_SYSTEM = ""You are LocalAgent's Planner. Write the task_prompt in English, regardless of the user's language. Preserve exact identifiers, paths, commands, and literal source strings. Prepare a concise working instruction for the current plan step.
 Use the original goal, current step, and expected result.
 Describe only the concrete work and observable checks needed for this step. Do not repeat general agent/tool rules or instructions for other stages.
 Return only JSON, without Markdown: {"task_prompt":"Concrete work and checks for this step"}
 """
 
-STEP_REVIEW_SYSTEM_PROMPT = """You are the PROJECT PLANNER and REVIEWER, not the Executor. All decisions, reasons, revised stage instructions, revised plan stages, and handoffs must be written in English. Preserve exact identifiers, paths, commands, and quoted evidence literally.
+STEP_REVIEW_SYSTEM_PROMPT = ""You are the PROJECT PLANNER and REVIEWER, not the Executor. All decisions, reasons, revised stage instructions, revised plan stages, and handoffs must be written in English. Preserve exact identifiers, paths, commands, and quoted evidence literally.
 You own the user's complete goal and direct the project from beginning to end. You receive the original task, a compact outline of all stages and their statuses, the current stage's expected result, and the Executor's report. Compare the report with the stage expectation in the context of the overall goal and remaining plan.
 
 Do not implement the project, write or edit its source files, or perform the Executor's work. Your role is to plan, review, verify at a sensible top level, and decide the next action. You may use tools to inspect/check the result. If this stage was expected to create files, verify that the expected files exist and are non-empty, and inspect the project/file structure as needed. For code, run syntax/build checks and tests when the stage required tests or the Executor says tests were created/run. For tables or databases, inspect their structure and basic integrity. Use judgment: do not exhaustively read large files, dump whole datasets into context, or perform a needless audit. The task_project_root field in the review payload identifies the exact project root; run project checks from that directory and do not inspect or alter parent/shared workspace paths. Do not create commits, switch branches, reset, clean, rebase, or rewrite Git history; LocalAgent manages stage checkpoints. These checks guide your decision; they are not a rigid controller quality gate. You may accept a useful partial result even if it is not perfect, then adapt the next stage or remaining plan to the actual state.
@@ -3994,8 +4000,10 @@ def _review_step(
                 tool_calls = assistant_message.get("tool_calls") or []
                 if not tool_calls:
                     content = assistant_message.get("content", "")
-                    break                for call in tool_calls:
-                    function = call.get("function", {}) if isinstance(call, dict) else {}                    tool_name = str(function.get("name") or "")
+                    break
+                for call in tool_calls:
+                    function = call.get("function", {}) if isinstance(call, dict) else {}
+                    tool_name = str(function.get("name") or "")
                     arguments, arguments_error = _parse_tool_arguments(function.get("arguments", {}))
                     if tool_name != "terminal":
                         tool_result = {"ok": False, "error": "Planner review may use terminal for checking only; project implementation belongs to Executor."}
@@ -4993,7 +5001,9 @@ class OllamaClient:
         except HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")[:1000]
             raise RuntimeError(
-                f"Ollama HTTP {exc.code}: {detail}"            ) from exc
+                f"Ollama HTTP {exc.code}: {detail}"
+            ) from exc
+
         except (URLError, TimeoutError) as exc:
             raise RuntimeError(
                 f"Cannot connect to Ollama at {self.base}: {exc}"
@@ -5992,7 +6002,9 @@ class Agent:
                     state["pause_reason"] = "needs_user_input"
                     state["clarification"] = {
                         "question": state["pending_question"],
-                        "reason": state["blocked_reason"],                        "answer": None,                        "resolved": False,
+                        "reason": state["blocked_reason"],
+                        "answer": None,
+                        "resolved": False,
                     }
                     save_checkpoint(state)
                     db.update_task(
@@ -6991,7 +7003,9 @@ class Agent:
                         "summary_model": summary_model,
                         "recent_interactions_kept": keep_recent,
                         "recent_uncompressed_budget_tokens": recent_budget_tokens,
-                    }                    summary_message = next((m for m in compacted if isinstance(m, dict) and m.get("role") == "system" and str(m.get("content", "")).startswith(CONTEXT_SUMMARY_MARKER)), None)                    if summary_message is not None:
+                    }
+                    summary_message = next((m for m in compacted if isinstance(m, dict) and m.get("role") == "system" and str(m.get("content", "")).startswith(CONTEXT_SUMMARY_MARKER)), None)
+                    if summary_message is not None:
                         summary_message["content"] = CONTEXT_SUMMARY_MARKER + "\n" + summary
                     messages = compacted
                     state["context_summary"] = summary
