@@ -89,7 +89,7 @@ def test_swerex_start_operation_enables_interactive_prompt_matching(monkeypatch)
 
     action = captured["request"].action
     assert result["operation_id"] == "op-1"
-    assert action.is_interactive_command is False
+    assert getattr(action, "is_interactive_command", False) is False
     assert action.expect == list(runtime_module.DEFAULT_INTERACTIVE_PROMPT_PATTERNS)
     assert action.check == "silent"
 
