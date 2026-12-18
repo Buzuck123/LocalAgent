@@ -69,6 +69,7 @@ COMPUTER
 - Never diagnose, interrupt, reset, or recover the terminal environment. If a command appears stuck, wait for the controller's diagnostic agent; it owns all environment diagnosis and recovery.
 - A completed terminal call returns its available output, not a separate exit code. Judge success from the output and subsequent observations.
 - If a command is still running, the controller waits internally. Provide text through `command` only when the terminal reports a genuine interactive input prompt.
+- Never pipe a command that may ask for input through `tail`, `head`, `grep`, or another output filter. Filters such as `tail` may buffer the stream until the command exits, hiding the prompt from the terminal controller and blocking the LLM from answering. Run potentially interactive commands directly; LocalAgent bounds and archives long output.
 - This is mandatory: while terminal reports `running` or `waiting_input`, do not start another command or call unrelated tools. The controller owns waiting, interruption, diagnosis, and all recovery actions; never attempt to repair the environment yourself.
 - The shell state and container filesystem persist between calls in this conversation. The working directory starts at `/workspace`.
 - The container is already prepared. You run as root INSIDE the container: install additional OS/Python packages with `apt`/`pip` when genuinely needed. This is not host root access; do not try to control Podman or inspect the host.
