@@ -370,7 +370,7 @@ def test_actual_ollama_overflow_for_text_load_suggests_next_chunk_and_removes_at
     assert len(messages) == 1
     receipt = json.loads(messages[0]["content"])
     assert receipt["result_id"] == "tr_text"
-    assert "меньшим length" in receipt["error"]
+    assert "smaller length" in receipt["error"]
     assert "start=next_start" in receipt["error"]
     assert receipt["file_not_loaded"] is True
 
@@ -414,13 +414,13 @@ def test_terminal_receipt_uses_plain_completed_output_without_archive_id():
     messages = _build_tool_messages("terminal", json.dumps({
         "ok": True,
         "result": {
-            "_terminal_text": "first line\r\nsecond line\r\n",
-            "_terminal_output": "first line\r\nsecond line\r\n",
+            "_terminal_text": "first line\\r\\nsecond line\\r\\n",
+            "_terminal_output": "first line\\r\\nsecond line\\r\\n",
             "state": "completed",
         },
         "result_id": "tr_receipt_1",
     }))
-    assert messages[0]["content"] == "first line\nsecond line\n"
+    assert messages[0]["content"] == "first line\\nsecond line\\n"
     assert "tr_receipt_1" not in messages[0]["content"]
 
 
@@ -498,4 +498,3 @@ def test_stage_reviewer_tool_receipt_uses_current_tool_name(monkeypatch):
 
     assert decision["decision"] == "complete_step"
     assert len(calls) == 2
-
