@@ -990,3 +990,13 @@ def test_progressing_command_is_not_diagnosed_by_legacy_max_wait(monkeypatch):
     assert len(polls) == 4
     assert result["state"] == "completed"
     assert result["_diagnostic_due"] is False
+
+
+def test_terminal_diagnostic_tool_descriptions_are_english():
+    tools = core._terminal_diagnostic_tools([
+        {"action": "interrupt_operation"},
+        {"action": "reset_bash_session"},
+    ])
+    restart = next(item["function"] for item in tools if item["function"]["name"] == "restart_sandbox_container")
+    assert restart["description"] == "Restart the sandbox container. The controller will verify the action's result."
+    assert not any("\\u0400" <= char <= "\\u04ff" for item in tools for char in item["function"]["description"])
