@@ -15,16 +15,16 @@ def build_context_package(llm_call, knowledge: str, stage: dict,
     from .context import estimate_tokens
 
     payload = (
-        f"Project knowledge (authoritative description, not guaranteed to match files):\\n{knowledge}\\n\\n"
-        f"Current stage:\\n{stage.get('description', '')}\\n"
-        f"Expected result:\\n{stage.get('expected_result', '')}\\n"
-        f"Success criteria:\\n{stage.get('success_criteria', [])}\\n"
-        f"Executor stage instruction:\\n{stage.get('task_prompt', '')}"
+        f"Project knowledge (authoritative description, not guaranteed to match files):\n{knowledge}\n\n"
+        f"Current stage:\n{stage.get('description', '')}\n"
+        f"Expected result:\n{stage.get('expected_result', '')}\n"
+        f"Success criteria:\n{stage.get('success_criteria', [])}\n"
+        f"Executor stage instruction:\n{stage.get('task_prompt', '')}"
     )
     budget = max(1, int(token_budget)) if token_budget is not None else None
     if budget is not None:
         payload += (
-            f"\\n\\nHARD OUTPUT LIMIT: no more than {budget} tokens, estimated with the "
+            f"\n\nHARD OUTPUT LIMIT: no more than {budget} tokens, estimated with the "
             "same conservative tokenizer used by LocalAgent. This is a strict limit."
         )
     messages = [
@@ -39,7 +39,7 @@ def build_context_package(llm_call, knowledge: str, stage: dict,
             raise ValueError("Context Builder returned an empty Context Package")
         if budget is None:
             if len(content) > max_chars:
-                content = content[:max_chars].rstrip() + "\\n\\n[Context Package trimmed to its configured character budget.]"
+                content = content[:max_chars].rstrip() + "\n\n[Context Package trimmed to its configured character budget.]"
             return content
         measured = estimate_tokens([{"role": "user", "content": content}], model=model)
         if measured <= budget and len(content) <= max_chars:
