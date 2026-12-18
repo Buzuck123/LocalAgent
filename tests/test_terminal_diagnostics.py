@@ -53,6 +53,47 @@ def test_terminal_waits_through_silence_until_internal_checkpoint(monkeypatch):
     assert result["state"] == "running"
 
 
+def test_swerex_start_operation_enables_interactive_prompt_matching(monkeypatch):
+    import asyncio
+    import sys
+    import types
+    from types import SimpleNamespace
+    from agent import sandbox_runtime as runtime_module
+
+    captured = {}
+
+    class FakeBashAction:
+        def __init__(self, **kwargs):
+            self.__dict__.update(kwargs)
+
+    class FakeStartOperationRequest:
+        def __init__(self, *, action, idempotency_key):
+            self.action = action
+            self.idempotency_key = idempotency_key
+
+    abstract = types.ModuleType("swerex.runtime.abstract")
+    abstract.BashAction = FakeBashAction
+    abstract.StartOperationRequest = FakeStartOperationRequest
+    monkeypatch.setitem(sys.modules, "swerex.runtime.abstract", abstract)
+
+    class FakeRuntime:
+        async def start_operation(self, request):
+            captured["request"] = request
+            return {"operation_id": "op-1", "state": "running"}
+
+    runtime = object.__new__(runtime_module.SwerexRemoteRuntime)
+    runtime._runtime = FakeRuntime()
+    runtime._call = lambda awaitable, timeout=180: asyncio.run(awaitable)
+
+    result = runtime.start_operation("npm create vite@latest .")
+
+    action = captured["request"].action
+    assert result["operation_id"] == "op-1"
+    assert action.is_interactive_command is True
+    assert action.expect == list(runtime_module.DEFAULT_INTERACTIVE_PROMPT_PATTERNS)
+    assert action.check == "silent"
+
+
 def test_terminal_returns_control_for_interactive_prompts_and_accepts_input(monkeypatch):
     import agent.sandbox_manager as sandbox_module
     from types import SimpleNamespace
