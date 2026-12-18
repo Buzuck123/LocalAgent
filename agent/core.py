@@ -2094,13 +2094,13 @@ def _verify_or_recover_terminal_session(conversation_id, command):
                 "verified": True, "action": "reset_bash_session",
                 "recovery": {"state": "reset", "verified": True, "automatic": True},
                 "verification": verification,
-                "reason": "Проверка обнаружила отсутствующую main-сессию и автоматически пересоздала её.",
+                "reason": "Verification found that the main session was missing and recreated it automatically.",
             }
         return {"verified": True, "action": None, "verification": verification}
     reason = (
-        "Bash-сессия не прошла проверочную команду после выполнения "
-        + str(command or "терминальной операции")[:500]
-        + ": " + str(verification.get("error") or "причина не определена")
+        "The Bash session failed its verification command after executing "
+        + str(command or "terminal operation")[:500]
+        + ": " + str(verification.get("error") or "reason not specified")
     )
     try:
         recovery = sandbox_manager.reset_terminal_session(
