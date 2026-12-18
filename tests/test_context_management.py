@@ -218,16 +218,16 @@ def test_llm_context_compaction_preserves_exact_goal_and_uses_model_summary(monk
     captured = {}
     def fake_chat(messages, tools=None, reasoning=True, model=None, target_client=None):
         captured["messages"] = messages
-        return {"message": {"content": "Факты: файл app.py создан и тесты пройдены."}}
+        return {"message": {"content": "Facts: app.py was created and the tests passed."}}
     monkeypatch.setattr(core, "_client_chat", fake_chat)
     summary = core._compact_context_summary_with_llm(
         "Создай приложение и проверь его.",
         "История: вызов terminal создал app.py; pytest завершился успешно.",
     )
-    assert summary.startswith("Сжатое состояние работы (LLM-компактизация):")
+    assert summary.startswith("Compacted working state (LLM compaction):")
     assert "Создай приложение и проверь его." not in summary
-    assert "Файл app.py" in summary or "файл app.py" in summary
-    assert "Детерминированная фактическая проекция" in captured["messages"][1]["content"]
+    assert "app.py was created" in summary
+    assert "Deterministic factual projection" in captured["messages"][1]["content"]
 
 
 def test_llm_context_compaction_falls_back_when_model_returns_empty(monkeypatch):
@@ -997,3 +997,16 @@ def test_event_archive_condensation_cannot_reference_message_archive_id():
     )
     with pytest.raises(ValueError, match="отсутствующее, чужое или будущее"):
         validate_event_archive(archive)
+
+def test_internal_llm_prompts_enforce_english_language_policy():
+    from agent import core
+    from agent import context_builder
+
+    assert "All internal agent-to-LLM communication MUST be in English" in core.SYSTEM_PROMPT
+    assert "state summary in English" in core.CONTEXT_COMPACTION_SYSTEM_PROMPT
+    assert "All generated plan content must be in English" in core.PLAN_SYSTEM_PROMPT
+    assert "task_prompt in English" in core.STEP_TASK_PROMPT_SYSTEM
+    assert "must be written in English" in core.STEP_REVIEW_SYSTEM_PROMPT
+    assert "final stage report must be in English" in core.SYSTEM_PROMPT
+    assert "package in English" in context_builder.SYSTEM_PROMPT
+    assert "diagnostic reasoning and free-text responses must be in English" in core.TERMINAL_DIAGNOSTIC_SYSTEM_PROMPT
