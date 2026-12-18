@@ -5972,6 +5972,13 @@ class Agent:
                 state.pop("pause_reason", None)
                 state["activity"] = "Терминальная операция и Bash-сессия проверены; продолжение задачи"
                 save_checkpoint(state)
+                try:
+                    db.acknowledge_tool_operation_checkpointed(receipt_id, task_id)
+                except Exception as archive_exc:
+                    logger.warning(
+                        "Could not release diagnostically recovered journal payload %s (%s)",
+                        receipt_id, type(archive_exc).__name__,
+                    )
                 # The loop uses these local cursors; advance them together with the durable checkpoint.
                 phase = state["phase"]
                 pending_calls = state["pending_calls"]
