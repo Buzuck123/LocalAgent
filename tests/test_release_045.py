@@ -76,17 +76,9 @@ def test_retired_copy_file_tool_is_not_registered_or_dispatched():
         tools.dispatch_tool("copy_file", {"source": "/work/a.txt", "destination": "/workspace/a.txt"})
 
 
-def test_copy_file_rejects_symlinks_and_path_traversal(tmp_path, monkeypatch):
-    root = tmp_path / "workspace"
-    root.mkdir()
-    outside = tmp_path / "outside.txt"
-    outside.write_text("secret", encoding="utf-8")
-    (root / "link.txt").symlink_to(outside)
-    monkeypatch.setattr(tools, "settings", SimpleNamespace(workspace_path=root.resolve()))
-    with pytest.raises(ValueError):
-        tools.dispatch_tool("copy_file", {"source": "link.txt", "destination": "copy.txt"})
-    with pytest.raises(ValueError):
-        tools.dispatch_tool("copy_file", {"source": "../outside.txt", "destination": "copy.txt"})
+def test_publish_file_rejects_empty_source_path():
+    with pytest.raises(ValueError, match="source_path is required"):
+        tools.dispatch_tool("publish_file", {"source_path": ""}, conversation_id="conversation")
 
 
 def test_load_file_for_model_returns_native_image_attachment(tmp_path, monkeypatch):
