@@ -251,7 +251,7 @@ def test_direct_file_load_is_trimmed_to_remaining_context_budget():
     assert len(result["extracted_text"]) < 180000
     assert result["has_more"] is True
     assert result["next_start"] == result["end_char"]
-    assert "автоматически уменьшен" in result["note"]
+    assert "automatically shortened" in result["note"]
 
 
 def test_direct_file_load_fits_when_context_has_room():
@@ -281,7 +281,7 @@ def test_actual_context_overflow_removes_direct_file_payload():
     assert len(messages) == 2
     payload = json.loads(messages[-1]["content"])
     assert payload["ok"] is False
-    assert "переполнении контекстного окна" in payload["error"]
+    assert "context-window overflow" in payload["error"]
 
 
 def test_context_growth_forecast_adds_observed_input_growth_and_response_reserve():
@@ -374,7 +374,7 @@ def test_compact_tool_output_preserves_diagnostics_and_bounds_size():
     compacted = compact_tool_output(output, 1200, "compile")
     assert len(compacted) <= 1200
     assert "ERROR: compiler failed at src/main.py:42" in compacted
-    assert "полный результат доступен через get_tool_result" in compacted
+    assert "the full result is available through get_tool_result" in compacted
 
 
 def test_full_tool_result_replaces_compact_receipt_in_place():
@@ -508,7 +508,7 @@ def test_file_context_guard_drops_optional_visuals_before_rejecting_text(monkeyp
     )
     assert result["ok"] is True
     assert result["_model_attachments"] == []
-    assert "Визуальные страницы" in result["note"]
+    assert "Visual pages" in result["note"]
 
 
 def test_file_context_budget_can_exceed_old_fixed_32k_limit_when_window_allows():
@@ -610,10 +610,10 @@ def test_llm_compaction_must_preserve_every_deterministic_fact_verbatim():
     facts = (
         "[LOCAL_AGENT_CONTEXT_SUMMARY_V3]\n"
         "header\n"
-        "Вызов инструмента: terminal command=pytest\n"
-        "Результат terminal: exit_code=0, stdout=ALL_TESTS_PASSED"
+        "Tool call: terminal command=pytest\n"
+        "Tool result terminal: exit_code=0, stdout=ALL_TESTS_PASSED"
     )
-    complete = "Состояние:\nВызов инструмента: terminal command=pytest\nРезультат terminal: exit_code=0, stdout=ALL_TESTS_PASSED"
+    complete = "State:\nTool call: terminal command=pytest\nTool result terminal: exit_code=0, stdout=ALL_TESTS_PASSED"
     incomplete = "Состояние: pytest завершился успешно."
 
     assert _llm_summary_preserves_factual_projection(complete, facts) is True
@@ -741,8 +741,8 @@ def test_llm_compaction_allows_paraphrase_when_exact_evidence_anchors_survive():
 
     facts = (
         "[LOCAL_AGENT_CONTEXT_SUMMARY_V3]\nheader\n"
-        'Вызов инструмента: terminal {"command": "pytest -q tests/test_api.py", "path": "src/api.py"}\n'
-        'Результат terminal [result_id=tr_0123456789abcdef]: {"exit_code": 0, "state": "exited"}'
+        'Tool call: terminal {"command": "pytest -q tests/test_api.py", "path": "src/api.py"}\n'
+        'Tool result terminal [result_id=tr_0123456789abcdef]: {"exit_code": 0, "state": "exited"}'
     )
     paraphrased = (
         "Проверка API выполнена через terminal: pytest -q tests/test_api.py. "
@@ -757,8 +757,8 @@ def test_llm_compaction_rejects_missing_exact_result_id_or_path():
 
     facts = (
         "[LOCAL_AGENT_CONTEXT_SUMMARY_V3]\nheader\n"
-        'Вызов инструмента: terminal {"command": "pytest -q", "path": "src/api.py"}\n'
-        'Результат terminal [result_id=tr_0123456789abcdef]: {"exit_code": 1, "state": "exited"}'
+        'Tool call: terminal {"command": "pytest -q", "path": "src/api.py"}\n'
+        'Tool result terminal [result_id=tr_0123456789abcdef]: {"exit_code": 1, "state": "exited"}'
     )
     missing_id = (
         "terminal запустил pytest -q для src/api.py; "
