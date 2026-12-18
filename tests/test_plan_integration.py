@@ -21,6 +21,7 @@ def test_planner_review_accepts_and_checkpoints_stages(tmp_path, monkeypatch):
             max_tool_rounds=10,
             auto_resume_tasks=False,
             workspace_path=workspace,
+            ollama_context_fallback=65536,
         ),
     )
     # Injected clients use the deterministic route hook; this test explicitly
