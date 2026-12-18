@@ -1223,25 +1223,110 @@ def _llm_summary_preserves_factual_projection(candidate: str, factual_summary: s
     )
 
 
-def _compact_context_summary_with_llm(goal: str, factual_summary: str,
-                                      reasoning: bool = True, model: str | None = None) -> str | None:
-    """LLM compaction over the deterministic factual projection; never replaces the raw archive."""
+def _compact_context_summary_with_llm(
+    goal: str,
+    factual_summary: str,
+    reasoning: bool = True,
+    model: str | None = None,
+    input_budget_tokens: int | None = None,
+) -> str | None:
+    """Compact a factual projection, chunking it when the summarizer window is smaller.
+
+    Every chunk is checked against its own source facts. A failed or incomplete
+    chunk falls back to its deterministic source instead of disappearing.
+    """
     try:
-        response = _client_chat([
-            {"role": "system", "content": CONTEXT_COMPACTION_SYSTEM_PROMPT},
-            {"role": "user", "content": (
-                "Точный исходный запрос пользователя:\n" + str(goal or "")[:20000] +
-                "\n\nДетерминированная фактическая проекция истории:\n" +
-                str(factual_summary or "")
-            )},
-        ], None, reasoning=reasoning, model=model)
-        message = response.get("message", {}) if isinstance(response, dict) else {}
-        summary = str(message.get("content", "") if isinstance(message, dict) else "").strip()
+        system_message = {"role": "system", "content": CONTEXT_COMPACTION_SYSTEM_PROMPT}
+        goal_text = str(goal or "")
+        source_text = str(factual_summary or "")
+        source_lines = [line for line in source_text.splitlines()[2:] if line.strip()]
+        if input_budget_tokens is None:
+            user_content = (
+                "Точный исходный запрос пользователя:\n" + goal_text[:20000] +
+                "\n\nДетерминированная фактическая проекция истории:\n" + source_text
+            )
+            response = _client_chat(
+                [system_message, {"role": "user", "content": user_content}],
+                None, reasoning=reasoning, model=model,
+            )
+            message = response.get("message", {}) if isinstance(response, dict) else {}
+            summary = str(message.get("content", "") if isinstance(message, dict) else "").strip()
+            if not summary or len(summary) > 24000:
+                return None
+            return "Сжатое состояние работы (LLM-компактизация):\n" + summary
+
+        budget = max(512, int(input_budget_tokens))
+        # The full task is already retained in the working conversation. A short
+        # goal reminder is sufficient here and leaves room for factual source lines.
+        goal_text = goal_text[:3000]
+        user_prefix = (
+            "Точный запрос/цель задачи (краткий ориентир):\n" + goal_text +
+            "\n\nДетерминированные факты истории. Сохраняй точные пути, команды, "
+            "идентификаторы, значения, ошибки и результаты:\n"
+        )
+        fixed_tokens = estimate_tokens(
+            [system_message, {"role": "user", "content": user_prefix}],
+            model=model,
+        )
+        response_reserve = max(256, int(budget * 0.20))
+        chunk_budget = max(128, budget - fixed_tokens - response_reserve)
+
+        chunks: list[list[str]] = []
+        current: list[str] = []
+        current_tokens = 0
+        for line in source_lines:
+            line_tokens = estimate_tokens([{"role": "user", "content": line}], model=model)
+            if current and current_tokens + line_tokens > chunk_budget:
+                chunks.append(current)
+                current = []
+                current_tokens = 0
+            current.append(line)
+            current_tokens += line_tokens
+        if current:
+            chunks.append(current)
+        if not chunks:
+            return None
+
+        compacted_chunks: list[str] = []
+        for chunk in chunks:
+            chunk_source = (
+                "[LOCAL_AGENT_CONTEXT_SUMMARY_V3]\n"
+                "Chunk of the deterministic factual projection.\n"
+                + "\n".join(chunk)
+            )
+            response = _client_chat(
+                [
+                    system_message,
+                    {
+                        "role": "user",
+                        "content": user_prefix + "\n".join(chunk),
+                    },
+                ],
+                None, reasoning=reasoning, model=model,
+            )
+            message = response.get("message", {}) if isinstance(response, dict) else {}
+            candidate = str(message.get("content", "") if isinstance(message, dict) else "").strip()
+            candidate_tokens = estimate_tokens(
+                [{"role": "assistant", "content": candidate}], model=model,
+            ) if candidate else 0
+            if (
+                candidate
+                and candidate_tokens <= response_reserve
+                and _llm_summary_preserves_factual_projection(candidate, chunk_source)
+            ):
+                compacted_chunks.append(candidate)
+            else:
+                compacted_chunks.append("\n".join(chunk))
+
+        summary = "\n\n".join(compacted_chunks).strip()
         if not summary or len(summary) > 24000:
             return None
         return "Сжатое состояние работы (LLM-компактизация):\n" + summary
     except Exception as exc:
-        logger.warning("LLM context compaction failed; deterministic summary retained (%s)", type(exc).__name__)
+        logger.warning(
+            "LLM context compaction failed; deterministic summary retained (%s)",
+            type(exc).__name__,
+        )
         return None
 
 
