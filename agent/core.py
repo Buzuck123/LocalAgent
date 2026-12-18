@@ -37,7 +37,7 @@ from .context import (
     compact_messages, CONTEXT_SUMMARY_MARKER, retrieve_tool_result_fragment,
     ensure_event_ids, deduplicate_event_ids, context_growth_forecast, estimate_tokens,
     compact_tool_output, calculate_recent_interaction_count, append_event_archive,
-    latest_archived_messages, append_condensation_event,
+    latest_archived_messages, append_condensation_event, validate_event_archive,
 )
 from .terminal_diagnostics import build_diagnostic_context
 from .planning import (
@@ -6826,6 +6826,7 @@ class Agent:
                 # The event log is append-only. Every source event has a stable ID;
                 # condensations explicitly list the IDs replaced in the active view.
                 event_archive = state.setdefault("event_archive", [])
+                validate_event_archive(event_archive)
                 ensure_event_ids(messages)
                 event_scope_id = state.get("executor_context_id")
                 appended_events = append_event_archive(event_archive, messages, scope_id=event_scope_id)
