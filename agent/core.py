@@ -997,8 +997,7 @@ def _validate_tool_operation_binding(operation, current_tool, checkpoint, task_i
     """Reject a journal receipt unless it is bound to this exact task and call."""
     if not isinstance(operation, dict) or not isinstance(current_tool, dict):
         raise ValueError("Отсутствует запись операции или текущий вызов")
-    operation_id = current_tool.get("operation_id")
-    if not isinstance(operation_id, str) or not operation_id:
+    operation_id = current_tool.get("operation_id")    if not isinstance(operation_id, str) or not operation_id:
         raise ValueError("У текущего вызова отсутствует operation_id")
     if operation.get("operation_id") != operation_id:        raise ValueError("operation_id записи журнала не совпадает с checkpoint")
     if operation.get("task_id") != task_id:
@@ -1368,8 +1367,8 @@ def _compact_context_summary_with_llm(
         source_lines = [line for line in source_text.splitlines()[2:] if line.strip()]
         if input_budget_tokens is None:
             user_content = (
-                "Точный исходный запрос пользователя:\n" + goal_text[:20000] +
-                "\n\nДетерминированная фактическая проекция истории:\n" + source_text
+                "Exact original user request (source text; do not restate):\n" + goal_text[:20000] +
+                "\n\nDeterministic factual projection of the history:\n" + source_text
             )
             response = _client_chat(
                 [system_message, {"role": "user", "content": user_content}],
@@ -1379,7 +1378,7 @@ def _compact_context_summary_with_llm(
             summary = str(message.get("content", "") if isinstance(message, dict) else "").strip()
             if not summary or len(summary) > 24000:
                 return None
-            return "Сжатое состояние работы (LLM-компактизация):\n" + summary
+            return "Compacted working state (LLM compaction):\n" + summary
 
         budget = max(512, int(input_budget_tokens))
         # The full task is already retained in the working conversation. A short
@@ -1545,11 +1544,11 @@ def _terminal_diagnostic_tools(actions):
     """Expose recovery actions one stage at a time; observations stay available."""
     tools = [
         {"type": "function", "function": {"name": "get_additional_terminal_diagnostics",
-         "description": "Подождать и получить свежий снимок состояния операции, runtime и контейнера.",
+         "description": "Wait and collect a fresh snapshot of the operation, runtime, and container.",
          "parameters": {"type": "object", "properties": {"reason": {"type": "string", "maxLength": 500}},
                         "required": ["reason"], "additionalProperties": False}}},
         {"type": "function", "function": {"name": "diagnostic_terminal",
-         "description": "Проверить результат исходной команды в отдельной Bash-сессии безопасной read-only командой.",
+         "description": "Verify the original command's result in a separate Bash session using a safe read-only command.",
          "parameters": {"type": "object", "properties": {"command": {"type": "string", "minLength": 1, "maxLength": 2000}},
                         "required": ["command"], "additionalProperties": False}}},
     ]
@@ -1559,9 +1558,9 @@ def _terminal_diagnostic_tools(actions):
     }
     recovery = None
     if "interrupt_operation" not in attempted:
-        recovery = ("interrupt_terminal_operation", "Прервать зависшую операцию")
+        recovery = ("interrupt_terminal_operation", "Interrupt the stuck operation")
     elif "reset_bash_session" not in attempted:
-        recovery = ("reset_bash_session", "Пересоздать основную Bash-сессию")
+        recovery = ("reset_bash_session", "Recreate the primary Bash session")
     elif "restart_container" not in attempted:
         recovery = ("restart_sandbox_container", "Перезапустить sandbox-контейнер")
     if recovery:
@@ -1751,7 +1750,7 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
     ]
     messages = [messages[0], {
         "role": "user",
-        "content": "Краткая история предыдущих диагностических циклов:\n"
+        "content": "Brief history of previous diagnostic cycles:\n"
                    + json.dumps(history_summary, ensure_ascii=False, default=str)[:5000],
     }]
     model_report = dict(report)
@@ -1759,7 +1758,7 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
     model_report.pop("command", None)
     full_command = str(snapshot.get("command") or "")
     messages.append({"role": "user", "content":
-        "Исходная команда (полностью, без сокращения):\n" + full_command
+        "Original command (complete, unabridged):\n" + full_command
         + "\n\nКомпактная диагностическая картина. Исходная пользовательская задача намеренно не передаётся. "
         "Определи, что происходит, и выбери наблюдение или доступное на текущем этапе восстановление.\n"
         + json.dumps(model_report, ensure_ascii=False, default=str)[:18000]})
@@ -1997,8 +1996,7 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
                                 action = "recovery_failed"
                     except Exception as exc:
                         recovery = {
-                            "state": "recovery_failed", "action_attempted": action,
-                            "error": f"{type(exc).__name__}: {str(exc)[:1000]}", "verified": False,
+                            "state": "recovery_failed", "action_attempted": action,                            "error": f"{type(exc).__name__}: {str(exc)[:1000]}", "verified": False,
                         }
                         action = "recovery_failed"
                     tool_result = {"action": action, "recovery": recovery}                    actions.append({"action": action_map[tool_name], "reason": reason, "result": recovery})
@@ -2999,7 +2997,6 @@ def _ask_model_tool(arguments, *, conversation_id, context_messages, main_model,
         )
     return result
 
-
 PLAN_CONTEXT_MARKER = "[LOCAL_AGENT_PLAN_CONTEXT]"
 PLAN_SYSTEM_PROMPT = """You are LocalAgent's Planner. All generated plan content must be in English, regardless of the language of the original user request. Translate the user's intent into English internally, while preserving exact names, paths, commands, quoted literals, and other source identifiers. Create a concise execution plan for LocalAgent.
 Do not create a final-answer, final-report, or user-facing summary stage. The final response is produced after the plan is resolved, outside the plan.
@@ -3997,8 +3994,7 @@ def _review_step(
                 tool_calls = assistant_message.get("tool_calls") or []
                 if not tool_calls:
                     content = assistant_message.get("content", "")
-                    break
-                for call in tool_calls:
+                    break                for call in tool_calls:
                     function = call.get("function", {}) if isinstance(call, dict) else {}                    tool_name = str(function.get("name") or "")
                     arguments, arguments_error = _parse_tool_arguments(function.get("arguments", {}))
                     if tool_name != "terminal":
@@ -4997,8 +4993,7 @@ class OllamaClient:
         except HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")[:1000]
             raise RuntimeError(
-                f"Ollama HTTP {exc.code}: {detail}"
-            ) from exc
+                f"Ollama HTTP {exc.code}: {detail}"            ) from exc
         except (URLError, TimeoutError) as exc:
             raise RuntimeError(
                 f"Cannot connect to Ollama at {self.base}: {exc}"
@@ -5997,8 +5992,7 @@ class Agent:
                     state["pause_reason"] = "needs_user_input"
                     state["clarification"] = {
                         "question": state["pending_question"],
-                        "reason": state["blocked_reason"],
-                        "answer": None,                        "resolved": False,
+                        "reason": state["blocked_reason"],                        "answer": None,                        "resolved": False,
                     }
                     save_checkpoint(state)
                     db.update_task(
@@ -6997,8 +6991,7 @@ class Agent:
                         "summary_model": summary_model,
                         "recent_interactions_kept": keep_recent,
                         "recent_uncompressed_budget_tokens": recent_budget_tokens,
-                    }                    summary_message = next((m for m in compacted if isinstance(m, dict) and m.get("role") == "system" and str(m.get("content", "")).startswith(CONTEXT_SUMMARY_MARKER)), None)
-                    if summary_message is not None:
+                    }                    summary_message = next((m for m in compacted if isinstance(m, dict) and m.get("role") == "system" and str(m.get("content", "")).startswith(CONTEXT_SUMMARY_MARKER)), None)                    if summary_message is not None:
                         summary_message["content"] = CONTEXT_SUMMARY_MARKER + "\n" + summary
                     messages = compacted
                     state["context_summary"] = summary
