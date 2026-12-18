@@ -51,7 +51,7 @@ def build_context_package(llm_call, knowledge: str, stage: dict,
                     "role": "user",
                     "content": (
                         "Your previous Context Package exceeded the allocated budget. "
-                        "Rewrite your previous answer shorter; do not merely append a note. "
+                        "Rewrite it shorter; do not merely append a note. "
                         "Preserve stage-critical constraints, decisions, contracts, and exact file paths. "
                         "Remove background details first. Do not repeat the Project Knowledge or stage input. "
                         f"Attempt {attempt + 1}/{MAX_REDUCTION_ATTEMPTS}. "
