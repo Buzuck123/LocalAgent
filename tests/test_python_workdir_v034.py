@@ -13,13 +13,13 @@ def publish_environment(tmp_path, monkeypatch):
     root = tmp_path / "workspace"
     root.mkdir()
     monkeypatch.setattr(config, "settings", SimpleNamespace(workspace_path=root.resolve()))
-    payload = b"verified result\\n"
+    payload = b"verified result\n"
 
     class FakeSandboxManager:
         def execute(self, conversation_id, command, **kwargs):
             assert conversation_id == "conversation-1"
             if "stat -c" in command:
-                return {"exit_code": 0, "stdout": f"{len(payload)}\\n"}
+                return {"exit_code": 0, "stdout": f"{len(payload)}\n"}
             if "base64 -w0" in command:
                 return {"exit_code": 0, "stdout": base64.b64encode(payload).decode("ascii")}
             raise AssertionError(f"Unexpected sandbox command: {command}")
