@@ -4288,8 +4288,8 @@ def _create_plan_with_retries(user_message, max_attempts=3, reasoning=True, atta
                 planner_messages.append({
                     "role": "user",
                     "content": (
-                        f"The previous plan failed validation: {type(exc).__name__}: {exc}. "
-                        "Revise your previous answer. Preserve valid parts, fix the reported issue, "
+                        f"Previous plan validation failed: {type(exc).__name__}: {exc}. "
+                        "Correct the plan by revising your previous answer. Preserve valid parts, fix the reported issue, "
                         "and return the complete corrected plan in the required format. "
                         "Do not repeat the original request."
                     ),
@@ -5306,7 +5306,7 @@ def _client_for_task_record(task):
 
 def _resolve_initial_execution_mode(requested_mode: str, user_message: str, attachments=None, reasoning=True) -> str:
     """Resolve the initial route; later replanning remains independent of this preference."""
-    mode = str(requested_mode or "auto").strip().lower()
+    mode = "auto" if requested_mode is None else str(requested_mode).strip().lower()
     if mode not in {"auto", "planned", "simple"}:
         raise ValueError("initial_mode must be one of: auto, planned, simple")
     if mode == "planned":
