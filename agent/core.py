@@ -5950,8 +5950,8 @@ class Agent:
                     if saved_execution_mode == "simple":
                         plan = create_plan(task["user_message"], [{
                             "id": "simple_action",
-                            "description": "Выполнить запрос пользователя и проверить непосредственный результат",
-                            "expected_result": "Запрос выполнен либо дан точный ответ с подтверждением результата",
+                            "description": "Execute the user's request and inspect the immediate result",
+                            "expected_result": "The request is completed or an accurate answer is provided with supporting evidence",
                         }])
                     else:
                         raise ValueError("Checkpoint содержит историю выполнения, но не содержит валидного плана.")
@@ -6980,7 +6980,7 @@ class Agent:
                             except Exception as route_exc:
                                 append_execution_event(
                                     state, "mode_escalation_failed",
-                                    detail=f"Модель выбрала Plan, но план не удалось подготовить: {type(route_exc).__name__}: {str(route_exc)[:300]}",
+                                    detail=f"The model selected Plan, but the controller could not prepare it: {type(route_exc).__name__}: {str(route_exc)[:300]}",
                                     status="warning",
                                 )
                                 messages.append({
