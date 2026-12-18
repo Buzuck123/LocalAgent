@@ -48,6 +48,44 @@ def test_operation_detail_recovers_terminal_output_from_checkpoint(monkeypatch):
     assert result["result"]["operation_id"] == "remote-op-1"
 
 
+def test_archived_terminal_receipt_preserves_interrupted_and_timeout_metadata():
+    for state, flags, expected_detail in (
+        ("interrupted", {"interrupted": True}, "прервана"),
+        ("timed_out", {"timed_out": True}, "тайм-аут"),
+    ):
+        operation = _operation(f"op-{state}")
+        checkpoint = {
+            "event_archive": [{
+                "type": "message",
+                "message": {
+                    "role": "tool",
+                    "tool_name": "terminal",
+                    "_event_id": f"tool-operation:op-{state}",
+                    "content": "prompt/output transcript",
+                    "_localagent_internal": {
+                        "state": state,
+                        "exit_code": None,
+                        "duration_seconds": 12.5,
+                        **flags,
+                    },
+                },
+            }],
+        }
+
+        recovered = web._checkpoint_tool_receipt(checkpoint, operation)
+        status, detail = web._operation_status(operation, checkpoint)
+
+        assert recovered["state"] == state
+        assert recovered["duration_seconds"] == 12.5
+        assert all(recovered[key] is value for key, value in flags.items())
+        assert recovered["_terminal_text"] == "prompt/output transcript"
+        assert recovered["_terminal_output"] == "prompt/output transcript"
+        # Journal completion and the shell's terminal state are deliberately
+        # separate concepts; UI detail retains the latter without redefining status.
+        assert status == "completed"
+        assert expected_detail in detail
+
+
 def test_terminal_nonzero_exit_code_is_not_reported_as_tool_failure():
     operation = _operation()
     operation["result_json"] = json.dumps({
