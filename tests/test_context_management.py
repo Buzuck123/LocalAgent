@@ -763,3 +763,69 @@ def test_llm_compaction_rejects_missing_exact_result_id_or_path():
     )
     assert _llm_summary_preserves_factual_projection(missing_id, facts) is False
     assert _llm_summary_preserves_factual_projection(missing_path, facts) is False
+
+
+
+def test_large_factual_projection_is_compacted_in_bounded_chunks(monkeypatch):
+    import re
+    from agent import core
+
+    calls = []
+
+    def fake_chat(messages, tools=None, reasoning=True, model=None):
+        prompt = messages[-1]["content"]
+        calls.append(core.estimate_tokens(messages, model=model))
+        ids = re.findall(r"tr_[a-f0-9]{16}", prompt)
+        codes = re.findall(r'"exit_code":\s*(-?\d+)', prompt)
+        compacted = [
+            f"terminal result {result_id} exit_code: {code}"
+            for result_id, code in zip(ids, codes)
+        ]
+        return {"message": {"content": "\n".join(compacted)}}
+
+    monkeypatch.setattr(core, "_client_chat", fake_chat)
+    facts = "[LOCAL_AGENT_CONTEXT_SUMMARY_V3]\nheader\n" + "\n".join(
+        f'Результат terminal [result_id=tr_{index:016x}]: {{"exit_code": {index % 2}, "state": "exited"}}'
+        for index in range(24)
+    )
+
+    result = core._compact_context_summary_with_llm(
+        "goal",
+        facts,
+        model="small-test-model",
+        input_budget_tokens=1024,
+    )
+
+    assert result is not None
+    assert len(calls) > 1
+    assert max(calls) <= 1024
+    for index in range(24):
+        assert f"tr_{index:016x}" in result
+        assert f"exit_code: {index % 2}" in result
+
+
+def test_chunk_compaction_falls_back_to_source_when_a_chunk_loses_facts(monkeypatch):
+    from agent import core
+
+    calls = []
+
+    def fake_chat(messages, tools=None, reasoning=True, model=None):
+        calls.append(messages[-1]["content"])
+        return {"message": {"content": "The operations completed successfully."}}
+
+    monkeypatch.setattr(core, "_client_chat", fake_chat)
+    facts = "[LOCAL_AGENT_CONTEXT_SUMMARY_V3]\nheader\n" + "\n".join(
+        f'Результат terminal [result_id=tr_{index:016x}]: {{"exit_code": 1, "state": "exited"}}'
+        for index in range(20)
+    )
+
+    result = core._compact_context_summary_with_llm(
+        "goal",
+        facts,
+        model="small-test-model",
+        input_budget_tokens=1024,
+    )
+
+    assert len(calls) > 1
+    assert "tr_0000000000000000" in result
+    assert "tr_0000000000000013" in result
