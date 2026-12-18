@@ -433,7 +433,7 @@ def test_terminal_recovery_report_is_separate_from_normal_output():
     assert "Bash-сессия пересоздана" in report
     assert "команда не считается выполненной" in report
 
-def test_legacy_evidence_proposal_is_not_exposed_or_executed(monkeypatch):
+def test_retired_evidence_proposal_is_not_exposed_or_executed(monkeypatch):
     from agent import db
     from agent import sandbox_manager as sandbox_module
 
