@@ -1021,3 +1021,45 @@ def test_factual_projection_allows_translation_of_russian_narrative_but_keeps_ma
     source = "[LOCAL_AGENT_CONTEXT_SUMMARY_V3]\nFacts follow.\n" + source_line
     candidate = "Verification succeeded; file src/app.py was created."
     assert _llm_summary_preserves_factual_projection(candidate, source)
+
+
+def test_message_summary_uses_english_labels_and_preserves_original_source_text():
+    from agent.context import _message_summary
+
+    original_text = "Проверь файл /workspace/Проект/Исходные данные/отчёт.xlsx"
+    user_rows = _message_summary({
+        "role": "user",
+        "content": original_text,
+        "attachments": [{
+            "name": "отчёт.xlsx",
+            "kind": "document",
+            "path": "/workspace/Проект/Исходные данные/отчёт.xlsx",
+        }],
+    })
+    joined_user = "\\n".join(user_rows)
+    assert "User message" in joined_user
+    assert original_text in joined_user
+    assert "/workspace/Проект/Исходные данные/отчёт.xlsx" in joined_user
+    assert "Проверь файл" in joined_user
+    assert not any(label in joined_user for label in ("Сообщение пользователя", "Вложения пользовательского сообщения"))
+
+    tool_rows = _message_summary({
+        "role": "tool",
+        "tool_name": "terminal",
+        "content": json.dumps({"result": {"stdout": "Сборка завершена", "path": "/workspace/Проект/Исходные данные/отчёт.xlsx"}}, ensure_ascii=False),
+    })
+    joined_tool = "\\n".join(tool_rows)
+    assert "Tool result terminal" in joined_tool
+    assert "Сборка завершена" in joined_tool
+    assert "/workspace/Проект/Исходные данные/отчёт.xlsx" in joined_tool
+
+
+def test_factual_projection_preserves_unicode_paths_with_spaces():
+    from agent.core import _factual_projection_anchors, _llm_summary_preserves_factual_projection
+
+    path = "/workspace/Проект/Исходные данные/отчёт 2026.xlsx"
+    source = "[LOCAL_AGENT_CONTEXT_SUMMARY_V3]\\nFacts follow.\\nФайл сохранён: " + path
+    anchors = _factual_projection_anchors("Файл сохранён: " + path)
+    assert path in anchors
+    assert _llm_summary_preserves_factual_projection("The file was saved at " + path, source)
+    assert not _llm_summary_preserves_factual_projection("The file was saved at /workspace/Проект/другое.xlsx", source)
