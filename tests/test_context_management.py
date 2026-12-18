@@ -1061,6 +1061,7 @@ def test_factual_projection_preserves_unicode_paths_with_spaces():
     source = "[LOCAL_AGENT_CONTEXT_SUMMARY_V3]\nFacts follow.\nФайл сохранён: " + path
     anchors = _factual_projection_anchors("Файл сохранён: " + path)
     assert path in anchors
+    assert path in _factual_projection_anchors("Path: `" + path + "`")
     assert _llm_summary_preserves_factual_projection("The file was saved at " + path, source)
     assert not _llm_summary_preserves_factual_projection("The file was saved at /workspace/Проект/другое.xlsx", source)
 
