@@ -1007,7 +1007,7 @@ def test_internal_llm_prompts_enforce_english_language_policy():
     assert "All generated plan content must be in English" in core.PLAN_SYSTEM_PROMPT
     assert "task_prompt in English" in core.STEP_TASK_PROMPT_SYSTEM
     assert "must be written in English" in core.STEP_REVIEW_SYSTEM_PROMPT
-    assert "question field for a blocked decision" in core.STEP_REVIEW_SYSTEM_PROMPT
+    assert "question` field for a `blocked` decision is shown directly" in core.STEP_REVIEW_SYSTEM_PROMPT
     import inspect
     assert "final stage report must be in English" in inspect.getsource(core._build_executor_stage_messages)
     assert "package in English" in context_builder.SYSTEM_PROMPT
