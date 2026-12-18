@@ -1136,7 +1136,7 @@ def _factual_projection_anchors(line: str) -> set[str]:
     anchors: set[str] = set()
 
     # Tool identity and durable retrieval handles must never be paraphrased.
-    tool_match = re.search(r"(?:(?:Вызов|Результат|Ошибка) инструмента)\s+([A-Za-z_][A-Za-z0-9_]*)", text)
+    tool_match = re.search(r"(?:Вызов инструмента|Результат|Ошибка инструмента)\s*:?\s+([A-Za-z_][A-Za-z0-9_]*)", text)
     if tool_match:
         anchors.add(tool_match.group(1))
     for pattern in (
