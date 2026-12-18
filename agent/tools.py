@@ -379,18 +379,18 @@ def load_file_for_model(path: str, start: int = 0, length: int = 1_000_000, *,
             chunk_end = boundary + 2
     extraction_limit_reached = total_chars >= max_model_extract_chars
     note = (
-        "Передан ограниченный предпросмотр книги: первые 12 строк каждого листа (до 20 листов и 20 столбцов). Для полного анализа используй terminal и Python-библиотеки."
+        "A limited workbook preview is provided: the first 12 rows of each sheet (up to 20 sheets and 20 columns). Use terminal and Python libraries for full analysis."
         if ext == ".xlsx" else
-        "PDF извлечён максимум из 80 страниц; текст передаётся фрагментами через start/length."
+        "Text was extracted from at most 80 PDF pages and is provided in chunks using start/length."
         if ext == ".pdf" else
-        "DOCX извлечён из абзацев и максимум 30 таблиц (до 200 строк каждая); текст передаётся фрагментами."
+        "Text was extracted from DOCX paragraphs and at most 30 tables (up to 200 rows each) and is provided in chunks."
         if ext == ".docx" else
-        "Текст передаётся фрагментами с точными смещениями; продолжай с next_start, пока has_more=true."
+        "Text is provided in chunks with exact offsets; continue from next_start while has_more=true."
     )
     if extraction_limit_reached:
-        note += " Извлечение достигло защитного лимита 1 000 000 символов; содержимое после этого предела не включено. Для полного анализа используй terminal."
+        note += " The 1,000,000-character safety limit was reached; content beyond this limit is not included. Use terminal for full analysis."
     if visual_attachments:
-        note += f" Дополнительно передано визуальных страниц/изображений: {len(visual_attachments)}."
+        note += f" Additional visual pages/images were attached: {len(visual_attachments)}."
     if visual_warning:
         note += " " + visual_warning
     return {
@@ -684,7 +684,7 @@ def _dispatch_tool_impl(name: str, arguments: dict[str, Any], *, task_id: str | 
         if not conversation_id:
             raise ValueError("Terminal requires a conversation-scoped sandbox")
         if str(arguments.get("command") or "") in {"\x03", "CTRL+C", "ctrl+c", "Ctrl+C"}:
-            raise ValueError("Прерывание зависшей операции выполняет только диагностический контроллер.")
+            raise ValueError("Only the diagnostic controller may interrupt a stalled operation.")
         return sandbox_manager.terminal_command(
             conversation_id, arguments.get("command", ""),
             timeout=arguments.get("timeout"), idempotency_key=idempotency_key,
