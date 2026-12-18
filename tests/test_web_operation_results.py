@@ -48,6 +48,37 @@ def test_operation_detail_recovers_terminal_output_from_checkpoint(monkeypatch):
     assert result["result"]["operation_id"] == "remote-op-1"
 
 
+def test_checkpoint_fallback_restores_full_terminal_output_from_result_archive():
+    operation = _operation()
+    checkpoint = {
+        "messages": [{
+            "role": "tool",
+            "tool_name": "terminal",
+            "_event_id": "tool-operation:op-1",
+            "content": "short preview\n[result_id=tr_0123456789abcdef]\n[Output truncated]",
+            "_localagent_internal": {
+                "state": "completed",
+                "exit_code": 0,
+                "result_id": "tr_0123456789abcdef",
+            },
+        }],
+        "tool_result_archive": {
+            "tr_0123456789abcdef": json.dumps({
+                "tool_name": "terminal",
+                "arguments": {"command": "npm install"},
+                "content": "complete terminal output\nall lines retained",
+            }),
+        },
+    }
+
+    recovered = web._checkpoint_tool_receipt(checkpoint, operation)
+
+    assert recovered["_terminal_text"].startswith("short preview")
+    assert recovered["_terminal_output"] == "complete terminal output\nall lines retained"
+    assert recovered["state"] == "completed"
+    assert recovered["exit_code"] == 0
+
+
 def test_archived_terminal_receipt_preserves_interrupted_and_timeout_metadata():
     for state, flags, expected_detail in (
         ("interrupted", {"interrupted": True}, "прервана"),
