@@ -462,6 +462,7 @@ def compact_messages(
     max_summary_chars: int = 24000,
     prior_event_messages: list[dict[str, Any]] | None = None,
     goal_event_id: str | None = None,
+    keep_recent_tool_results: int = 0,
 ) -> tuple[list[dict[str, Any]], str, list[dict[str, Any]]]:
     """Compact old non-user interactions; preserve current-task user messages verbatim.
 
@@ -504,8 +505,25 @@ def compact_messages(
     eligible = [m for m in non_system if not _is_protected_user_message(m)]
     units = _interaction_units(eligible)
     keep_count = max(0, int(keep_recent))
-    archived_units = units[:-keep_count] if keep_count else units
-    recent_units = units[-keep_count:] if keep_count else []
+    # Retain the requested number of newest tool results verbatim. A result and
+    # its originating assistant tool-call stay together as one indivisible unit.
+    tool_result_target = max(0, int(keep_recent_tool_results))
+    retained_unit_indexes = set(range(max(0, len(units) - keep_count), len(units))) if keep_count else set()
+    remaining_results = tool_result_target
+    for unit_index in range(len(units) - 1, -1, -1):
+        unit = units[unit_index]
+        result_count = sum(
+            1 for item in unit
+            if isinstance(item, dict) and item.get("role") == "tool"
+        )
+        if result_count and remaining_results > 0:
+            retained_unit_indexes.add(unit_index)
+            remaining_results -= result_count
+        if remaining_results <= 0:
+            break
+
+    archived_units = [unit for index, unit in enumerate(units) if index not in retained_unit_indexes]
+    recent_units = [unit for index, unit in enumerate(units) if index in retained_unit_indexes]
     archived = [m for unit in archived_units for m in unit]
     retained_ids = {
         m.get("_event_id") for unit in recent_units for m in unit
