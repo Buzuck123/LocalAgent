@@ -3860,6 +3860,29 @@ def _finalize_pending_terminal_tool_operations(
     return completed
 
 
+def _finalize_terminal_journal_after_remote_control(task_id: str, result: dict[str, Any]) -> list[str]:
+    """Close journal rows when the independent cancellation control plane stops a PTY operation."""
+    if not isinstance(result, dict) or result.get("state") not in {"completed", "interrupted", "timed_out", "failed"}:
+        return []
+    remote_id = result.get("_terminal_operation_id") or result.get("operation_id")
+    if not isinstance(remote_id, str) or not remote_id:
+        return []
+    task = db.get_task(task_id)
+    try:
+        checkpoint = json.loads(task.get("checkpoint_json") or "{}") if task else {}
+    except (TypeError, json.JSONDecodeError):
+        checkpoint = {}
+    if not isinstance(checkpoint, dict):
+        return []
+    return _finalize_pending_terminal_tool_operations(
+        task_id,
+        checkpoint.get("messages"),
+        checkpoint.get("event_archive"),
+        remote_id,
+        result,
+    )
+
+
 def _review_completed_steps_on_resume(
     plan, messages, step_attempts, step_tool_evidence=None,
     task_id=None, conversation_id=None, reasoning=True, planner_model="bonsai2.5-27b",
@@ -5466,6 +5489,7 @@ class Agent:
                     try:
                         from .sandbox_manager import sandbox_manager
                         result = sandbox_manager.interrupt_operation(conversation_id)
+                        _finalize_terminal_journal_after_remote_control(task_id, result)
                         if result.get("state") not in {"interrupted", "completed", "timed_out", "failed", "idle"}:
                             logger.warning("Remote terminal cancellation not confirmed for task %s", task_id)
                     except Exception as exc:
@@ -5489,6 +5513,7 @@ class Agent:
                     try:
                         from .sandbox_manager import sandbox_manager
                         result = sandbox_manager.interrupt_operation(conversation_id) if conversation_id else {"state": "idle"}
+                        _finalize_terminal_journal_after_remote_control(task_id, result)
                     except Exception as exc:
                         result = {"state": "unknown", "error": type(exc).__name__}
                     if result.get("state") in {"interrupted", "completed", "timed_out", "failed", "idle"}:
