@@ -726,3 +726,40 @@ def test_context_builder_fails_after_all_budget_reduction_attempts():
 
     assert len(calls) == MAX_REDUCTION_ATTEMPTS
     assert all("Rewrite it shorter" in call for call in calls[1:])
+
+
+
+def test_llm_compaction_allows_paraphrase_when_exact_evidence_anchors_survive():
+    from agent.core import _llm_summary_preserves_factual_projection
+
+    facts = (
+        "[LOCAL_AGENT_CONTEXT_SUMMARY_V3]\nheader\n"
+        'Вызов инструмента: terminal {"command": "pytest -q tests/test_api.py", "path": "src/api.py"}\n'
+        'Результат terminal [result_id=tr_0123456789abcdef]: {"exit_code": 0, "state": "exited"}'
+    )
+    paraphrased = (
+        "Проверка API выполнена через terminal: pytest -q tests/test_api.py. "
+        "Изменялся src/api.py; операция завершилась успешно с exit_code: 0, "
+        "state: exited; результат доступен как tr_0123456789abcdef."
+    )
+    assert _llm_summary_preserves_factual_projection(paraphrased, facts) is True
+
+
+def test_llm_compaction_rejects_missing_exact_result_id_or_path():
+    from agent.core import _llm_summary_preserves_factual_projection
+
+    facts = (
+        "[LOCAL_AGENT_CONTEXT_SUMMARY_V3]\nheader\n"
+        'Вызов инструмента: terminal {"command": "pytest -q", "path": "src/api.py"}\n'
+        'Результат terminal [result_id=tr_0123456789abcdef]: {"exit_code": 1, "state": "exited"}'
+    )
+    missing_id = (
+        "terminal запустил pytest -q для src/api.py; "
+        "exit_code: 1, state: exited."
+    )
+    missing_path = (
+        "terminal запустил pytest -q для src/main.py; "
+        "exit_code: 1, state: exited; result_id=tr_0123456789abcdef."
+    )
+    assert _llm_summary_preserves_factual_projection(missing_id, facts) is False
+    assert _llm_summary_preserves_factual_projection(missing_path, facts) is False
