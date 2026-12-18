@@ -921,3 +921,43 @@ def test_event_archive_validation_allows_later_versions_of_a_referenced_event():
     revised = [{"role": "tool", "tool_name": "terminal", "content": "full restored output", "_event_id": "event-1"}]
     append_event_archive(archive, revised, scope_id="stage-a")
     assert validate_event_archive(archive) is True
+
+
+
+def test_tool_result_archives_require_matching_complete_copies():
+    import json
+    import pytest
+    from agent.core import _validate_tool_result_archives
+
+    result_id = "tr_0123456789abcdef"
+    safe = {
+        result_id: json.dumps({
+            "tool_name": "terminal",
+            "arguments": {"command": "echo ok"},
+            "content": "ok",
+        })
+    }
+    raw = {result_id: '{"ok":true,"result":"ok"}'}
+    assert _validate_tool_result_archives(safe, raw) is True
+
+    with pytest.raises(ValueError, match="Нарушена целостность архивов"):
+        _validate_tool_result_archives(safe, {})
+
+
+def test_tool_result_archives_reject_malformed_or_partial_receipts():
+    import pytest
+    from agent.core import _validate_tool_result_archives
+
+    result_id = "tr_0123456789abcdef"
+    with pytest.raises(ValueError, match="Повреждён JSON"):
+        _validate_tool_result_archives({result_id: "not-json"}, {result_id: "raw"})
+    with pytest.raises(ValueError, match="Неполная архивная квитанция"):
+        _validate_tool_result_archives(
+            {result_id: '{"tool_name":"terminal","content":"missing arguments"}'},
+            {result_id: "raw"},
+        )
+    with pytest.raises(ValueError, match="Некорректный result_id"):
+        _validate_tool_result_archives(
+            {"result-1": '{"tool_name":"terminal","arguments":{},"content":"ok"}'},
+            {"result-1": "raw"},
+        )
