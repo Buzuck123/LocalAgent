@@ -153,9 +153,8 @@ def test_host_side_web_tools_are_not_exposed_or_executed():
     assert "open_browser_page" not in names
 
     for retired_name in ("web_search", "open_browser_page"):
-        result = dispatch_tool(retired_name, {"query": "must not run"})
-        assert result["ok"] is False
-        assert "retired" in result["error"].lower()
+        with pytest.raises(ValueError, match="Unknown tool"):
+            dispatch_tool(retired_name, {"query": "must not run"})
 
 
 def test_system_prompt_describes_container_web_capabilities_and_permissions():
@@ -182,7 +181,7 @@ def test_saved_checkpoint_refreshes_the_operational_system_prompt():
     assert refreshed[1]["content"] == "continue"
 
 
-def test_load_file_for_model_rejects_oversized_default_text_without_truncating(tmp_path, monkeypatch):
+def test_load_file_for_model_returns_oversized_text_in_bounded_default_chunk(tmp_path, monkeypatch):
     from agent import attachments, sandbox_manager as sandbox_manager_module
 
     monkeypatch.setattr(attachments, "ATTACHMENT_ROOT", tmp_path / "attachments")
@@ -198,9 +197,11 @@ def test_load_file_for_model_rejects_oversized_default_text_without_truncating(t
         SimpleNamespace(download_file=fake_download),
     )
     result = tools.load_file_for_model("/tmp/large.txt", conversation_id="conversation-large")
-    assert result["ok"] is False
+    assert result["ok"] is True
     assert result["total_chars"] == 80001
-    assert "не было обрезано" in result["error"]
+    assert len(result["extracted_text"]) == 80000
+    assert result["has_more"] is True
+    assert result["next_start"] == 80000
 
 
 
