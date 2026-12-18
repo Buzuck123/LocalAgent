@@ -5284,6 +5284,22 @@ def _client_for_task_record(task):
     return _provider_client(provider or active_llm_provider)
 
 
+def _resolve_initial_execution_mode(requested_mode: str, user_message: str, attachments=None, reasoning=True) -> str:
+    """Resolve the initial route; later replanning remains independent of this preference."""
+    mode = str(requested_mode or "auto").strip().lower()
+    if mode not in {"auto", "planned", "simple"}:
+        raise ValueError("initial_mode must be one of: auto, planned, simple")
+    if mode == "planned":
+        return "planned"
+    if mode == "simple":
+        return "simple"
+    if _is_production_provider_client(_task_client()):
+        return select_execution_mode_with_llm(
+            user_message, attachments or [], reasoning=reasoning
+        )
+    return classify_execution_mode(user_message, attachments or [])
+
+
 class Agent:
     @staticmethod
     def list_projects(conversation_id: str | None = None) -> list[dict]:
@@ -5299,7 +5315,7 @@ class Agent:
         self.threads: dict[str, threading.Thread] = {}
         self._lock = threading.RLock()
 
-    def submit(self, conversation_id: str, user_message: str, reasoning: bool = True, attachments: list[dict] | None = None, project_id: str | None = None) -> dict:
+    def submit(self, conversation_id: str, user_message: str, reasoning: bool = True, attachments: list[dict] | None = None, project_id: str | None = None, initial_mode: str = "auto") -> dict:
         if not db.get_conversation(conversation_id):
             raise ValueError("Conversation not found")
         # Route a normal chat submission to the single task explicitly awaiting
@@ -5374,6 +5390,9 @@ class Agent:
                 self.threads[pending["id"]] = thread
                 thread.start()
                 return db.get_task(pending["id"])
+        initial_mode = str(initial_mode or "auto").strip().lower()
+        if initial_mode not in {"auto", "planned", "simple"}:
+            raise ValueError("initial_mode must be one of: auto, planned, simple")
         task = db.create_task(conversation_id, user_message, attachments=attachments or [], project_id=project_id)
         with _provider_lock:
             task_provider = active_llm_provider
@@ -5425,6 +5444,7 @@ class Agent:
             "model_num_predict": selected_profile.get("num_predict"),
             "activity": "Подготовка задачи",
             "prepare_step_prompts": True,
+            "initial_execution_mode": initial_mode,
         }
         db.update_task(task["id"], checkpoint_json=json.dumps(initial_checkpoint, ensure_ascii=False))
         control = TaskControl()
@@ -5960,12 +5980,12 @@ class Agent:
                     # deterministic fallback is retained only for malformed model
                     # output or unavailable Ollama; injected test clients keep the
                     # historical deterministic route unless they explicitly test the selector.
-                    if _is_production_provider_client(_task_client()):
-                        execution_mode = select_execution_mode_with_llm(
-                            task["user_message"], task.get("attachments", []), reasoning=reasoning
-                        )
-                    else:
-                        execution_mode = classify_execution_mode(task["user_message"], task.get("attachments", []))
+                    execution_mode = _resolve_initial_execution_mode(
+                        checkpoint.get("initial_execution_mode", "auto"),
+                        task["user_message"],
+                        task.get("attachments", []),
+                        reasoning=reasoning,
+                    )
                     checkpoint["execution_mode"] = execution_mode
                     if execution_mode == "simple":
                         plan = create_plan(task["user_message"], [{
@@ -6047,6 +6067,7 @@ class Agent:
             state = {
                 "version": 1,
                 "execution_mode": checkpoint.get("execution_mode", "planned"),
+                "initial_execution_mode": checkpoint.get("initial_execution_mode", "auto"),
                 "planner_model": checkpoint.get("planner_model") or "bonsai2.5-27b",
                 "executor_model": checkpoint.get("executor_model") or "qwen3.5:9b",
                 "context_summary_model": checkpoint.get("context_summary_model") or db.get_app_setting(
