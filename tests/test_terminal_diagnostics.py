@@ -213,7 +213,7 @@ def test_terminal_diagnostic_isolated_from_user_task_and_uses_only_diagnostic_to
     def fake_chat(messages, tools=None, reasoning=True, model=None):
         captured["messages"] = messages
         captured["tools"] = tools
-        return {"message": {"content": '{"action":"continue_waiting","reason":"Процесс активен."}'}}
+        return {"message": {"content": '{"action":"continue_waiting","reason":"The process is active."}'}}
 
     monkeypatch.setattr(core, "_client_chat", fake_chat)
     action, reason, diagnostic_id, messages, actions, recovery = core._run_terminal_diagnostic(
@@ -231,7 +231,7 @@ def test_terminal_diagnostic_isolated_from_user_task_and_uses_only_diagnostic_to
     assert action == "continue_waiting"
     assert recovery is None
     assert diagnostic_id
-    assert "не получаешь пользовательский запрос" in messages[0]["content"]
+    assert "you do not receive the user's request" in messages[0]["content"]
     assert all("private user goal" not in str(item) for item in messages)
     assert {item["function"]["name"] for item in captured["tools"]} == {
         "get_additional_terminal_diagnostics",
@@ -430,8 +430,8 @@ def test_terminal_recovery_report_is_separate_from_normal_output():
         "Bash session was not responsive.",
         {"recovery": {"state": "reset", "verified": True}},
     )
-    assert "Bash-сессия пересоздана" in report
-    assert "команда не считается выполненной" in report
+    assert "Bash session was recreated" in report
+    assert "command is not considered completed" in report
 
 def test_retired_evidence_proposal_is_not_exposed_or_executed(monkeypatch):
     from agent import db
@@ -668,7 +668,7 @@ def test_resume_pending_diagnostic_returns_natural_completion_silently(monkeypat
     assert result["shell_state"] == "available"
     assert result["_terminal_output"] == "install finished"
     assert "Диагностика была приостановлена" not in result["_terminal_output"]
-    assert "Проверь установленные/обновлённые пакеты" not in result["_terminal_output"]
+    assert "Check installed or updated packages" not in result["_terminal_output"]
 
 def test_interrupt_race_polls_original_operation_instead_of_starting_new_command(monkeypatch):
     from agent import db
@@ -750,7 +750,7 @@ def test_diagnostic_report_is_compact_without_evidence_gate():
     assert report["operation"]["silent_seconds"] == 1000
     assert report["runtime"]["swerex_responsive"] is True
     assert evidence == []
-    assert "не доказывает зависание" in " ".join(report["important_notes"])
+    assert "does not prove that the operation is stuck" in " ".join(report["important_notes"])
     assert "evidence_ids" not in str(report)
     assert len(str(report)) < 12000
 
