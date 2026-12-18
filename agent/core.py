@@ -3019,7 +3019,7 @@ Never replace a directory existence check with a fabricated marker file. Do not 
 Do not execute the task; only plan it.
 """
 
-STEP_TASK_PROMPT_SYSTEM = ""You are LocalAgent's Planner. Write the task_prompt in English, regardless of the user's language. Preserve exact identifiers, paths, commands, and literal source strings. Prepare a concise working instruction for the current plan step.
+STEP_TASK_PROMPT_SYSTEM = """You are LocalAgent's Planner. Write the task_prompt in English, regardless of the user's language. Preserve exact identifiers, paths, commands, and literal source strings. Prepare a concise working instruction for the current plan step.
 Use the original goal, current step, and expected result.
 Describe only the concrete work and observable checks needed for this step. Do not repeat general agent/tool rules or instructions for other stages.
 Return only JSON, without Markdown: {"task_prompt":"Concrete work and checks for this step"}
