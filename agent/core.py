@@ -6973,8 +6973,8 @@ class Agent:
                                 messages.append({
                                     "role": "user",
                                     "content": (
-                                        "После повторной оценки ты выбрал Plan. Контроллер подготовил план; "
-                                        "продолжай работу по нему, сохраняя свободу выбора конкретных действий."
+                                        "The strategy review selected Plan. The controller prepared a plan; "
+                                        "continue according to it while retaining freedom to choose concrete actions."
                                     ),
                                 })
                             except Exception as route_exc:
@@ -6986,20 +6986,20 @@ class Agent:
                                 messages.append({
                                     "role": "user",
                                     "content": (
-                                        "Ты повторно оценил стратегию и выбрал Plan, но контроллер не смог "
-                                        "подготовить план. Оставайся в Direct, измени конкретный подход и "
-                                        "не повторяй без изменений ту же неудачную операцию."
+                                        "The strategy review selected Plan, but the controller could not "
+                                        "prepare a valid plan. Remain in Direct, change the concrete approach, and "
+                                        "do not repeat the same failed operation unchanged."
                                     ),
                                 })
                         else:
                             messages.append({
                                 "role": "user",
                                 "content": (
-                                    "Контроллер повторно спросил, нужен ли Plan после повторных ошибок. "
-                                    "Твой выбор — остаться в Direct. Это не запрет на последующий переход к Plan: "
-                                    "если характер задачи изменится, пересмотри стратегию. Сейчас измени подход "
-                                    "к последней ошибке и не повторяй тот же вызов без новой гипотезы. "
-                                    "Последние ошибки: " +
+                                    "The controller asked whether Plan would help after repeated failures. "
+                                    "Your choice was to remain in Direct. This does not prohibit a later switch to Plan: "
+                                    "if the task changes, reassess the strategy. For now, change the approach "
+                                    "to the latest failure and do not repeat the same call without a new hypothesis. "
+                                    "Recent failures: " +
                                     json.dumps(recent_failures[-4:] if isinstance(recent_failures, list) else [],
                                                ensure_ascii=False, default=str)[:3500]
                                 ),
