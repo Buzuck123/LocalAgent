@@ -1191,7 +1191,7 @@ def _factual_projection_anchors(line: str) -> set[str]:
     # Diagnostic evidence and concrete test/build outcomes are more important
     # than surrounding explanatory prose.
     for match in re.finditer(
-        r"(?i)(?:error|fatal|failed|failure|exception|traceback|warning|ошибк\w*|сбой|не удалось|passed|tests? ran|build complete|installed)[^,}\]]{0,180}",
+        r"(?i)(?:error|fatal|failed|failure|exception|traceback|warning|ошибк\w*|сбой|не удалось|denied|not found|no such file|permission|cannot|could not|refused|timed? out|segmentation fault|assertionerror|passed|tests? ran|build complete|installed)[^,}\]]{0,180}",
         text,
     ):
         value = match.group(0).strip()
