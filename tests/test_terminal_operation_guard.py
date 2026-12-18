@@ -34,7 +34,7 @@ def test_controller_returns_explicit_blocker_for_non_terminal_tools(monkeypatch)
     assert blocker["active_operation"] == {"state": "running"}
     assert "remote-op-1" not in blocker["error"]
     assert blocker["required_tool"] == "terminal"
-    assert "диагностический контроллер" in blocker["error"]
+    assert "diagnostic controller owns" in blocker["error"].lower()
 
 
 def test_controller_allows_only_terminal_control_tools_during_active_operation():
@@ -108,7 +108,7 @@ def test_controller_blocks_executor_poll_and_interrupt_but_allows_real_interacti
         "conversation-1", terminal_command="ls -la"
     )
     assert blocker["blocked_by_active_terminal_operation"] is True
-    assert "диагностический контроллер" in blocker["error"]
+    assert "diagnostic controller owns" in blocker["error"].lower()
 
 
 def test_controller_allows_interactive_input_only_when_terminal_waits_for_input(monkeypatch):
