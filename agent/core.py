@@ -966,15 +966,15 @@ def _active_terminal_operation_blocker(conversation_id, *, terminal_command=None
         if state == "waiting_input" and str(terminal_command).strip() and not interrupt:
             return None
         error = (
-            "Терминальная операция уже активна. Ожидание, опрос, прерывание и восстановление "
-            "выполняет диагностический контроллер; основной исполнитель не должен управлять средой. "
-            "Если Bash явно ожидает интерактивный ввод, передай только этот ввод через terminal."
+            "A terminal operation is already active. The diagnostic controller owns waiting, polling, interruption, and recovery; "
+            "the primary Executor must not manage the environment. "
+            "If Bash is explicitly waiting for interactive input, send only that input through terminal."
         )
     else:
         error = (
-            f"Инструмент не запущен: Bash-сессия занята операцией (состояние: {state}). "
-            "Ожидание и восстановление выполняет диагностический контроллер. "
-            "Не запускай другие инструменты до возврата управления."
+            f"Tool not started: the Bash session is busy with an operation (state: {state}). "
+            "The diagnostic controller owns waiting and recovery. "
+            "Do not start other tools until control is returned."
         )
     return {
         "ok": False,
@@ -4097,8 +4097,8 @@ def _review_step(
         except (ValueError, TypeError, json.JSONDecodeError, KeyError) as exc:
             last_error = exc
             payload["correction"] = (
-                f"Предыдущее решение не прошло проверку: {type(exc).__name__}: {exc}. "
-                "Верни полный корректный JSON решения."
+                f"The previous decision failed validation: {type(exc).__name__}: {exc}. "
+                "Return a complete, valid decision JSON object."
             )
             # Refresh the serialized user payload as well; otherwise the next
             # attempt never sees the correction we just added.
