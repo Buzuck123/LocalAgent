@@ -84,6 +84,77 @@ def append_condensation_event(event_archive: list[dict[str, Any]], forgotten_eve
     event_archive.append(event)
     return event
 
+def validate_event_archive(event_archive: list[dict[str, Any]]) -> bool:
+    """Validate immutable event versions and condensation references without mutating data."""
+    if not isinstance(event_archive, list):
+        raise ValueError("event_archive должен быть списком")
+
+    archive_ids: dict[str, tuple[int, str | None]] = {}
+    message_refs: dict[tuple[str | None, str], int] = {}
+    version_refs: set[tuple[str | None, str, str]] = set()
+
+    for index, item in enumerate(event_archive):
+        if not isinstance(item, dict):
+            raise ValueError(f"event_archive[{index}] должен быть объектом")
+        archive_id = item.get("archive_id")
+        if not isinstance(archive_id, str) or not archive_id:
+            raise ValueError(f"event_archive[{index}] не содержит archive_id")
+        if archive_id in archive_ids:
+            raise ValueError(f"Дублируется archive_id: {archive_id}")
+        scope_id = item.get("scope_id")
+        if scope_id is not None and not isinstance(scope_id, str):
+            raise ValueError(f"Некорректный scope_id в archive entry {archive_id}")
+        entry_type = item.get("type")
+        archive_ids[archive_id] = (index, scope_id)
+
+        if entry_type == "message":
+            event_id = item.get("event_id")
+            message = item.get("message")
+            if not isinstance(event_id, str) or not event_id:
+                raise ValueError(f"Message archive entry {archive_id} не содержит event_id")
+            if not isinstance(message, dict) or message.get("_event_id") != event_id:
+                raise ValueError(f"Message archive entry {archive_id} содержит несовпадающий event_id")
+            if message.get("role") == "system":
+                raise ValueError(f"System message не должен находиться в event archive: {archive_id}")
+            serialized = json.dumps(message, ensure_ascii=False, sort_keys=True, default=str)
+            expected_hash = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+            if item.get("version_hash") != expected_hash:
+                raise ValueError(f"Нарушена целостность message archive entry {archive_id}")
+            message_key = (scope_id, event_id)
+            message_refs[message_key] = index
+            version_key = (scope_id, event_id, expected_hash)
+            if version_key in version_refs:
+                raise ValueError(f"Дублируется версия события {event_id} в scope {scope_id!r}")
+            version_refs.add(version_key)
+        elif entry_type == "condensation":
+            forgotten = item.get("forgotten_event_ids")
+            if not isinstance(forgotten, list) or any(not isinstance(ref, str) or not ref for ref in forgotten):
+                raise ValueError(f"Некорректный список forgotten_event_ids в {archive_id}")
+            if not isinstance(item.get("summary"), str):
+                raise ValueError(f"Некорректная summary в condensation {archive_id}")
+            if isinstance(item.get("summary_offset"), bool) or item.get("summary_offset") != index:
+                raise ValueError(f"Некорректный summary_offset в condensation {archive_id}")
+        else:
+            raise ValueError(f"Неизвестный тип event archive entry: {entry_type!r}")
+
+    for index, item in enumerate(event_archive):
+        if item.get("type") != "condensation":
+            continue
+        scope_id = item.get("scope_id")
+        for reference in item["forgotten_event_ids"]:
+            message_index = message_refs.get((scope_id, reference))
+            archive_ref = archive_ids.get(reference)
+            condensation_index = (
+                archive_ref[0] if archive_ref is not None and archive_ref[1] == scope_id else None
+            )
+            referenced_index = message_index if message_index is not None else condensation_index
+            if referenced_index is None or referenced_index >= index:
+                raise ValueError(
+                    f"Condensation {item['archive_id']} ссылается на отсутствующее, "
+                    f"чужое или будущее событие {reference}"
+                )
+    return True
+
 
 def calculate_recent_interaction_count(messages: list[dict[str, Any]], context_limit: int,
                                         compaction_threshold: float, model: str | None = None,
