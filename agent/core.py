@@ -1087,7 +1087,7 @@ Produce a concise, factual state summary in English. The exact original user req
 - active terminal operation status, latest terminal output and any user question.
 Do not invent facts, claim attempted work succeeded, or turn suggestions into decisions.
 Do not create a new plan or user-facing final answer. Keep source result IDs and operation IDs when present.
-Return only the summary text, with short headings. Keep exact tool result IDs needed by get_tool_result. Never include internal terminal operation IDs, process IDs, pool identifiers, or shell-management details. The original transcript remains archived; this summary is the working memory."""
+Return only the summary text in English, with short headings. Keep exact tool result IDs needed by get_tool_result. Never include internal terminal operation IDs, process IDs, pool identifiers, or shell-management details. The original transcript remains archived; this summary is the working memory."""
 
 
 def _guard_loaded_file_context(result: dict[str, Any], messages: list[dict[str, Any]],
@@ -1387,7 +1387,7 @@ def _compact_context_summary_with_llm(
         # goal reminder is sufficient here and leaves room for factual source lines.
         goal_text = goal_text[:3000]
         user_prefix = (
-            "Точный запрос/цель задачи (краткий ориентир):\n" + goal_text +
+            "Task goal (brief orientation; source text):\n" + goal_text +
             "\n\nДетерминированные факты истории. Сохраняй точные пути, команды, "
             "идентификаторы, значения, ошибки и результаты:\n"
         )
@@ -1448,7 +1448,7 @@ def _compact_context_summary_with_llm(
         summary = "\n\n".join(compacted_chunks).strip()
         if not summary or len(summary) > 24000:
             return None
-        return "Сжатое состояние работы (LLM-компактизация):\n" + summary
+        return "Compacted working state (LLM compaction):\n" + summary
     except Exception as exc:
         logger.warning(
             "LLM context compaction failed; deterministic summary retained (%s)",
@@ -3240,7 +3240,8 @@ def _build_executor_stage_messages(messages, step, task_id, attachments=None):
         SYSTEM_PROMPT,
     )
     system += (
-        "\n\nPLANNER-EXECUTOR MODE: You are the Executor for one independent stage. "
+        "\n\nLANGUAGE: All internal reasoning, tool-call descriptions, and the final stage report must be in English. Preserve exact source literals, code, commands, paths, identifiers, and tool evidence. " +
+        "PLANNER-EXECUTOR MODE: You are the Executor for one independent stage. "
         "You do not receive the user's overall task. Do not infer or attempt later stages. "
         "Complete only the stage described in the user message, then return a concise report: "
         "what was done, what was not done, and why. "
