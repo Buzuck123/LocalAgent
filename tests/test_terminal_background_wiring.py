@@ -142,6 +142,10 @@ def test_single_terminal_result_is_classified_without_controller_polling():
         "operation_id": "op-live", "state": "running", "cursor": 12,
     }
     assert _tool_result_is_successful(result) is True
+    # A non-zero shell exit code is still a usable terminal result for the model to interpret.
+    assert _tool_result_is_successful({
+        "_terminal_text": "command output", "state": "completed", "exit_code": 7,
+    }) is True
     assert _tool_result_is_successful({
         "state": "failed", "failure_reason": "spawn error",
     }) is False

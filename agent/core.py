@@ -3643,7 +3643,7 @@ def _restore_revised_plan_terminal_states(revised_plan, previous_terminal_steps)
 
 
 def _tool_result_is_successful(result):
-    """Conservatively classify a dispatched tool result as successful."""
+    """Whether the tool call returned a usable result, not whether its command achieved its goal."""
     if isinstance(result, dict) and "_terminal_text" in result:
         # A shell command's nonzero exit status is terminal output, not a failure
         # of the LocalAgent tool call. The model judges the transcript itself.
