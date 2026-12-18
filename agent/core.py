@@ -1325,9 +1325,14 @@ def _factual_projection_anchors(line: str) -> set[str]:
         if len(value) >= 5:
             anchors.add(value)
 
-    # Lines without machine-identifiable evidence are kept verbatim. This is
-    # intentionally conservative: absence of anchors is not proof of coverage.
-    return anchors or {text}
+    # English narrative without machine-identifiable evidence is kept verbatim.
+    # Non-English narrative may be translated by the compactor; technical and
+    # diagnostic anchors above still have to survive exactly.
+    if anchors:
+        return anchors
+    if re.search(r"[А-Яа-яЁё]", text):
+        return set()
+    return {text}
 
 
 def _llm_summary_preserves_factual_projection(candidate: str, factual_summary: str) -> bool:
