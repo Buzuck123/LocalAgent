@@ -405,7 +405,7 @@ def save_uploads_to_host_workspace(items: list[dict[str, Any]] | None) -> list[d
     root = Path(getattr(settings, "workspace_path", settings.database_path.parent / "workspace")).resolve()
     work = root / "work"
     if work.is_symlink():
-        raise ValueError("workspace/work не может быть символической ссылкой")
+        raise ValueError("workspace/work must not be a symbolic link")
     work.mkdir(parents=True, exist_ok=True)
     safe_work = work.resolve()
     safe_work.relative_to(root)
@@ -460,7 +460,7 @@ def save_uploads_to_host_workspace(items: list[dict[str, Any]] | None) -> list[d
 def save_attachments(items: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
     if not items: return []
     if not isinstance(items, list) or len(items) > 5:
-        raise ValueError("Можно приложить не более 5 файлов за одно сообщение")
+        raise ValueError("No more than 5 files may be attached to one message")
     total = 0
     result = []
     if ATTACHMENT_ROOT.is_symlink():
@@ -469,24 +469,24 @@ def save_attachments(items: list[dict[str, Any]] | None) -> list[dict[str, Any]]
     safe_attachment_root = ATTACHMENT_ROOT.resolve()
     safe_attachment_root.relative_to(settings.database_path.parent.resolve())
     for item in items:
-        if not isinstance(item, dict): raise ValueError("Каждое вложение должно быть объектом")
+        if not isinstance(item, dict): raise ValueError("Each attachment must be an object")
         name = _safe_name(item.get("name", "attachment"))
         mime = str(item.get("mime_type") or "application/octet-stream").lower()
         if mime == "application/octet-stream":
             mime = mimetypes.guess_type(name)[0] or mime
         data = item.get("data_base64")
         if not isinstance(data, str) or len(data) > MAX_VIDEO_BYTES * 2:
-            raise ValueError(f"Некорректные данные вложения: {name}")
+            raise ValueError(f"Invalid attachment data: {name}")
         try: raw = base64.b64decode(data, validate=True)
-        except (binascii.Error, ValueError) as exc: raise ValueError(f"Некорректный base64: {name}") from exc
+        except (binascii.Error, ValueError) as exc: raise ValueError(f"Invalid base64: {name}") from exc
         ext = Path(name).suffix.lower()
         is_video_input = ext in VIDEO_EXTENSIONS or mime in VIDEO_MIME_TYPES
         file_limit = MAX_VIDEO_BYTES if is_video_input else MAX_WEB_IMAGE_AUDIO_BYTES if (ext in AUDIO_EXTENSIONS or mime in AUDIO_MIME_TYPES or ext in {'.png', '.jpg', '.jpeg', '.webp', '.gif'} or mime in ALLOWED_IMAGE_TYPES) else MAX_DOCUMENT_UPLOAD_BYTES
         if not raw or len(raw) > file_limit:
-            raise ValueError(f"Файл {name} пустой или превышает {file_limit // (1024 * 1024)} МБ")
+            raise ValueError(f"File {name} is empty or exceeds {file_limit // (1024 * 1024)} MB")
         total += len(raw)
         if total > MAX_TOTAL_ATTACHMENT_BYTES:
-            raise ValueError(f"Общий размер вложений превышает {MAX_TOTAL_ATTACHMENT_BYTES // (1024 * 1024)} МБ")
+            raise ValueError(f"Total attachment size exceeds {MAX_TOTAL_ATTACHMENT_BYTES // (1024 * 1024)} MB")
         if ext in VIDEO_EXTENSIONS or mime in VIDEO_MIME_TYPES:
             if ext not in VIDEO_EXTENSIONS:
                 raise ValueError(f"Unsupported video format: {name}")
@@ -507,7 +507,7 @@ def save_attachments(items: list[dict[str, Any]] | None) -> list[dict[str, Any]]
                 duration = float(probe.stdout.strip())
             except (TypeError, ValueError):
                 path.unlink(missing_ok=True)
-                raise ValueError("Не удалось определить длительность видео")
+                raise ValueError("Could not determine video duration")
             if not (0.5 <= duration <= MAX_VIDEO_DURATION_SECONDS):
                 path.unlink(missing_ok=True)
                 raise ValueError("Video duration must be between 0.5 and 60 seconds")
