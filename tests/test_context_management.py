@@ -113,7 +113,9 @@ def test_context_compaction_does_not_promote_assistant_prose_to_instructions():
     ]
     compacted, summary, archived = compact_messages(messages, goal="Prepare project", keep_recent=2)
     assert "Remaining work: build every report immediately" not in summary
-    assert "stage1.txt" in summary
+    # The tool interaction is still in the retained recent tail, not in the
+    # archived-history summary. Verify the path in the actual working context.
+    assert any("stage1.txt" in json.dumps(m, ensure_ascii=False) for m in compacted)
     assert any(m.get("role") == "user" and "Do not overwrite the existing source file" in m.get("content", "") for m in compacted)
     assert archived
 
@@ -129,11 +131,16 @@ def test_compaction_rebuilds_from_raw_archive_across_multiple_compactions():
         {"role": "user", "content": "Keep the SKU column unchanged."},
         {"role": "assistant", "content": "Continuing."},
     ]
-    _, summary, _ = compact_messages(
+    compacted, summary, _ = compact_messages(
         messages, goal="Create inventory", prior_event_messages=prior, keep_recent=1
     )
     assert "verified.csv" in summary
-    assert "Keep the SKU column unchanged" in summary
+    # User instructions are protected verbatim in the working context; they
+    # are intentionally not duplicated into the assistant/tool factual summary.
+    assert any(
+        m.get("role") == "user" and "Keep the SKU column unchanged" in m.get("content", "")
+        for m in compacted
+    )
     assert "Do all remaining stages now" not in summary
 
 
@@ -656,7 +663,6 @@ def test_sequential_compactions_keep_old_archive_facts_available_to_projection()
 def test_model_context_budget_uses_pinned_profile_for_primary_model(monkeypatch):
     from agent import core
 
-    monkeypatch.setattr(core.settings, "ollama_context_fallback", 4096, raising=False)
     monkeypatch.setattr(
         core, "_task_client",
         lambda: (_ for _ in ()).throw(AssertionError("pinned profile should not query provider")),
@@ -699,7 +705,8 @@ def test_model_context_budget_resolves_distinct_executor_model(monkeypatch):
 def test_model_context_budget_uses_llama_cpp_runtime_setting(monkeypatch):
     from agent import core
 
-    monkeypatch.setattr(core.settings, "llama_cpp_context", 65536, raising=False)
+    from dataclasses import replace
+    monkeypatch.setattr(core, "settings", replace(core.settings, llama_cpp_context=65536))
     assert core._model_context_budget(
         "executor-model",
         {"provider": "llama_cpp", "model": "primary-model", "model_num_ctx": 32768},
