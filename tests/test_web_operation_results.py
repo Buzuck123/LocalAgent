@@ -48,6 +48,48 @@ def test_operation_detail_recovers_terminal_output_from_checkpoint(monkeypatch):
     assert result["result"]["operation_id"] == "remote-op-1"
 
 
+def test_compact_final_journal_result_merges_checkpoint_terminal_transcript(monkeypatch):
+    operation = _operation()
+    operation["result_json"] = json.dumps({
+        "state": "completed",
+        "exit_code": 0,
+        "_terminal_operation_id": "remote-op-1",
+    })
+    checkpoint = {
+        "version": 4,
+        "messages": [{
+            "role": "tool",
+            "tool_name": "terminal",
+            "_event_id": "tool-operation:op-1",
+            "content": "Package name:",
+            "_localagent_internal": {
+                "state": "waiting_input",
+                "operation_id": "remote-op-1",
+                "_terminal_operation_id": "remote-op-1",
+                "result_id": "tr_0123456789abcdef",
+            },
+        }],
+        "tool_result_archive": {
+            "tr_0123456789abcdef": json.dumps({
+                "tool_name": "terminal",
+                "arguments": {"command": "npx create-vite"},
+                "content": "Package name:\n",
+            }),
+        },
+    }
+    monkeypatch.setattr(web.db, "get_task", lambda task_id: {
+        "id": task_id, "checkpoint_json": json.dumps(checkpoint),
+    })
+    monkeypatch.setattr(web.db, "get_tool_operation", lambda operation_id: operation)
+
+    detail = web.task_operation_detail("task-1", "op-1")
+
+    assert detail["status"] == "completed"
+    assert detail["result"]["state"] == "completed"
+    assert detail["result"]["_terminal_text"] == "Package name:"
+    assert detail["result"]["_terminal_output"] == "Package name:\n"
+
+
 def test_checkpoint_fallback_restores_full_terminal_output_from_result_archive():
     operation = _operation()
     checkpoint = {
