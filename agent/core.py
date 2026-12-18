@@ -1388,8 +1388,8 @@ def _compact_context_summary_with_llm(
         goal_text = goal_text[:3000]
         user_prefix = (
             "Task goal (brief orientation; source text):\n" + goal_text +
-            "\n\nДетерминированные факты истории. Сохраняй точные пути, команды, "
-            "идентификаторы, значения, ошибки и результаты:\n"
+            "\n\nDeterministic historical facts. Preserve exact paths, commands, "
+            "identifiers, values, errors, and outcomes:\n"
         )
         fixed_tokens = estimate_tokens(
             [system_message, {"role": "user", "content": user_prefix}],
@@ -1761,8 +1761,8 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
     full_command = str(snapshot.get("command") or "")
     messages.append({"role": "user", "content":
         "Original command (complete, unabridged):\n" + full_command
-        + "\n\nКомпактная диагностическая картина. Исходная пользовательская задача намеренно не передаётся. "
-        "Определи, что происходит, и выбери наблюдение или доступное на текущем этапе восстановление.\n"
+        + "\n\nCompact diagnostic snapshot. The original user task is intentionally not provided. "
+        "Determine what is happening and choose an observation or the recovery action currently permitted.\n"
         + json.dumps(model_report, ensure_ascii=False, default=str)[:18000]})
     db.update_terminal_diagnostic(diagnostic_id, messages=messages, actions=actions)
 
