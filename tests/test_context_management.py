@@ -908,3 +908,16 @@ def test_event_archive_validation_rejects_future_condensation_reference():
     )
     with pytest.raises(ValueError, match="отсутствующее, чужое или будущее"):
         validate_event_archive(archive)
+
+
+
+def test_event_archive_validation_allows_later_versions_of_a_referenced_event():
+    from agent.context import append_event_archive, append_condensation_event, validate_event_archive
+
+    archive = []
+    first = [{"role": "tool", "tool_name": "terminal", "content": "short", "_event_id": "event-1"}]
+    append_event_archive(archive, first, scope_id="stage-a")
+    append_condensation_event(archive, ["event-1"], "summary", len(archive), scope_id="stage-a")
+    revised = [{"role": "tool", "tool_name": "terminal", "content": "full restored output", "_event_id": "event-1"}]
+    append_event_archive(archive, revised, scope_id="stage-a")
+    assert validate_event_archive(archive) is True
