@@ -31,7 +31,7 @@ def test_tool_operation_endpoint_returns_summarized_history(monkeypatch, tmp_pat
     assert "database_path=agent" in response["operations"][0]["activity"]
 
 
-def test_pause_report_separates_success_and_failure(monkeypatch, tmp_path):
+def test_pause_report_separates_completed_calls_and_tool_errors(monkeypatch, tmp_path):
     task = setup_db(monkeypatch, tmp_path)
     db.create_tool_operation("op-ok", task["id"], "write_file", {"path": "output.csv"})
     db.complete_tool_operation("op-ok", {"path": "output.csv", "bytes_written": 12})
@@ -44,7 +44,8 @@ def test_pause_report_separates_success_and_failure(monkeypatch, tmp_path):
     ]}}
     report = web._pause_report(task, checkpoint)
     assert "Достигнут лимит вызовов инструментов" in report
-    assert "Успешные операции" in report
+    assert "Завершённые вызовы инструментов" in report
+    assert "Успешные операции" not in report
     assert "Ошибки" in report
     assert "Создать таблицу" in report
     assert "Проверить результат" in report
