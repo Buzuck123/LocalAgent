@@ -414,13 +414,13 @@ def test_terminal_receipt_uses_plain_completed_output_without_archive_id():
     messages = _build_tool_messages("terminal", json.dumps({
         "ok": True,
         "result": {
-            "_terminal_text": "first line\\r\\nsecond line\\r\\n",
-            "_terminal_output": "first line\\r\\nsecond line\\r\\n",
+            "_terminal_text": "first line\r\nsecond line\r\n",
+            "_terminal_output": "first line\r\nsecond line\r\n",
             "state": "completed",
         },
         "result_id": "tr_receipt_1",
     }))
-    assert messages[0]["content"] == "first line\\nsecond line\\n"
+    assert messages[0]["content"] == "first line\nsecond line\n"
     assert "tr_receipt_1" not in messages[0]["content"]
 
 
