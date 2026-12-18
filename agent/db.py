@@ -759,7 +759,7 @@ def acknowledge_tool_operation_checkpointed(operation_id: str, task_id: str) -> 
         cur = con.execute(
             """UPDATE tool_operations SET result_json = NULL, updated_at = ?
                WHERE operation_id = ? AND task_id = ?
-                 AND status = 'completed' AND result_json IS NOT NULL""",
+                 AND status IN ('running', 'completed') AND result_json IS NOT NULL""",
             (now(), operation_id, task_id),
         )
         return cur.rowcount == 1
