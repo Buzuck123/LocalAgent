@@ -224,10 +224,10 @@ def test_legacy_result_archive_is_sanitized_without_losing_raw_receipt():
             },
         }),
     })
-    safe, raw = _sanitize_tool_result_archive_for_model({"tr_old": raw_value})
-    assert raw["tr_old"] == raw_value
-    assert "private-id" not in safe["tr_old"]
-    assert "exit_code" not in safe["tr_old"]
+    safe, raw = _sanitize_tool_result_archive_for_model({"tr_0123456789abcdef": raw_value})
+    assert raw["tr_0123456789abcdef"] == raw_value
+    assert "private-id" not in safe["tr_0123456789abcdef"]
+    assert "exit_code" not in safe["tr_0123456789abcdef"]
     assert "full output" in safe["tr_old"]
 
 
