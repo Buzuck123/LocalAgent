@@ -323,7 +323,7 @@ def _validate_tool_result_archives(archive, raw_archive, messages=None):
             for child in value:
                 found.update(collect_result_references(child))
         elif isinstance(value, str):
-            found.update(re.findall(r"\\[result_id=(tr_[a-f0-9]{16})\\]", value))
+            found.update(re.findall(r"\[result_id=(tr_[a-f0-9]{16})\]", value))
         return found
 
     for message in messages if isinstance(messages, list) else []:
