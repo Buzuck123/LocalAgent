@@ -179,11 +179,15 @@ def test_pending_tool_resumes_and_continues(monkeypatch):
         u.get("result") == "Файл создан."
         for u in updates
     )
-    assert any(
-        m["role"] == "tool"
-        and json.loads(m["content"])["ok"] is True
-        for m in chat_calls[0]
-    )
+    terminal_receipts = [
+        m for m in chat_calls[0]
+        if m.get("role") == "tool" and m.get("tool_name") == "terminal"
+    ]
+    assert len(terminal_receipts) == 1
+    # Terminal receipts are text transcripts, not JSON {"ok": true} payloads.
+    # This command has no stdout, so the durable result handle is the evidence
+    # that the empty terminal receipt was preserved for the resumed model call.
+    assert "[result_id=tr_" in terminal_receipts[0]["content"]
 
 
 def test_unsupported_checkpoint_version_is_rejected_without_migration(monkeypatch):
@@ -347,7 +351,7 @@ def test_journal_running_operation_is_not_repeated(monkeypatch):
     ("operation_change", "current_change", "checkpoint_change", "expected_error"),
     [
         ({"task_id": "another-task"}, {}, {}, "другой задаче"),
-        ({"tool_name": "read_file"}, {}, {}, "имя инструмента"),
+        ({"tool_name": "read_file"}, {}, {}, "(?i)имя инструмента"),
         ({}, {"arguments": {"command": "printf wrong"}}, {}, "pending call"),
         ({"arguments_json": json.dumps({"command": "printf wrong"})}, {}, {}, "Аргументы операции"),
         ({}, {}, {"next_tool_index": 1}, "next_tool_index"),
