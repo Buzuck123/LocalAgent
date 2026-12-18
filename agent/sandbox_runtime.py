@@ -253,7 +253,6 @@ class SwerexRemoteRuntime:
         from swerex.runtime.abstract import BashAction, StartOperationRequest
         action = BashAction(
             command=command, session=session, timeout=timeout, check="silent",
-            is_interactive_command=True,
             expect=list(DEFAULT_INTERACTIVE_PROMPT_PATTERNS),
         )
         request = StartOperationRequest(action=action, idempotency_key=idempotency_key or uuid.uuid4().hex)
