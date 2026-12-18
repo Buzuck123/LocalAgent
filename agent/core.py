@@ -1130,18 +1130,78 @@ def _is_context_overflow_error(error: BaseException) -> bool:
     return any(marker in text for marker in markers)
 
 
-def _llm_summary_preserves_factual_projection(candidate: str, factual_summary: str) -> bool:
-    """Accept lossy LLM compaction only when every deterministic fact survives verbatim.
+def _factual_projection_anchors(line: str) -> set[str]:
+    """Extract exact, high-value evidence that a compacted line must retain."""
+    text = str(line or "").strip()
+    anchors: set[str] = set()
 
-    This deliberately conservative check prefers a larger deterministic summary
-    over a shorter paraphrase that may have omitted a path, value, error or result.
+    # Tool identity and durable retrieval handles must never be paraphrased.
+    tool_match = re.search(r"(?:(?:Вызов|Результат|Ошибка) инструмента)\\s+([A-Za-z_][A-Za-z0-9_]*)", text)
+    if tool_match:
+        anchors.add(tool_match.group(1))
+    for pattern in (
+        r"\\btr_[a-fA-F0-9]{8,}\\b",
+        r"https?://[^\\s\\]}>\"']+",
+        r"(?<![A-Za-z0-9])/(?:[A-Za-z0-9_.@+-]+/)*[A-Za-z0-9_.@+-]+",
+        r"\\b[A-Za-z0-9_.-]+/(?:[A-Za-z0-9_.@+-]+/)*[A-Za-z0-9_.@+-]+\\b",
+    ):
+        anchors.update(match.group(0).rstrip(".,;:") for match in re.finditer(pattern, text))
+
+    # Preserve exact outcome/state fields, not merely a narrative claim that
+    # an operation succeeded or failed.
+    critical_keys = {
+        "exit_code", "timed_out", "interrupted", "state", "deleted",
+        "bytes_written", "output_dir", "path", "source", "destination",
+        "result_id", "error", "acceptance_proof", "agent_diagnosis",
+        "stdout_artifact", "stderr_artifact",
+    }
+    for match in re.finditer(
+        r"[\"']([A-Za-z_][A-Za-z0-9_]*)[\"']\\s*:\\s*(\"(?:\\\\.|[^\"])*\"|-?\\d+(?:\\.\\d+)?|true|false|null)",
+        text,
+        re.IGNORECASE,
+    ):
+        key, value = match.group(1), match.group(2)
+        if key in critical_keys:
+            anchors.add(f"{key}: {value}")
+
+    # Keep command arguments exactly: they identify what was actually executed.
+    command_match = re.search(r"[\"']command[\"']\\s*:\\s*(\"(?:\\\\.|[^\"])*\")", text)
+    if command_match:
+        anchors.add(f"command: {command_match.group(1)}")
+
+    # Diagnostic evidence and concrete test/build outcomes are more important
+    # than surrounding explanatory prose.
+    for match in re.finditer(
+        r"(?i)(?:error|fatal|failed|failure|exception|traceback|warning|ошибк\\w*|сбой|не удалось|passed|tests? ran|build complete|installed)[^,}\\]]{0,180}",
+        text,
+    ):
+        value = match.group(0).strip()
+        if len(value) >= 5:
+            anchors.add(value)
+
+    # Lines without machine-identifiable evidence are kept verbatim. This is
+    # intentionally conservative: absence of anchors is not proof of coverage.
+    return anchors or {text}
+
+
+def _llm_summary_preserves_factual_projection(candidate: str, factual_summary: str) -> bool:
+    """Check compacted history against exact paths, IDs, commands and outcomes.
+
+    Natural-language wrappers may be shortened or paraphrased, but every
+    machine-verifiable fact and diagnostic anchor from each source line must
+    remain present. If a line has no extractable anchors, it must survive whole.
     """
     candidate_text = str(candidate or "")
     source_lines = [
         line.strip() for line in str(factual_summary or "").splitlines()[2:]
         if line.strip()
     ]
-    return bool(candidate_text.strip()) and all(line in candidate_text for line in source_lines)
+    if not candidate_text.strip():
+        return False
+    return all(
+        all(anchor in candidate_text for anchor in _factual_projection_anchors(line))
+        for line in source_lines
+    )
 
 
 def _compact_context_summary_with_llm(goal: str, factual_summary: str,
