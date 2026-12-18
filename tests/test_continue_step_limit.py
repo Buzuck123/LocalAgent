@@ -17,6 +17,7 @@ def test_repeated_continue_step_requests_replan_then_pauses_if_reviewer_refuses(
             max_tool_rounds=20,
             auto_resume_tasks=False,
             workspace_path=workspace,
+            ollama_context_fallback=65536,
         ),
     )
     core.db.init_db()
