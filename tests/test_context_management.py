@@ -1104,3 +1104,38 @@ def test_attachment_extraction_uses_english_wrappers_and_preserves_source_names(
     assert path in content
     assert "Исходные данные" in content
     assert "Original file saved in the container" in content
+
+
+def test_assembled_compacted_context_uses_english_generated_wrappers():
+    from agent.context import compact_messages
+
+    path = "/workspace/Проект/Исходные данные/отчёт.xlsx"
+    tool_output = json.dumps(
+        {"result": {"stdout": "Сборка завершена", "path": path}},
+        ensure_ascii=False,
+    )
+    compacted, summary, _ = compact_messages(
+        [
+            {"role": "system", "content": "System prompt"},
+            {"role": "user", "content": "Continue the task"},
+        ],
+        goal="Continue the task",
+        prior_event_messages=[
+            {
+                "role": "assistant",
+                "tool_calls": [{"function": {"name": "terminal", "arguments": {"command": "pytest"}}}],
+            },
+            {"role": "tool", "tool_name": "terminal", "content": tool_output},
+        ],
+        keep_recent=0,
+    )
+    assert "complete deterministic factual projection" in summary
+    assert "Tool call:" in summary
+    assert "Tool result terminal:" in summary
+    assert "Вызов инструмента:" not in summary
+    assert "Результат terminal:" not in summary
+    assert path in summary
+    assert "Сборка завершена" in summary
+    summary_messages = [m for m in compacted if m.get("role") == "system" and "[LOCAL_AGENT_CONTEXT_SUMMARY]" in m.get("content", "")]
+    assert len(summary_messages) == 1
+    assert path in summary_messages[0]["content"]
