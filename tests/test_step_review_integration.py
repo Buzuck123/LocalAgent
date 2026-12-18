@@ -195,7 +195,7 @@ def test_resume_retries_pending_stage_review_without_rerunning_executor(tmp_path
     monkeypatch.setattr(core.db, "settings", SimpleNamespace(database_path=database_path))
     monkeypatch.setattr(
         core, "settings",
-        SimpleNamespace(max_tool_rounds=12, auto_resume_tasks=False, workspace_path=workspace),
+        SimpleNamespace(max_tool_rounds=12, auto_resume_tasks=False, workspace_path=workspace, ollama_context_fallback=65536),
     )
     core.db.init_db()
     conversation = core.db.create_conversation("Stage review recovery")
@@ -212,6 +212,7 @@ def test_resume_retries_pending_stage_review_without_rerunning_executor(tmp_path
     class FakeClient:
         def __init__(self):
             self.executor_calls = 0
+            self.executor_stage_calls = {}
             self.review_calls = 0
 
         def chat(self, messages, tools=None):
@@ -234,6 +235,8 @@ def test_resume_retries_pending_stage_review_without_rerunning_executor(tmp_path
                 }, ensure_ascii=False)}}
             if "PLANNER-EXECUTOR MODE: You are the Executor for one independent stage." in system:
                 self.executor_calls += 1
+                stage_name = json.loads(messages[-1]["content"])["stage"]
+                self.executor_stage_calls[stage_name] = self.executor_stage_calls.get(stage_name, 0) + 1
                 return {"message": {"role": "assistant", "content": f"Отчёт Executor {self.executor_calls}"}}
             raise AssertionError(f"Unexpected model request in recovery test: {system[:1200]}")
 
@@ -247,7 +250,8 @@ def test_resume_retries_pending_stage_review_without_rerunning_executor(tmp_path
     assert failed_task["status"] == "paused"
     assert checkpoint["pending_stage_review"]["step_id"] == "step_1"
     assert checkpoint["pending_stage_review"]["report"] == "Отчёт Executor 1"
-    assert fake_client.executor_calls == 2
+    assert fake_client.executor_calls == 1
+    assert fake_client.executor_stage_calls == {"Первый этап": 1}
 
     agent.resume(task["id"])
     worker = agent.threads.get(task["id"])
@@ -259,7 +263,8 @@ def test_resume_retries_pending_stage_review_without_rerunning_executor(tmp_path
     assert checkpoint.get("pending_stage_review") is None
     assert [step["status"] for step in checkpoint["plan"]["steps"]] == ["completed", "completed"]
     assert checkpoint["plan"]["steps"][0]["review_reason"] == "Результат этапа подтверждён"
-    assert fake_client.executor_calls == 1
+    assert fake_client.executor_calls == 2
+    assert fake_client.executor_stage_calls == {"Первый этап": 1, "Второй этап": 1}
     assert fake_client.review_calls >= 2
 
 
