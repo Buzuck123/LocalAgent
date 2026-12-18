@@ -875,6 +875,7 @@ print(json.dumps(result))
             "_terminal_runtime_errors": list(active.get("runtime_errors") or [])[-10:],
             "state": state if not still_running else ("waiting_input" if waiting else state),
             "operation_id": operation_id if still_running else None,
+            "_terminal_operation_id": operation_id,
             "cursor": active.get("cursor", 0),
             "container_recreated": bool(latest.get("container_recreated")),
             "shell_recreated": bool(latest.get("shell_recreated")),
