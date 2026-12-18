@@ -1136,14 +1136,14 @@ def _factual_projection_anchors(line: str) -> set[str]:
     anchors: set[str] = set()
 
     # Tool identity and durable retrieval handles must never be paraphrased.
-    tool_match = re.search(r"(?:(?:Вызов|Результат|Ошибка) инструмента)\\s+([A-Za-z_][A-Za-z0-9_]*)", text)
+    tool_match = re.search(r"(?:(?:Вызов|Результат|Ошибка) инструмента)\s+([A-Za-z_][A-Za-z0-9_]*)", text)
     if tool_match:
         anchors.add(tool_match.group(1))
     for pattern in (
-        r"\\btr_[a-fA-F0-9]{8,}\\b",
-        r"https?://[^\\s\\]}>\"']+",
+        r"\btr_[a-fA-F0-9]{8,}\b",
+        r"https?://[^\s\]}>\"']+",
         r"(?<![A-Za-z0-9])/(?:[A-Za-z0-9_.@+-]+/)*[A-Za-z0-9_.@+-]+",
-        r"\\b[A-Za-z0-9_.-]+/(?:[A-Za-z0-9_.@+-]+/)*[A-Za-z0-9_.@+-]+\\b",
+        r"\b[A-Za-z0-9_.-]+/(?:[A-Za-z0-9_.@+-]+/)*[A-Za-z0-9_.@+-]+\b",
     ):
         anchors.update(match.group(0).rstrip(".,;:") for match in re.finditer(pattern, text))
 
@@ -1156,7 +1156,7 @@ def _factual_projection_anchors(line: str) -> set[str]:
         "stdout_artifact", "stderr_artifact",
     }
     for match in re.finditer(
-        r"[\"']([A-Za-z_][A-Za-z0-9_]*)[\"']\\s*:\\s*(\"(?:\\\\.|[^\"])*\"|-?\\d+(?:\\.\\d+)?|true|false|null)",
+        r"""["']([A-Za-z_][A-Za-z0-9_]*)["']\s*:\s*("(?:\\.|[^"])*"|-?\d+(?:\.\d+)?|true|false|null)""",
         text,
         re.IGNORECASE,
     ):
@@ -1165,14 +1165,17 @@ def _factual_projection_anchors(line: str) -> set[str]:
             anchors.add(f"{key}: {value}")
 
     # Keep command arguments exactly: they identify what was actually executed.
-    command_match = re.search(r"[\"']command[\"']\\s*:\\s*(\"(?:\\\\.|[^\"])*\")", text)
+    command_match = re.search(
+        r"""["']command["']\s*:\s*("(?:\\.|[^"])*")""",
+        text,
+    )
     if command_match:
         anchors.add(f"command: {command_match.group(1)}")
 
     # Diagnostic evidence and concrete test/build outcomes are more important
     # than surrounding explanatory prose.
     for match in re.finditer(
-        r"(?i)(?:error|fatal|failed|failure|exception|traceback|warning|ошибк\\w*|сбой|не удалось|passed|tests? ran|build complete|installed)[^,}\\]]{0,180}",
+        r"(?i)(?:error|fatal|failed|failure|exception|traceback|warning|ошибк\w*|сбой|не удалось|passed|tests? ran|build complete|installed)[^,}\]]{0,180}",
         text,
     ):
         value = match.group(0).strip()
