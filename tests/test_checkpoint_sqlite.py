@@ -444,6 +444,22 @@ def test_journal_result_is_released_only_after_checkpoint_ack(tmp_path, monkeypa
     assert before_ack["status"] == "completed"
     assert json.loads(before_ack["result_json"]) == result
 
+    # A journal row cannot be acknowledged until the durable checkpoint
+    # actually contains the matching receipt.
+    assert db.acknowledge_tool_operation_checkpointed(operation_id, task["id"]) is False
+    assert db.get_tool_operation(operation_id)["result_json"] is not None
+
+    checkpoint = {
+        "version": 4,
+        "phase": "tools_pending",
+        "messages": [{
+            "role": "tool",
+            "tool_name": "terminal",
+            "content": json.dumps(result),
+            "_event_id": f"tool-operation:{operation_id}",
+        }],
+    }
+    db.update_task(task["id"], checkpoint_json=json.dumps(checkpoint))
     assert db.acknowledge_tool_operation_checkpointed(operation_id, task["id"]) is True
     after_ack = db.get_tool_operation(operation_id)
     assert after_ack["status"] == "completed"
@@ -481,3 +497,33 @@ def test_sqlite_maintenance_reclaims_free_pages_and_truncates_wal(tmp_path, monk
     with sqlite3.connect(path) as check:
         assert check.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert check.execute("SELECT COUNT(*) FROM growth_test").fetchone()[0] == 0
+
+
+
+def test_journal_acknowledgement_rejects_checkpoint_with_wrong_receipt_binding(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from agent import db
+
+    database_path = tmp_path / "journal_wrong_ack.sqlite3"
+    monkeypatch.setattr(db, "settings", SimpleNamespace(database_path=database_path))
+    db.init_db()
+    conversation = db.create_conversation("Wrong journal acknowledgement")
+    task = db.create_task(conversation["id"], "Сохрани результат")
+    operation_id = "operation-wrong-ack"
+    result = {"exit_code": 0}
+    db.create_tool_operation(operation_id, task["id"], "terminal", {"command": "true"})
+    db.complete_tool_operation(operation_id, result)
+
+    checkpoint = {
+        "version": 4,
+        "phase": "tools_pending",
+        "messages": [{
+            "role": "tool",
+            "tool_name": "read_file",
+            "content": "not the terminal receipt",
+            "_event_id": f"tool-operation:{operation_id}",
+        }],
+    }
+    db.update_task(task["id"], checkpoint_json=json.dumps(checkpoint))
+    assert db.acknowledge_tool_operation_checkpointed(operation_id, task["id"]) is False
+    assert db.get_tool_operation(operation_id)["result_json"] is not None
