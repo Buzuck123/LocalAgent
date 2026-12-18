@@ -93,6 +93,11 @@ def test_final_remote_result_completes_all_terminal_calls_for_same_process(monke
         assert result["exit_code"] == 0
         assert result["_terminal_operation_id"] == remote_id
     assert db.get_tool_operation("terminal-call-final")["status"] == "running"
+    # The compact final summary must survive checkpoint acknowledgement so the
+    # UI does not mistake the old waiting_input receipt for the final state.
+    assert db.acknowledge_tool_operation_checkpointed("terminal-call-1", task["id"]) is False
+    retained = db.get_tool_operation("terminal-call-1")
+    assert json.loads(retained["result_json"])["state"] == "completed"
 
 
 def test_final_remote_result_can_finalize_receipts_kept_in_event_archive(monkeypatch, tmp_path):
