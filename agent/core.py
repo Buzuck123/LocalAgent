@@ -609,7 +609,7 @@ def _run_internal_tool(name, args, result_archive, tool_definitions=None,
         response_reserve_tokens=response_reserve_tokens,
     )
     if available_tokens <= 0:
-        return {"ok": False, "error": "Недостаточно свободного контекста для чтения результата. Сначала сократи историю или повтори запрос после компактизации."}
+        return {"ok": False, "error": "Insufficient free context to read the result. Compact the history or retry after compaction."}
     try:
         requested = max(1, int(args.get("length", 1_000_000)))
         start = max(0, int(args.get("start", 0)))
@@ -1047,7 +1047,7 @@ def _restore_tool_operation_payload(record, tool_name, arguments, diagnosis_stat
     if isinstance(record, dict) and isinstance(record.get(_TOOL_OPERATION_ERROR_KEY), dict):
         failure = dict(record[_TOOL_OPERATION_ERROR_KEY])
         failure["ok"] = False
-        failure.setdefault("error", "Инструмент завершился ошибкой до сохранения результата.")
+        failure.setdefault("error", "The tool failed before its result was saved.")
         failure["exception_type"] = failure.get("exception_type", "ToolError")
         if failure["exception_type"] == "ToolContractError" and isinstance(diagnosis_state, dict):
             contract_errors = diagnosis_state.get("unresolved_tool_contract_errors")
@@ -1173,14 +1173,14 @@ def _guard_loaded_file_context(result: dict[str, Any], messages: list[dict[str, 
                 "ok": False,
                 "file_not_loaded": True,
                 "error": (
-                    "Не удалось загрузить файл непосредственно в модель.\n"
-                    "Причина: по консервативной оценке превышается доступное контекстное окно "
-                    f"(текущая история и инструменты: около {base_tokens} токенов; "
-                    f"файл: около {loaded_tokens}; резерв ответа: {reserve}; целевой лимит 80%: {target_limit}).\n"
+                    "Could not load the file directly into the model.\n"
+                    "Reason: the conservative estimate exceeds the available context window "
+                    f"(current history and tools: about {base_tokens} tokens; "
+                    f"file: about {loaded_tokens}; response reserve: {reserve}; 80% target limit: {target_limit}).\n"
                     + (
-                        "Файл не был передан для анализа. Повтори вызов с меньшим length; для продолжения используй start=next_start."
+                        "The file was not provided for analysis. Retry with a smaller length; use start=next_start to continue."
                         if kind == "text" else
-                        "Файл не был передан для анализа. Уменьши размер изображения/длительность аудио или видео либо обработай файл через terminal."
+                        "The file was not provided for analysis. Reduce the image size or audio/video duration, or process the file through terminal."
                     )
                 ),
                 "estimated_tokens": loaded_tokens,
@@ -1224,13 +1224,13 @@ def _replace_overflowed_file_load_with_error(messages: list[dict[str, Any]]) -> 
         result_payload = payload.get("result") if isinstance(payload.get("result"), dict) else {}
         kind = result_payload.get("kind") or payload.get("kind")
         if kind == "text":
-            recovery = "Повтори вызов с меньшим length; для продолжения используй start=next_start."
+            recovery = "Retry with a smaller length; use start=next_start to continue."
         else:
-            recovery = "Уменьши размер изображения/длительность аудио или видео либо обработай файл через terminal."
+            recovery = "Reduce the image size or audio/video duration, or process the file through terminal."
         error = (
             "Не удалось загрузить файл непосредственно в модель.\n"
-            "Причина: Ollama сообщила о переполнении контекстного окна.\n"
-            "Файл не был передан для анализа. " + recovery
+            "Reason: Ollama reported a context-window overflow.\n"
+            "The file was not provided for analysis. " + recovery
         )
         replacement = {"ok": False, "error": error, "file_not_loaded": True}
         if result_id:
