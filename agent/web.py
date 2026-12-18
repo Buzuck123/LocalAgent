@@ -4,6 +4,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from typing import Literal
 import uvicorn
 from . import db
 from .config import settings, PROJECT_ROOT
@@ -30,6 +31,7 @@ class AttachmentInput(BaseModel):
 class MessageCreate(BaseModel):
     content: str = Field(default="", max_length=20000)
     reasoning: bool = True
+    initial_mode: Literal["auto", "planned", "simple"] = "auto"
     project_id: str | None = None
     attachments: list[AttachmentInput] = Field(default_factory=list, max_length=5)
 
@@ -181,10 +183,10 @@ def send_message(cid: str, payload: MessageCreate):
         if payload.project_id:
             task = agent.submit(
                 cid, display_content, reasoning=payload.reasoning,
-                project_id=payload.project_id,
+                project_id=payload.project_id, initial_mode=payload.initial_mode,
             )
         else:
-            task = agent.submit(cid, display_content, reasoning=payload.reasoning)
+            task = agent.submit(cid, display_content, reasoning=payload.reasoning, initial_mode=payload.initial_mode)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     return task
