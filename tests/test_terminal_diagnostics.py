@@ -53,6 +53,73 @@ def test_terminal_waits_through_silence_until_internal_checkpoint(monkeypatch):
     assert result["state"] == "running"
 
 
+def test_terminal_returns_control_for_interactive_prompts_and_accepts_input(monkeypatch):
+    import agent.sandbox_manager as sandbox_module
+    from types import SimpleNamespace
+
+    manager = object.__new__(SandboxManager)
+    manager._guard = threading.RLock()
+    manager._active_operations = {}
+    manager._new_sessions = set()
+    manager._runtimes = {}
+    manager.start_operation = lambda *args, **kwargs: {
+        "operation_id": "op-prompt", "state": "running"
+    }
+    poll_results = iter([
+        {
+            "state": "running",
+            "stdout": "Need to install create-vite@9.4.1\nOk to proceed? (y)\n",
+            "next_cursor": 1,
+        },
+        {"state": "completed", "stdout": "\n", "next_cursor": 2, "exit_code": 0},
+    ])
+    manager.get_operation = lambda *args, **kwargs: next(poll_results)
+    sent = {}
+
+    class Runtime:
+        def send_input(self, operation_id, value, *, session, sendline):
+            sent.update(operation_id=operation_id, value=value, session=session, sendline=sendline)
+            return {"sent": True}
+
+        def run(self, command, *, session, timeout):
+            marker = "__LOCALAGENT_TERMINAL_READY__"
+            return {"stdout": marker, "exit_code": 0, "timed_out": False}
+
+    runtime = Runtime()
+    manager.get_runtime = lambda conversation_id: runtime
+    monkeypatch.setattr(
+        sandbox_module, "settings",
+        SimpleNamespace(
+            terminal_idle_timeout_seconds=300,
+            terminal_poll_interval_seconds=0.25,
+        ),
+    )
+
+    first = manager.terminal_command("conversation-1", "npm create vite@latest .")
+
+    assert first["state"] == "waiting_input"
+    assert first["operation_id"] == "op-prompt"
+    assert "Ok to proceed? (y)" in first["_terminal_text"]
+    assert manager._active_operations["conversation-1"]["state"] == "waiting_input"
+
+    second = manager.terminal_command("conversation-1", "y")
+
+    assert sent == {
+        "operation_id": "op-prompt", "value": "y",
+        "session": "main", "sendline": True,
+    }
+    assert second["state"] == "completed"
+    assert second["exit_code"] == 0
+
+
+def test_interactive_prompt_detector_recognizes_common_prompt_styles():
+    assert SandboxManager._looks_like_interactive_prompt("Package name:")
+    assert SandboxManager._looks_like_interactive_prompt("Ok to proceed? (y)")
+    assert SandboxManager._looks_like_interactive_prompt("\x1b[36m? Select a framework:\x1b[0m")
+    assert not SandboxManager._looks_like_interactive_prompt("added 84 packages in 2s")
+    assert not SandboxManager._looks_like_interactive_prompt("__LOCALAGENT_BASH_CONTINUATION__")
+
+
 def test_unclosed_quote_is_sent_to_interactive_bash_for_ps2_detection(monkeypatch):
     from types import SimpleNamespace
 
