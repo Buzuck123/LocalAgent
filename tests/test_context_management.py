@@ -978,3 +978,22 @@ def test_tool_result_archives_reject_dangling_receipt_references():
                 "content": "output\n[result_id=tr_0123456789abcdef]",
             }],
         )
+
+
+
+def test_event_archive_condensation_cannot_reference_message_archive_id():
+    import pytest
+    from agent.context import append_event_archive, append_condensation_event, validate_event_archive
+
+    archive = []
+    append_event_archive(
+        archive,
+        [{"role": "tool", "tool_name": "terminal", "content": "result", "_event_id": "event-1"}],
+        scope_id="stage-a",
+    )
+    message_archive_id = archive[0]["archive_id"]
+    append_condensation_event(
+        archive, [message_archive_id], "summary", len(archive), scope_id="stage-a"
+    )
+    with pytest.raises(ValueError, match="отсутствующее, чужое или будущее"):
+        validate_event_archive(archive)
