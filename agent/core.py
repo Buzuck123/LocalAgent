@@ -1263,19 +1263,20 @@ def _factual_projection_anchors(line: str) -> set[str]:
     anchors: set[str] = set()
 
     # Tool identity and durable retrieval handles must never be paraphrased.
-    tool_match = re.search(r"(?:Tool call|Tool result|Tool error)\\s+([A-Za-z_][A-Za-z0-9_]*)", text)
+    tool_match = re.search(r"(?:Tool call|Tool result|Tool error)\s+([A-Za-z_][A-Za-z0-9_]*)", text)
     if tool_match:
         anchors.add(tool_match.group(1))
     for pattern in (
-        r"\\btr_[a-fA-F0-9]{8,}\\b",
-        r"https?://[^\\s\\]}>\\\"']+",
+        r"\btr_[a-fA-F0-9]{8,}\b",
+        r"https?://[^\s\]}>\"']+",
         # Quoted/backtick paths may contain Unicode and spaces.
-        r"[\\x60\\\"']([^\\x60\\\"'\\r\\n]*?/[^\\x60\\\"'\\r\\n]*?\\.[\\w.-]+)[\\x60\\\"']",
+        r"[\x60\"']([^\x60\"'\r\n]*?/[^ \x60\"'\r\n]*?\.[\w.-]+)[\x60\"']",
         # Absolute paths: retain Unicode directory/file names and spaces.
-        r"(?<![\\w])/(?:[^\\r\\n\\\"'<>|]*?/)?[^\\s/]+\\.[^\\s/.,;:!?)}\\]]+",
+        r"(?<![\w])/(?:[^\r\n\"'<>|]*?/)?[^\s/]+\.[^\s/.,;:!?)}\]]+",
         # Conventional unquoted relative paths (Unicode letters are supported).
-        r"(?<![\\w])(?:[\\w.@+-]+/)+[\\w.@+-]+\\.[\\w.-]+",
+        r"(?<![\w])(?:[\w.@+-]+/)+[\w.@+-]+\.[\w.-]+",
     ):
+        anchors.update(match.group(0).rstrip(".,;:") for match in re.finditer(pattern, text))
 
     # Preserve exact outcome/state fields, not merely a narrative claim that
     # an operation succeeded or failed.
