@@ -7129,7 +7129,9 @@ class Agent:
                             messages,
                             goal=compaction_goal,
                             previous_summary="",
-                            keep_recent=keep_recent,
+                            # Tool-result retention below is the precise recency policy;
+                            # do not let an interaction-count heuristic retain extra results.
+                            keep_recent=0,
                             keep_recent_tool_results=retained_tool_results,
                             max_summary_chars=summary_char_budget,
                             prior_event_messages=prior_archive,
