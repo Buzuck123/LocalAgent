@@ -924,7 +924,7 @@ def _canonical_tool_arguments(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
 
 
-def _validate_tool_operation_binding(operation, current_tool, pending_calls, task_id):
+def _validate_tool_operation_binding(operation, current_tool, checkpoint, task_id):
     """Reject a journal receipt unless it is bound to this exact task and call."""
     if not isinstance(operation, dict) or not isinstance(current_tool, dict):
         raise ValueError("Отсутствует запись операции или текущий вызов")
@@ -943,8 +943,14 @@ def _validate_tool_operation_binding(operation, current_tool, pending_calls, tas
     index = current_tool.get("index")
     if isinstance(index, bool) or not isinstance(index, int) or index < 0:
         raise ValueError("Некорректный индекс текущего вызова")
+    if not isinstance(checkpoint, dict):
+        raise ValueError("Checkpoint операции повреждён")
+    pending_calls = checkpoint.get("pending_calls")
     if not isinstance(pending_calls, list) or index >= len(pending_calls):
         raise ValueError("Индекс текущего вызова выходит за пределы pending_calls")
+    next_index = checkpoint.get("next_tool_index")
+    if isinstance(next_index, bool) or not isinstance(next_index, int) or next_index != index:
+        raise ValueError("Индекс current_tool не совпадает с next_tool_index")
     pending = pending_calls[index]
     if not isinstance(pending, dict):
         raise ValueError("Повреждён pending call")
@@ -5561,7 +5567,7 @@ class Agent:
                     if operation and operation.get("status") == "completed":
                         try:
                             index, tool_name, tool_arguments = _validate_tool_operation_binding(
-                                operation, current_tool, checkpoint.get("pending_calls"), task_id
+                                operation, current_tool, checkpoint, task_id
                             )
                             stored_result = json.loads(operation.get("result_json") or "")
                             if not isinstance(stored_result, dict):
