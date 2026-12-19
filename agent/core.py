@@ -4289,7 +4289,7 @@ def _create_plan_with_retries(user_message, max_attempts=3, reasoning=True, atta
                     "role": "user",
                     "content": (
                         f"Previous plan validation failed: {type(exc).__name__}: {exc}. "
-                        "Correct the plan by revising your previous answer. Preserve valid parts, fix the reported issue, "
+                        "This failed validation must be corrected. Revise your previous answer, preserve valid parts, fix the reported issue, "
                         "and return the complete corrected plan in the required format. "
                         "Do not repeat the original request."
                     ),
