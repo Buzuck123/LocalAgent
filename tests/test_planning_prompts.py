@@ -34,7 +34,7 @@ def test_planner_retries_after_invalid_plan(monkeypatch):
     captured = []
     class FakeClient:
         def chat(self, messages, tools=None):
-            captured.append(messages)
+            captured.append([dict(message) for message in messages])
             return responses.pop(0)
     monkeypatch.setattr(core, "client", FakeClient())
     plan = core._create_plan_with_retries("Составь план")
