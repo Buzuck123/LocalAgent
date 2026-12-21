@@ -35,7 +35,7 @@ from .orchestration import (
 )
 from .context import (
     compact_messages, CONTEXT_SUMMARY_MARKER, retrieve_tool_result_fragment,
-    ensure_event_ids, deduplicate_event_ids, context_growth_forecast, estimate_tokens,
+    ensure_event_ids, context_growth_forecast, estimate_tokens,
     compact_tool_output, calculate_recent_interaction_count, append_event_archive,
     latest_archived_messages, append_condensation_event, validate_event_archive,
 )
@@ -1290,110 +1290,6 @@ def _is_context_overflow_error(error: BaseException) -> bool:
     return any(marker in text for marker in markers)
 
 
-def _factual_projection_anchors(line: str) -> set[str]:
-    """Extract exact, high-value evidence that a compacted line must retain."""
-    text = str(line or "").strip()
-    anchors: set[str] = set()
-
-    # Tool identity and durable retrieval handles must never be paraphrased.
-    tool_match = re.search(r"(?:Tool call|Tool result|Tool error)\s+([A-Za-z_][A-Za-z0-9_]*)", text)
-    if tool_match:
-        anchors.add(tool_match.group(1))
-    # Quoted/backtick paths may contain Unicode and spaces; retain only the path,
-    # not its surrounding quotation marks.
-    quoted_path_pattern = r"[\x60\"']([^\x60\"'\r\n]*?/[^\x60\"'\r\n]*?\.[\w.-]+)[\x60\"']"
-    anchors.update(match.group(1).rstrip(".,;:") for match in re.finditer(quoted_path_pattern, text))
-    for pattern in (
-        r"\btr_[a-fA-F0-9]{8,}\b",
-        r"https?://[^\s\]}>\"']+",
-        # Absolute paths: retain Unicode directory/file names and spaces.
-        r"(?<![\w])/(?:[^\r\n\"'<>|]*?/)?[^\r\n\"'<>|]*?\.[A-Za-z0-9]{1,12}(?=$|[\s,;:!?)}\]]|\.(?=\s|$))",
-        # Conventional unquoted relative paths (Unicode letters are supported).
-        r"(?<![\w])(?:[\w.@+-]+/)+[\w.@+-]+\.[\w.-]+",
-    ):
-        anchors.update(match.group(0).rstrip(".,;:") for match in re.finditer(pattern, text))
-
-    # Preserve exact outcome/state fields, not merely a narrative claim that
-    # an operation succeeded or failed.
-    critical_keys = {
-        "exit_code", "timed_out", "interrupted", "state", "deleted",
-        "bytes_written", "output_dir", "path", "source", "destination",
-        "result_id", "error", "acceptance_proof", "agent_diagnosis",
-        "stdout_artifact", "stderr_artifact",
-    }
-    for match in re.finditer(
-        r"""["']([A-Za-z_][A-Za-z0-9_]*)["']\s*:\s*("(?:\\.|[^"])*"|-?\d+(?:\.\d+)?|true|false|null)""",
-        text,
-        re.IGNORECASE,
-    ):
-        key, value = match.group(1), match.group(2)
-        if key not in critical_keys:
-            continue
-        if value.startswith('"'):
-            try:
-                decoded_value = json.loads(value)
-            except json.JSONDecodeError:
-                decoded_value = value[1:-1]
-            if key in {"path", "source", "destination", "output_dir", "result_id",
-                       "error", "acceptance_proof", "agent_diagnosis",
-                       "stdout_artifact", "stderr_artifact"}:
-                anchors.add(str(decoded_value))
-            else:
-                anchors.add(f"{key}: {decoded_value}")
-        else:
-            anchors.add(f"{key}: {value}")
-
-    # Keep command arguments exactly: they identify what was actually executed.
-    command_match = re.search(
-        r"""["']command["']\s*:\s*("(?:\\.|[^"])*")""",
-        text,
-    )
-    if command_match:
-        try:
-            anchors.add(str(json.loads(command_match.group(1))))
-        except json.JSONDecodeError:
-            anchors.add(command_match.group(1)[1:-1])
-
-    # Diagnostic evidence and concrete test/build outcomes are more important
-    # than surrounding explanatory prose.
-    for match in re.finditer(
-        r"(?i)(?:error|fatal|failed|failure|exception|traceback|warning|ошибк\w*|сбой|не удалось|denied|not found|no such file|permission|cannot|could not|refused|timed? out|segmentation fault|assertionerror|passed|tests? ran|build complete|installed)[^,}\]]{0,180}",
-        text,
-    ):
-        value = match.group(0).strip()
-        if len(value) >= 5:
-            anchors.add(value)
-
-    # English narrative without machine-identifiable evidence is kept verbatim.
-    # Non-English narrative may be translated by the compactor; technical and
-    # diagnostic anchors above still have to survive exactly.
-    if anchors:
-        return anchors
-    if re.search(r"[А-Яа-яЁё]", text):
-        return set()
-    return {text}
-
-
-def _llm_summary_preserves_factual_projection(candidate: str, factual_summary: str) -> bool:
-    """Check compacted history against exact paths, IDs, commands and outcomes.
-
-    Natural-language wrappers may be shortened or paraphrased, but every
-    machine-verifiable fact and diagnostic anchor from each source line must
-    remain present. If a line has no extractable anchors, it must survive whole.
-    """
-    candidate_text = str(candidate or "")
-    source_lines = [
-        line.strip() for line in str(factual_summary or "").splitlines()[2:]
-        if line.strip()
-    ]
-    if not candidate_text.strip():
-        return False
-    return all(
-        all(anchor in candidate_text for anchor in _factual_projection_anchors(line))
-        for line in source_lines
-    )
-
-
 def _compact_context_summary_with_llm(
     goal: str,
     factual_summary: str,
@@ -1403,8 +1299,8 @@ def _compact_context_summary_with_llm(
 ) -> str | None:
     """Compact a factual projection, chunking it when the summarizer window is smaller.
 
-    Every chunk is checked against its own source facts. A failed or incomplete
-    chunk falls back to its deterministic source instead of disappearing.
+    No semantic acceptance is performed. Only empty or oversized model output
+    falls back to its deterministic source.
     """
     try:
         system_message = {"role": "system", "content": CONTEXT_COMPACTION_SYSTEM_PROMPT}
@@ -1460,11 +1356,6 @@ def _compact_context_summary_with_llm(
 
         compacted_chunks: list[str] = []
         for chunk in chunks:
-            chunk_source = (
-                "[LOCAL_AGENT_CONTEXT_SUMMARY_V3]\n"
-                "Chunk of the deterministic factual projection.\n"
-                + "\n".join(chunk)
-            )
             response = _client_chat(
                 [
                     system_message,
@@ -1480,11 +1371,7 @@ def _compact_context_summary_with_llm(
             candidate_tokens = estimate_tokens(
                 [{"role": "assistant", "content": candidate}], model=model,
             ) if candidate else 0
-            if (
-                candidate
-                and candidate_tokens <= response_reserve
-                and _llm_summary_preserves_factual_projection(candidate, chunk_source)
-            ):
+            if candidate and candidate_tokens <= response_reserve:
                 compacted_chunks.append(candidate)
             else:
                 compacted_chunks.append("\n".join(chunk))
@@ -5907,7 +5794,6 @@ class Agent:
                      **({"_event_id": m.get("_event_id")} if m.get("_event_id") else {})}
                     for m in history
                 )
-                messages, _ = deduplicate_event_ids(messages)
                 round_index = 0
                 phase = "loop"
                 pending_calls = []
@@ -5927,7 +5813,6 @@ class Agent:
                             item["_event_id"] = initial_event_id
                             break
                 ensure_event_ids(messages)
-                messages, _ = deduplicate_event_ids(messages)
                 checkpoint["messages"] = messages
                 # Старые checkpoints не фиксировали фазу выполнения инструмента.
                 # Если последнее сообщение модели содержит tool_calls, нельзя
@@ -7067,11 +6952,6 @@ class Agent:
                         expected_output_tokens=model_predict,
                         model=selected_model,
                     )
-                messages, duplicate_events_removed = deduplicate_event_ids(messages)
-                if duplicate_events_removed:
-                    state["context_deduplicated_events"] = int(state.get("context_deduplicated_events", 0)) + duplicate_events_removed
-                    state["messages"] = messages
-                    save_checkpoint(state)
                 context_stats = measure_context()
                 state["context_stats"] = context_stats
                 if context_stats["usage_ratio"] >= 0.60 or context_stats["projected_ratio"] >= 0.60:
@@ -7160,7 +7040,7 @@ class Agent:
                         model=summary_model,
                         input_budget_tokens=summary_input_budget,
                     )
-                    if llm_summary and _llm_summary_preserves_factual_projection(llm_summary, summary) and estimate_tokens(
+                    if llm_summary and estimate_tokens(
                         [{"role": "system", "content": llm_summary}], model=selected_model
                     ) < estimate_tokens(
                         [{"role": "system", "content": summary}], model=selected_model
