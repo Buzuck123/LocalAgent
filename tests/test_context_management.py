@@ -640,7 +640,9 @@ def test_file_context_budget_can_exceed_old_fixed_32k_limit_when_window_allows(m
     result = _guard_loaded_file_context(
         {"ok": True, "kind": "text", "name": "large-but-fitting.txt", "extracted_text": "x" * 150000},
         [],
-        {"model_num_ctx": 100000, "model_num_predict": 4096},
+        # The checkpoint still carries the old 32k snapshot; the live
+        # inference profile is authoritative and exposes the larger window.
+        {"model_num_ctx": 32768, "model_num_predict": 4096},
         "qwen3.5:9b",
     )
     assert result["ok"] is True
