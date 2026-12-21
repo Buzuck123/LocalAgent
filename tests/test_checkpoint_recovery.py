@@ -767,7 +767,7 @@ def test_resume_continues_current_stage_without_re_reviewing_accepted_stages(mon
             {
                 "id": "step_3", "description": "Implement the current subsystem",
                 "expected_result": "The current subsystem is implemented",
-                "task_prompt": "Continue implementation from the saved stage context.",
+                "task_prompt": "",
                 "dependencies": [], "status": "in_progress", "review_reason": None,
             },
         ],
@@ -787,7 +787,7 @@ def test_resume_continues_current_stage_without_re_reviewing_accepted_stages(mon
         "executor_stage_id": "step_3",
         "executor_context_id": "saved-step-3-context",
         "review_step_results": True,
-        "prepare_step_prompts": False,
+        "prepare_step_prompts": True,
         "step_attempts": {},
         "step_tool_failures": {},
         "step_tool_evidence": {},
@@ -829,6 +829,11 @@ def test_resume_continues_current_stage_without_re_reviewing_accepted_stages(mon
         return {"decision": "complete_step", "reason": "Current stage accepted."}
 
     monkeypatch.setattr(core, "_review_step", review)
+
+    def unexpected_planner_call(*args, **kwargs):
+        raise AssertionError("Planner must not be called while resuming an active Executor stage")
+
+    monkeypatch.setattr(core, "_client_chat", unexpected_planner_call)
 
     class FakeClient:
         def chat(self, messages, tools):
