@@ -6160,8 +6160,8 @@ class Agent:
                         or executor_checkpoint_matches_stage
                     ):
                         active_step["task_prompt"] = (
-                            f"Выполни этап: {active_step['description']}\n"
-                            f"Ожидаемый результат: {active_step['expected_result']}"
+                            f"Execute stage: {active_step['description']}\n"
+                            f"Expected result: {active_step['expected_result']}"
                         )
                         state["plan"] = plan
                         save_checkpoint(state)
