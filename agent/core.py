@@ -6238,7 +6238,17 @@ class Agent:
                         )
                     if task.get("project_id"):
                         try:
-                            knowledge_text = project_knowledge.collect_executor_context_sources(_task_knowledge_host_root(task_id))
+                            prior_accepted_stage_ids = []
+                            for prior_step in plan.get("steps", []):
+                                if prior_step.get("id") == stage_id:
+                                    break
+                                if prior_step.get("status") == "completed":
+                                    prior_accepted_stage_ids.append(prior_step.get("id"))
+                            knowledge_text = project_knowledge.collect_executor_context_sources(
+                                _task_knowledge_host_root(task_id),
+                                task_id=task_id,
+                                accepted_stage_ids=prior_accepted_stage_ids,
+                            )
                             executor_model = str(state.get("executor_model") or "qwen3.5:9b")
                             executor_context_limit, _executor_predict = _model_context_budget(executor_model, checkpoint)
                             active_stage_for_context["context_package"] = build_context_package(
