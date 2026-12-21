@@ -55,9 +55,9 @@ logger = logging.getLogger(__name__)
 POST_COMPACTION_MAX_CONTEXT_RATIO = 0.80
 
 
-def _context_compaction_required(context_stats: dict, threshold: float) -> bool:
-    """Start compaction only when the context already in use reaches the user threshold."""
-    return float(context_stats.get("usage_ratio", 0.0)) >= float(threshold)
+def _context_compaction_required(context_stats: dict, threshold: float, *, force: bool = False) -> bool:
+    """Start compaction at the user threshold or when a tool explicitly requires room."""
+    return bool(force) or float(context_stats.get("usage_ratio", 0.0)) >= float(threshold)
 
 
 def _post_compaction_safety_ratio(threshold: float) -> float:
@@ -6684,6 +6684,17 @@ class Agent:
                                 isinstance(parsed_tool_content, dict)
                                 and parsed_tool_content.get("ok") is True
                             )
+                            internal_result = parsed_tool_content.get("result") if isinstance(parsed_tool_content, dict) else None
+                            if (
+                                name == "get_tool_result"
+                                and not tool_result_succeeded
+                                and isinstance(internal_result, dict)
+                                and "physical context capacity" in str(internal_result.get("error", "")).lower()
+                            ):
+                                # This read can only succeed after the active history is
+                                # compacted. Force compaction even if the user's trigger
+                                # threshold is configured above the current usage ratio.
+                                state["force_context_compaction"] = True
                             if not tool_result_succeeded and not controller_blocked:
                                 failure_blob = (
                                     parsed_tool_content.get("error")
@@ -6985,7 +6996,8 @@ class Agent:
                     state["event_archive"] = event_archive
                     state["messages"] = messages
                     save_checkpoint(state)
-                if _context_compaction_required(context_stats, compaction_threshold):
+                force_compaction = bool(state.pop("force_context_compaction", False))
+                if _context_compaction_required(context_stats, compaction_threshold, force=force_compaction):
                     current_ids = {
                         item.get("_event_id") for item in messages
                         if isinstance(item, dict) and item.get("_event_id")
