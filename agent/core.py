@@ -6147,7 +6147,18 @@ class Agent:
 
                 active_step = current_step(plan)
                 if active_step is not None and not active_step.get("task_prompt"):
-                    if state.get("execution_mode") == "simple" or not state.get("prepare_step_prompts", False):
+                    # If this stage already owns the restored Executor checkpoint,
+                    # never hand control back to Planner just to regenerate its prompt.
+                    # Resume the saved Executor conversation directly; a deterministic
+                    # fallback is sufficient for legacy checkpoints without task_prompt.
+                    executor_checkpoint_matches_stage = (
+                        state.get("executor_stage_id") == active_step.get("id")
+                    )
+                    if (
+                        state.get("execution_mode") == "simple"
+                        or not state.get("prepare_step_prompts", False)
+                        or executor_checkpoint_matches_stage
+                    ):
                         active_step["task_prompt"] = (
                             f"Выполни этап: {active_step['description']}\n"
                             f"Ожидаемый результат: {active_step['expected_result']}"
