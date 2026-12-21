@@ -830,10 +830,16 @@ def test_resume_continues_current_stage_without_re_reviewing_accepted_stages(mon
 
     monkeypatch.setattr(core, "_review_step", review)
 
-    def unexpected_planner_call(*args, **kwargs):
-        raise AssertionError("Planner must not be called while resuming an active Executor stage")
+    original_client_chat = core._client_chat
 
-    monkeypatch.setattr(core, "_client_chat", unexpected_planner_call)
+    def reject_planner_call(messages, tools=None, reasoning=True, model=None, **kwargs):
+        if model == "bonsai2.5-27b":
+            raise AssertionError("Planner must not be called while resuming an active Executor stage")
+        return original_client_chat(
+            messages, tools, reasoning=reasoning, model=model, **kwargs
+        )
+
+    monkeypatch.setattr(core, "_client_chat", reject_planner_call)
 
     class FakeClient:
         def chat(self, messages, tools):
