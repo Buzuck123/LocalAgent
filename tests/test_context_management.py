@@ -23,6 +23,29 @@ from agent.context import (compact_messages, estimate_tokens, retrieve_tool_resu
                            ensure_event_ids, deduplicate_event_ids, context_growth_forecast)
 
 
+def test_llm_compaction_does_not_run_fact_coverage_acceptance(monkeypatch):
+    from agent import core
+
+    monkeypatch.setattr(core, "_client_chat", lambda *a, **k: {"message": {"content": "Only a short high-level summary."}})
+    source = "[LOCAL_AGENT_CONTEXT_SUMMARY_V3]\nheader\nA fact that the model summary omits."
+    result = core._compact_context_summary_with_llm("goal", source)
+    assert result == "Compacted working state (LLM compaction):\nOnly a short high-level summary."
+
+
+def test_event_deduplication_is_applied_during_compaction():
+    messages = [
+        {"role": "system", "content": "base"},
+        {"role": "user", "content": "goal", "_event_id": "goal"},
+        {"role": "tool", "tool_name": "terminal", "content": "old", "_event_id": "same-event"},
+        {"role": "tool", "tool_name": "terminal", "content": "new", "_event_id": "same-event"},
+    ]
+    compacted, summary, archived = compact_messages(
+        messages, goal="goal", goal_event_id="goal", keep_recent=0,
+    )
+    assert "new" in summary
+    assert "old" not in summary
+    assert len([m for m in archived if m.get("_event_id") == "same-event"]) == 1
+
 def test_context_compaction_keeps_system_goal_and_recent_tool_pair():
     messages = [
         {"role": "system", "content": "system prompt"},
@@ -681,20 +704,6 @@ def test_compaction_does_not_drop_early_facts_when_summary_exceeds_character_bud
     assert "LATEST-FACT-" in summary
 
 
-def test_llm_compaction_must_preserve_every_deterministic_fact_verbatim():
-    from agent.core import _llm_summary_preserves_factual_projection
-
-    facts = (
-        "[LOCAL_AGENT_CONTEXT_SUMMARY_V3]\n"
-        "header\n"
-        "Tool call: terminal command=pytest\n"
-        "Tool result terminal: exit_code=0, stdout=ALL_TESTS_PASSED"
-    )
-    complete = "State:\nTool call: terminal command=pytest\nTool result terminal: exit_code=0, stdout=ALL_TESTS_PASSED"
-    incomplete = "State: pytest completed successfully."
-
-    assert _llm_summary_preserves_factual_projection(complete, facts) is True
-    assert _llm_summary_preserves_factual_projection(incomplete, facts) is False
 
 
 def test_llm_context_compaction_receives_full_factual_projection_without_50k_truncation(monkeypatch):
@@ -813,40 +822,7 @@ def test_context_builder_fails_after_all_budget_reduction_attempts():
 
 
 
-def test_llm_compaction_allows_paraphrase_when_exact_evidence_anchors_survive():
-    from agent.core import _llm_summary_preserves_factual_projection
 
-    facts = (
-        "[LOCAL_AGENT_CONTEXT_SUMMARY_V3]\nheader\n"
-        'Tool call: terminal {"command": "pytest -q tests/test_api.py", "path": "src/api.py"}\n'
-        'Tool result terminal [result_id=tr_0123456789abcdef]: {"exit_code": 0, "state": "exited"}'
-    )
-    paraphrased = (
-        "The API check ran through terminal: pytest -q tests/test_api.py. "
-        "src/api.py was modified; the operation completed successfully with exit_code: 0, "
-        "state: exited; result is available as tr_0123456789abcdef."
-    )
-    assert _llm_summary_preserves_factual_projection(paraphrased, facts) is True
-
-
-def test_llm_compaction_rejects_missing_exact_result_id_or_path():
-    from agent.core import _llm_summary_preserves_factual_projection
-
-    facts = (
-        "[LOCAL_AGENT_CONTEXT_SUMMARY_V3]\nheader\n"
-        'Tool call: terminal {"command": "pytest -q", "path": "src/api.py"}\n'
-        'Tool result terminal [result_id=tr_0123456789abcdef]: {"exit_code": 1, "state": "exited"}'
-    )
-    missing_id = (
-        "terminal ran pytest -q for src/api.py; "
-        "exit_code: 1, state: exited."
-    )
-    missing_path = (
-        "terminal ran pytest -q for src/main.py; "
-        "exit_code: 1, state: exited; result_id=tr_0123456789abcdef."
-    )
-    assert _llm_summary_preserves_factual_projection(missing_id, facts) is False
-    assert _llm_summary_preserves_factual_projection(missing_path, facts) is False
 
 
 
@@ -888,7 +864,7 @@ def test_large_factual_projection_is_compacted_in_bounded_chunks(monkeypatch):
         assert f"exit_code: {index % 2}" in result
 
 
-def test_chunk_compaction_falls_back_to_source_when_a_chunk_loses_facts(monkeypatch):
+def test_chunk_compaction_accepts_summary_without_semantic_acceptance(monkeypatch):
     from agent import core
 
     calls = []
@@ -911,8 +887,8 @@ def test_chunk_compaction_falls_back_to_source_when_a_chunk_loses_facts(monkeypa
     )
 
     assert len(calls) > 1
-    assert "tr_0000000000000000" in result
-    assert "tr_0000000000000013" in result
+    assert "The operations completed successfully." in result
+    assert "tr_0000000000000000" not in result
 
 
 
@@ -1090,14 +1066,6 @@ def test_internal_llm_prompts_enforce_english_language_policy():
     assert "package in English" in context_builder.SYSTEM_PROMPT
     assert "diagnostic reasoning and free-text responses must be in English" in core.TERMINAL_DIAGNOSTIC_SYSTEM_PROMPT
 
-def test_factual_projection_allows_translation_of_russian_narrative_but_keeps_machine_facts():
-    from agent.core import _factual_projection_anchors, _llm_summary_preserves_factual_projection
-
-    source_line = "Проверка завершилась успешно; создан файл src/app.py."
-    assert "src/app.py" in _factual_projection_anchors(source_line)
-    source = "[LOCAL_AGENT_CONTEXT_SUMMARY_V3]\nFacts follow.\n" + source_line
-    candidate = "Verification succeeded; file src/app.py was created."
-    assert _llm_summary_preserves_factual_projection(candidate, source)
 
 
 def test_message_summary_uses_english_labels_and_preserves_original_source_text():
@@ -1131,16 +1099,6 @@ def test_message_summary_uses_english_labels_and_preserves_original_source_text(
     assert "/workspace/Проект/Исходные данные/отчёт.xlsx" in joined_tool
 
 
-def test_factual_projection_preserves_unicode_paths_with_spaces():
-    from agent.core import _factual_projection_anchors, _llm_summary_preserves_factual_projection
-
-    path = "/workspace/Проект/Исходные данные/отчёт 2026.xlsx"
-    source = "[LOCAL_AGENT_CONTEXT_SUMMARY_V3]\nFacts follow.\nФайл сохранён: " + path
-    anchors = _factual_projection_anchors("Файл сохранён: " + path)
-    assert path in anchors
-    assert path in _factual_projection_anchors("Path: `" + path + "`")
-    assert _llm_summary_preserves_factual_projection("The file was saved at " + path, source)
-    assert not _llm_summary_preserves_factual_projection("The file was saved at /workspace/Проект/другое.xlsx", source)
 
 
 def test_attachment_extraction_uses_english_wrappers_and_preserves_source_names():
