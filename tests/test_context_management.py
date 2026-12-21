@@ -1125,7 +1125,7 @@ def test_internal_llm_prompts_enforce_english_language_policy():
     assert "question` field for a `blocked` decision is shown directly" in core.STEP_REVIEW_SYSTEM_PROMPT
     import inspect
     assert "final stage report must be in English" in inspect.getsource(core._build_executor_stage_messages)
-    assert "package in English" in context_builder.SYSTEM_PROMPT
+    assert "Write in English" in context_builder.SYSTEM_PROMPT
     assert "diagnostic reasoning and free-text responses must be in English" in core.TERMINAL_DIAGNOSTIC_SYSTEM_PROMPT
 
 
