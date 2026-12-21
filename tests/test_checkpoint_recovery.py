@@ -767,7 +767,7 @@ def test_resume_continues_current_stage_without_re_reviewing_accepted_stages(mon
             {
                 "id": "step_3", "description": "Implement the current subsystem",
                 "expected_result": "The current subsystem is implemented",
-                "task_prompt": "",
+                "task_prompt": None,
                 "dependencies": [], "status": "in_progress", "review_reason": None,
             },
         ],
