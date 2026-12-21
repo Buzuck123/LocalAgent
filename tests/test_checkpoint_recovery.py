@@ -159,6 +159,9 @@ def test_pending_tool_resumes_and_continues(monkeypatch):
             }
 
     monkeypatch.setattr(core, "client", FakeClient())
+    # The checkpoint pins Ollama; route that provider to the test double even
+    # when the test process has a different globally selected provider.
+    monkeypatch.setattr(core, "_provider_client", lambda provider: core.client)
     monkeypatch.setattr(core, "settings", SimpleNamespace(max_tool_rounds=3, auto_resume_tasks=False, ollama_context_fallback=32768, workspace_path=Path.cwd() / "workspace"))
     # Diagnostics are optional and must not block checkpoint recovery.
     monkeypatch.setattr(
