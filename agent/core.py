@@ -661,7 +661,7 @@ def _run_internal_tool(name, args, result_archive, tool_definitions=None,
         length = max(1, int(length * available_tokens / candidate_tokens * 0.98))
         while True:
             candidate = retrieve_tool_result_fragment(result_archive, args.get("result_id"), start, length)
-            candidate_tokens = max(1, estimate_tokens([{"role": "tool", "content": json.dumps(candidate, ensure_ascii=False, default=str)}], model=model) - 32)
+            candidate_tokens = max(1, estimate_tokens([{"role": "tool", "content": json.dumps(candidate, ensure_ascii=False, default=str)}], model=model))
             if candidate_tokens <= available_tokens:
                 break
             if length <= 1:
