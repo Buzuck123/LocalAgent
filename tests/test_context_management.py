@@ -1175,3 +1175,51 @@ def test_assembled_compacted_context_uses_english_generated_wrappers():
     summary_messages = [m for m in compacted if m.get("role") == "system" and "[LOCAL_AGENT_CONTEXT_SUMMARY]" in m.get("content", "")]
     assert len(summary_messages) == 1
     assert path in summary_messages[0]["content"]
+
+
+
+def test_get_tool_result_uses_physical_context_capacity_above_compaction_threshold(monkeypatch):
+    from agent import core
+
+    def fake_estimate(messages, model=None):
+        # The current conversation plus tool schemas already exceeds 80%, but
+        # remains below the hard limit after generation and envelope reserves.
+        return 8200 if messages[-1].get("role") == "system" else 100
+
+    monkeypatch.setattr(core, "estimate_tokens", fake_estimate)
+    monkeypatch.setattr(core, "_estimate_context_media_tokens", lambda messages: 0)
+
+    result_id = "tr_0123456789abcdef"
+    result = core._run_internal_tool(
+        "get_tool_result",
+        {"result_id": result_id, "start": 0, "length": 200},
+        {result_id: "x" * 200},
+        context_messages=[{"role": "user", "content": "history"}],
+        context_limit=10000,
+        model="test-model",
+        response_reserve_tokens=512,
+    )
+
+    assert result["ok"] is True
+    assert result["content"] == "x" * 200
+
+
+def test_get_tool_result_returns_compaction_retry_error_when_physical_capacity_is_exhausted(monkeypatch):
+    from agent import core
+
+    monkeypatch.setattr(core, "estimate_tokens", lambda messages, model=None: 9500)
+    monkeypatch.setattr(core, "_estimate_context_media_tokens", lambda messages: 0)
+
+    result_id = "tr_0123456789abcdef"
+    result = core._run_internal_tool(
+        "get_tool_result",
+        {"result_id": result_id, "start": 0, "length": 200},
+        {result_id: "x" * 200},
+        context_messages=[{"role": "user", "content": "history"}],
+        context_limit=10000,
+        model="test-model",
+        response_reserve_tokens=512,
+    )
+
+    assert result["ok"] is False
+    assert "compacted before retrying" in result["error"]
