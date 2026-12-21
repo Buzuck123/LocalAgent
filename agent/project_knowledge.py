@@ -128,9 +128,10 @@ def collect_context_sources(project_root: str | Path, *, include_handoffs: bool 
 
 
 def collect_executor_context_sources(
-    project_root: str | Path, *, task_id: str, accepted_stage_ids: list[str],
+    project_root: str | Path, *, task_id: str | None = None,
+    accepted_stage_ids: list[str] | None = None,
 ) -> str:
-    """Return shared project docs plus only this task's earlier accepted stage handoffs."""
+    """Return Planner-visible project knowledge or a task-scoped Executor subset."""
     docs = read_current(project_root)
     parts = []
     # project_brief.md contains the original user request and complete plan.
@@ -140,13 +141,19 @@ def collect_executor_context_sources(
         if content.strip():
             parts.append(f"## Source: {name}\n\n{content.strip()}")
 
-    # Handoffs are scoped by both task and accepted stage. Never expose handoffs
-    # from another task in the same Project, nor stale handoffs for reopened stages.
-    safe_task = re.sub(r"[^a-zA-Z0-9_-]", "_", str(task_id))
     root = knowledge_root(project_root) / "handoffs"
-    for stage_id in accepted_stage_ids if isinstance(accepted_stage_ids, list) else []:
-        safe_stage = re.sub(r"[^a-zA-Z0-9_-]", "_", str(stage_id))
-        path = root / f"task_{safe_task}_stage_{safe_stage}.md"
+    if task_id is None:
+        # Planner-side project discovery may inspect the whole Project Knowledge.
+        handoff_paths = sorted(root.glob("*.md")) if root.exists() else []
+    else:
+        # Executor handoffs are scoped by task and accepted stage. Never expose
+        # another task's work or stale handoffs for reopened stages.
+        safe_task = re.sub(r"[^a-zA-Z0-9_-]", "_", str(task_id))
+        handoff_paths = []
+        for stage_id in (accepted_stage_ids if isinstance(accepted_stage_ids, list) else []):
+            safe_stage = re.sub(r"[^a-zA-Z0-9_-]", "_", str(stage_id))
+            handoff_paths.append(root / f"task_{safe_task}_stage_{safe_stage}.md")
+    for path in handoff_paths:
         if path.is_file():
             content = path.read_text(encoding="utf-8").strip()
             if content:
