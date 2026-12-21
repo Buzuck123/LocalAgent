@@ -260,6 +260,10 @@ def should_block_repeated_call(tool_name: str, arguments: dict[str, Any], histor
     """
     if not isinstance(history, list):
         return None
+    # Reading an archived result is idempotent and safe to retry. In particular,
+    # an insufficient-context response is expected to be retried after compaction.
+    if tool_name == "get_tool_result":
+        return None
     fingerprint = tool_call_fingerprint(tool_name, arguments)
     matching_indexes = [
         index for index, item in enumerate(history)
