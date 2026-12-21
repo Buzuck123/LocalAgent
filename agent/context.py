@@ -558,7 +558,7 @@ def compact_messages(
             seen_lines.add(line)
     summary_parts = [
         "[LOCAL_AGENT_CONTEXT_SUMMARY_V3]",
-        "The original request and all user messages for this task are stored separately and in full. The following is the complete deterministic factual projection of archived interactions. Facts must not be dropped to meet a size target; any further compaction must pass factual-coverage validation:",
+        "The original request and all user messages for this task are stored separately and in full. The following is the complete deterministic factual projection of archived interactions. Use it as source material for a concise working-state summary, prioritizing important decisions, constraints, paths, identifiers, outcomes, and unresolved work:",
         *deduped,
     ]
     # max_summary_chars is intentionally a soft target. A hard character cap
