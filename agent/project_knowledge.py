@@ -138,7 +138,7 @@ def collect_executor_context_sources(
     for name in ("architecture.md", "contracts.md", "decisions.md"):
         content = docs.get(name, "")
         if content.strip():
-            parts.append(f"## Source: {name}\\n\\n{content.strip()}")
+            parts.append(f"## Source: {name}\n\n{content.strip()}")
 
     # Handoffs are scoped by both task and accepted stage. Never expose handoffs
     # from another task in the same Project, nor stale handoffs for reopened stages.
@@ -150,5 +150,5 @@ def collect_executor_context_sources(
         if path.is_file():
             content = path.read_text(encoding="utf-8").strip()
             if content:
-                parts.append(f"## Source: handoffs/{path.name}\\n\\n{content}")
-    return "\\n\\n---\\n\\n".join(parts)
+                parts.append(f"## Source: handoffs/{path.name}\n\n{content}")
+    return "\n\n---\n\n".join(parts)
