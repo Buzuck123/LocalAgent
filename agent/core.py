@@ -712,15 +712,14 @@ def _estimate_context_media_tokens(messages):
 
 
 def _model_context_budget(model: str | None, checkpoint: dict | None = None) -> tuple[int, int]:
-    """Resolve the context window and output reserve for the actual model in use.
+    """Resolve context from the active provider, never from a stale task snapshot.
 
-    A task checkpoint is authoritative for its pinned primary model. Planner and
-    Executor models may differ, so their budgets are resolved from the active
-    provider instead of reusing the primary model's context window.
+    Checkpoint context fields are diagnostic snapshots only. The selected model's
+    provider profile is queried for every budget resolution so a changed model,
+    server allocation, or runtime context cannot silently inherit an old limit.
     """
     state = checkpoint if isinstance(checkpoint, dict) else {}
     model_name = str(model or state.get("model") or getattr(settings, "model", "")).strip()
-    pinned_model = str(state.get("model") or "").strip()
 
     def positive_int(value):
         try:
@@ -729,32 +728,16 @@ def _model_context_budget(model: str | None, checkpoint: dict | None = None) -> 
         except (TypeError, ValueError):
             return None
 
-    if str(state.get("provider") or "").lower() == "llama_cpp":
-        context_limit = positive_int(getattr(settings, "llama_cpp_context", None))
-        if context_limit is None and model_name == pinned_model:
-            context_limit = positive_int(state.get("model_num_ctx"))
-        context_limit = context_limit or positive_int(getattr(settings, "ollama_context_fallback", 4096)) or 4096
-        predict = positive_int(state.get("model_num_predict")) if model_name == pinned_model else None
-        return context_limit, predict or 2048
-
-    # A checkpoint with no model label can occur in isolated tool/file-load
-    # paths and tests. Its context values still describe the active task; use
-    # them rather than falling back to an unrelated provider default.
-    if state.get("model_num_ctx") and (not pinned_model or model_name == pinned_model):
-        context_limit = positive_int(state.get("model_num_ctx"))
-        predict = positive_int(state.get("model_num_predict"))
-        if context_limit:
-            return context_limit, predict or 2048
-
-    # Separate Planner/Executor models need their own Ollama profile. Do not
-    # silently apply the selected chat model's context limit to another model.
+    profile = None
     try:
         client = _task_client()
         profile_method = getattr(client, "model_profile", None)
         profile = profile_method(model_name) if callable(profile_method) else None
     except Exception as exc:
-        logger.warning("Could not resolve context profile for %s (%s)", model_name or "<default>", type(exc).__name__)
-        profile = None
+        logger.warning(
+            "Could not resolve live context profile for %s (%s)",
+            model_name or "<default>", type(exc).__name__,
+        )
 
     profile = profile if isinstance(profile, dict) else {}
     context_limit = (
@@ -762,10 +745,17 @@ def _model_context_budget(model: str | None, checkpoint: dict | None = None) -> 
         or positive_int(profile.get("num_ctx"))
     )
     predict = positive_int(profile.get("num_predict"))
-    if context_limit is None and model_name == pinned_model:
-        context_limit = positive_int(state.get("model_num_ctx"))
-        predict = predict or positive_int(state.get("model_num_predict"))
-    context_limit = context_limit or positive_int(getattr(settings, "ollama_context_fallback", 4096)) or 4096
+
+    # If the server cannot report a value, retain a conservative operational
+    # fallback. Do not promote checkpoint.model_num_ctx or LLAMA_CPP_CONTEXT
+    # into a supposedly authoritative runtime limit.
+    if context_limit is None:
+        context_limit = positive_int(getattr(settings, "ollama_context_fallback", 4096)) or 4096
+
+    # num_predict is a generation preference, not the physical context window.
+    # A pinned task value remains useful when the provider profile omits it.
+    if predict is None and str(state.get("model") or "").strip() == model_name:
+        predict = positive_int(state.get("model_num_predict"))
     return context_limit, predict or 2048
 
 
