@@ -5775,7 +5775,6 @@ class Agent:
 
             # Restore a saved plan without calling the model again.
             plan = checkpoint.get("plan")
-            was_resuming_saved_plan = validate_plan(plan)
             saved_checkpoint_messages = checkpoint.get("messages")
             if isinstance(plan, dict):
                 for saved_step in plan.get("steps", []):
