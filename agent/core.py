@@ -637,12 +637,15 @@ def _run_internal_tool(name, args, result_archive, tool_definitions=None,
     validate_tool_call(name, args, definitions)
     if name != "get_tool_result":
         return None
+    # Compaction threshold is a soft trigger, not a hard context limit. A result
+    # may still fit while usage is above 80%; reserve generation capacity and a
+    # small allowance for the tool-message envelope against the physical limit.
     available_tokens = _remaining_context_token_budget(
-        context_messages or [], context_limit, model, target_ratio=0.80,
+        context_messages or [], context_limit, model, target_ratio=1.0,
         response_reserve_tokens=response_reserve_tokens,
     )
     if available_tokens <= 0:
-        return {"ok": False, "error": "Insufficient free context to read the result. Compact the history or retry after compaction."}
+        return {"ok": False, "error": "Insufficient physical context capacity to read the result. The history must be compacted before retrying."}
     try:
         requested = max(1, int(args.get("length", 1_000_000)))
         start = max(0, int(args.get("start", 0)))
@@ -653,14 +656,16 @@ def _run_internal_tool(name, args, result_archive, tool_definitions=None,
     max_length = min(requested, remaining) if remaining else min(requested, 1)
     length = max(1, max_length)
     candidate = retrieve_tool_result_fragment(result_archive, args.get("result_id"), start, length)
-    candidate_tokens = max(1, estimate_tokens([{"role": "tool", "content": json.dumps(candidate, ensure_ascii=False, default=str)}], model=model) - 32)
+    candidate_tokens = max(1, estimate_tokens([{"role": "tool", "content": json.dumps(candidate, ensure_ascii=False, default=str)}], model=model))
     if candidate_tokens > available_tokens:
         length = max(1, int(length * available_tokens / candidate_tokens * 0.98))
         while True:
             candidate = retrieve_tool_result_fragment(result_archive, args.get("result_id"), start, length)
             candidate_tokens = max(1, estimate_tokens([{"role": "tool", "content": json.dumps(candidate, ensure_ascii=False, default=str)}], model=model) - 32)
-            if candidate_tokens <= available_tokens or length <= 1:
+            if candidate_tokens <= available_tokens:
                 break
+            if length <= 1:
+                return {"ok": False, "error": "Insufficient physical context capacity for even a minimal result fragment. The history must be compacted before retrying."}
             length = max(1, int(length * 0.90))
     return candidate
 
