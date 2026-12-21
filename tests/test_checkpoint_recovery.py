@@ -852,3 +852,116 @@ def test_resume_continues_current_stage_without_re_reviewing_accepted_stages(mon
     assert "PRIVATE-OVERALL-GOAL-SENTINEL" not in serialized
     assert "Accepted interfaces from earlier stages." in serialized
     assert any(update.get("status") == "completed" for update in updates)
+
+
+def test_resume_continues_current_stage_without_re_reviewing_accepted_stages(monkeypatch):
+    stage_context = {
+        "context_package": "Accepted interfaces from earlier stages.",
+        "stage": "Implement the current subsystem",
+        "expected_result": "The current subsystem is implemented",
+        "stage_instruction": "Continue implementation from the saved stage context.",
+    }
+    plan = {
+        "version": 2,
+        "goal": "PRIVATE-OVERALL-GOAL-SENTINEL",
+        "status": "in_progress",
+        "current_step_id": "step_3",
+        "steps": [
+            {
+                "id": "step_1", "description": "Accepted foundation",
+                "expected_result": "Foundation exists", "task_prompt": "Already accepted.",
+                "dependencies": [], "status": "completed", "review_reason": "Accepted.",
+            },
+            {
+                "id": "step_2", "description": "Accepted subsystem",
+                "expected_result": "Subsystem exists", "task_prompt": "Already accepted.",
+                "dependencies": [], "status": "completed", "review_reason": "Accepted.",
+            },
+            {
+                "id": "step_3", "description": "Implement the current subsystem",
+                "expected_result": "The current subsystem is implemented",
+                "task_prompt": "Continue implementation from the saved stage context.",
+                "dependencies": [], "status": "in_progress", "review_reason": None,
+            },
+        ],
+    }
+    checkpoint = {
+        "version": 4,
+        "execution_mode": "planned",
+        "round": 0,
+        "phase": "loop",
+        "messages": [
+            {"role": "system", "content": "system"},
+            {"role": "user", "content": json.dumps(stage_context)},
+        ],
+        "pending_calls": [],
+        "next_tool_index": 0,
+        "plan": plan,
+        "executor_stage_id": "step_3",
+        "executor_context_id": "saved-step-3-context",
+        "review_step_results": True,
+        "prepare_step_prompts": False,
+        "step_attempts": {},
+        "step_tool_failures": {},
+        "step_tool_evidence": {},
+        "tool_result_archive": {},
+        "raw_tool_result_archive": {},
+        "event_archive": [],
+        "provider": "ollama",
+        "model": "qwen3.5:9b",
+    }
+    task = {
+        "id": "66666666-6666-4666-8666-666666666666",
+        "conversation_id": "conversation-resume-stage",
+        "user_message": "PRIVATE-OVERALL-GOAL-SENTINEL",
+        "checkpoint_json": json.dumps(checkpoint),
+    }
+    updates = []
+    history = [{"role": "user", "content": task["user_message"]}]
+    chat_messages = []
+    reviewed_steps = []
+
+    monkeypatch.setattr(core.db, "get_task", lambda task_id: task)
+
+    def update_task(task_id, **fields):
+        updates.append(fields)
+        task.update(fields)
+
+    monkeypatch.setattr(core.db, "update_task", update_task)
+    monkeypatch.setattr(core.db, "get_messages", lambda cid, limit=100: history[-limit:])
+    monkeypatch.setattr(
+        core.db, "add_message",
+        lambda cid, role, content: history.append({"role": role, "content": content}),
+    )
+    monkeypatch.setattr(core.db, "acknowledge_checkpointed_tool_operations", lambda task_id: None)
+    monkeypatch.setattr(core.db, "record_debug_trace", lambda *args, **kwargs: None)
+    monkeypatch.setattr(core, "_git_task_checkpoint", lambda *args, **kwargs: {"ok": True})
+
+    def review(plan_arg, step, report, **kwargs):
+        reviewed_steps.append(step["id"])
+        return {"decision": "complete_step", "reason": "Current stage accepted."}
+
+    monkeypatch.setattr(core, "_review_step", review)
+
+    class FakeClient:
+        def chat(self, messages, tools):
+            chat_messages.append(messages)
+            return {"message": {"role": "assistant", "content": "Current stage report."}}
+
+    monkeypatch.setattr(core, "client", FakeClient())
+    monkeypatch.setattr(
+        core, "settings",
+        SimpleNamespace(
+            max_tool_rounds=3, auto_resume_tasks=False,
+            ollama_context_fallback=32768, workspace_path=Path.cwd() / "workspace",
+        ),
+    )
+
+    make_agent()._run_task(task["id"], core.TaskControl())
+
+    assert reviewed_steps == ["step_3"]
+    assert len(chat_messages) == 1
+    serialized = json.dumps(chat_messages[0], ensure_ascii=False)
+    assert "PRIVATE-OVERALL-GOAL-SENTINEL" not in serialized
+    assert "Accepted interfaces from earlier stages." in serialized
+    assert any(update.get("status") == "completed" for update in updates)
