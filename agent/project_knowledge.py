@@ -127,8 +127,10 @@ def collect_context_sources(project_root: str | Path, *, include_handoffs: bool 
     return "\n\n---\n\n".join(parts)
 
 
-def collect_executor_context_sources(project_root: str | Path) -> str:
-    """Return stage-usable knowledge without the original project brief or full goal."""
+def collect_executor_context_sources(
+    project_root: str | Path, *, task_id: str, accepted_stage_ids: list[str],
+) -> str:
+    """Return shared project docs plus only this task's earlier accepted stage handoffs."""
     docs = read_current(project_root)
     parts = []
     # project_brief.md contains the original user request and complete plan.
@@ -136,11 +138,17 @@ def collect_executor_context_sources(project_root: str | Path) -> str:
     for name in ("architecture.md", "contracts.md", "decisions.md"):
         content = docs.get(name, "")
         if content.strip():
-            parts.append(f"## Source: {name}\n\n{content.strip()}")
+            parts.append(f"## Source: {name}\\n\\n{content.strip()}")
+
+    # Handoffs are scoped by both task and accepted stage. Never expose handoffs
+    # from another task in the same Project, nor stale handoffs for reopened stages.
+    safe_task = re.sub(r"[^a-zA-Z0-9_-]", "_", str(task_id))
     root = knowledge_root(project_root) / "handoffs"
-    if root.exists():
-        for path in sorted(root.glob("*.md")):
+    for stage_id in accepted_stage_ids if isinstance(accepted_stage_ids, list) else []:
+        safe_stage = re.sub(r"[^a-zA-Z0-9_-]", "_", str(stage_id))
+        path = root / f"task_{safe_task}_stage_{safe_stage}.md"
+        if path.is_file():
             content = path.read_text(encoding="utf-8").strip()
             if content:
-                parts.append(f"## Source: handoffs/{path.name}\n\n{content}")
-    return "\n\n---\n\n".join(parts)
+                parts.append(f"## Source: handoffs/{path.name}\\n\\n{content}")
+    return "\\n\\n---\\n\\n".join(parts)
