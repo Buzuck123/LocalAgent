@@ -250,3 +250,18 @@ def test_ask_model_success_with_same_file_content_resolves_prior_file_failure():
         "ask_model", {"file": "/work/source.pdf", "prompt": "Summarize"},
         history, current_file_snapshot="a" * 64,
     ) is None
+
+
+
+def test_get_tool_result_is_always_retryable_after_a_failure():
+    history = [{
+        "tool_name": "get_tool_result",
+        "status": "failed",
+        "call_fingerprint": 'get_tool_result|{"length":200,"result_id":"tr_0123456789abcdef","start":0}',
+        "error": "Insufficient physical context capacity",
+    }]
+    assert should_block_repeated_call(
+        "get_tool_result",
+        {"result_id": "tr_0123456789abcdef", "start": 0, "length": 200},
+        history,
+    ) is None
