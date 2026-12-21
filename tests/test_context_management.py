@@ -1223,3 +1223,12 @@ def test_get_tool_result_returns_compaction_retry_error_when_physical_capacity_i
 
     assert result["ok"] is False
     assert "compacted before retrying" in result["error"]
+
+
+
+def test_context_compaction_can_be_forced_after_physical_capacity_error():
+    from agent.core import _context_compaction_required
+
+    stats = {"usage_ratio": 0.72, "projected_ratio": 0.91}
+    assert _context_compaction_required(stats, 0.95) is False
+    assert _context_compaction_required(stats, 0.95, force=True) is True
