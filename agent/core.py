@@ -740,6 +740,14 @@ def _model_context_budget(model: str | None, checkpoint: dict | None = None) -> 
         )
 
     profile = profile if isinstance(profile, dict) else {}
+    profile_source = str(profile.get("source") or "")
+    profile_confirmed = profile.get("runtime_context_confirmed") is True
+    is_llama_cpp = str(state.get("provider") or getattr(settings, "llm_provider", "")).lower() == "llama_cpp"
+    # llama.cpp's model_profile exposes LLAMA_CPP_CONTEXT only as an explicitly
+    # unconfirmed fallback when neither Router argv nor direct-server /props
+    # can provide the selected model's context. Never mistake that for runtime.
+    if is_llama_cpp and not profile_confirmed:
+        profile = {}
     context_limit = (
         positive_int(profile.get("runtime_context_limit"))
         or positive_int(profile.get("num_ctx"))
