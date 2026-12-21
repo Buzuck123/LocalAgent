@@ -278,8 +278,16 @@ def test_llm_context_compaction_falls_back_when_model_returns_empty(monkeypatch)
     assert core._compact_context_summary_with_llm("goal", "facts") is None
 
 
-def test_direct_file_load_is_trimmed_to_remaining_context_budget():
+def test_direct_file_load_is_trimmed_to_remaining_context_budget(monkeypatch):
+    from agent import core
     from agent.core import _guard_loaded_file_context
+
+    class FakeClient:
+        def model_profile(self, model):
+            assert model == "qwen3.5:9b"
+            return {"runtime_context_limit": 32768, "num_ctx": 32768, "num_predict": 4096, "runtime_context_confirmed": True}
+
+    monkeypatch.setattr(core, "_task_client", lambda: FakeClient())
 
     result = _guard_loaded_file_context(
         {"ok": True, "kind": "text", "name": "large.txt",
@@ -296,8 +304,16 @@ def test_direct_file_load_is_trimmed_to_remaining_context_budget():
     assert "automatically shortened" in result["note"]
 
 
-def test_direct_file_load_fits_when_context_has_room():
+def test_direct_file_load_fits_when_context_has_room(monkeypatch):
+    from agent import core
     from agent.core import _guard_loaded_file_context
+
+    class FakeClient:
+        def model_profile(self, model):
+            assert model == "qwen3.5:9b"
+            return {"runtime_context_limit": 32768, "num_ctx": 32768, "num_predict": 4096, "runtime_context_confirmed": True}
+
+    monkeypatch.setattr(core, "_task_client", lambda: FakeClient())
 
     result = _guard_loaded_file_context(
         {"ok": True, "kind": "text", "name": "small.txt",
@@ -611,8 +627,16 @@ def test_file_context_guard_drops_optional_visuals_before_rejecting_text(monkeyp
     assert "Visual pages" in result["note"]
 
 
-def test_file_context_budget_can_exceed_old_fixed_32k_limit_when_window_allows():
+def test_file_context_budget_can_exceed_old_fixed_32k_limit_when_window_allows(monkeypatch):
+    from agent import core
     from agent.core import _guard_loaded_file_context
+
+    class FakeClient:
+        def model_profile(self, model):
+            assert model == "qwen3.5:9b"
+            return {"runtime_context_limit": 100000, "num_ctx": 100000, "num_predict": 4096, "runtime_context_confirmed": True}
+
+    monkeypatch.setattr(core, "_task_client", lambda: FakeClient())
     result = _guard_loaded_file_context(
         {"ok": True, "kind": "text", "name": "large-but-fitting.txt", "extracted_text": "x" * 150000},
         [],
@@ -637,8 +661,11 @@ def test_get_tool_result_uses_remaining_token_budget():
     assert result["ok"] is True
     assert result["has_more"] is True
     assert len(result["content"]) < len(archive["large-result"])
-    available = core._remaining_context_token_budget(messages, context_limit, None, response_reserve_tokens=reserve)
-    returned_tokens = core.estimate_tokens([{"role": "tool", "content": json.dumps(result, ensure_ascii=False)}]) - 32
+    available = core._remaining_context_token_budget(
+        messages, context_limit, None, target_ratio=1.0,
+        response_reserve_tokens=reserve,
+    )
+    returned_tokens = core.estimate_tokens([{"role": "tool", "content": json.dumps(result, ensure_ascii=False)}])
     assert returned_tokens <= available
 
 
