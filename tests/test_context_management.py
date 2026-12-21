@@ -746,22 +746,29 @@ def test_sequential_compactions_keep_old_archive_facts_available_to_projection()
 
 
 
-def test_model_context_budget_uses_pinned_profile_for_primary_model(monkeypatch):
+def test_model_context_budget_queries_live_profile_for_pinned_primary_model(monkeypatch):
     from agent import core
 
-    monkeypatch.setattr(
-        core, "_task_client",
-        lambda: (_ for _ in ()).throw(AssertionError("pinned profile should not query provider")),
-    )
+    class FakeClient:
+        def model_profile(self, model):
+            assert model == "primary-model"
+            return {
+                "runtime_context_limit": 65536,
+                "num_ctx": 65536,
+                "num_predict": 4096,
+                "runtime_context_confirmed": True,
+            }
+
+    monkeypatch.setattr(core, "_task_client", lambda: FakeClient())
     assert core._model_context_budget(
         "primary-model",
         {
             "provider": "ollama",
             "model": "primary-model",
             "model_num_ctx": 32768,
-            "model_num_predict": 4096,
+            "model_num_predict": 2048,
         },
-    ) == (32768, 4096)
+    ) == (65536, 4096)
 
 
 def test_model_context_budget_resolves_distinct_executor_model(monkeypatch):
@@ -788,15 +795,41 @@ def test_model_context_budget_resolves_distinct_executor_model(monkeypatch):
     ) == (49152, 3072)
 
 
-def test_model_context_budget_uses_llama_cpp_runtime_setting(monkeypatch):
+def test_model_context_budget_uses_live_llama_cpp_profile_not_config_or_checkpoint(monkeypatch):
     from agent import core
 
+    class FakeClient:
+        def model_profile(self, model):
+            assert model == "executor-model"
+            return {
+                "num_ctx": 65536,
+                "runtime_context_limit": 65536,
+                "num_predict": None,
+                "source": "llama_cpp_router_args",
+                "runtime_context_confirmed": True,
+            }
+
     from dataclasses import replace
-    monkeypatch.setattr(core, "settings", replace(core.settings, llama_cpp_context=65536))
+    monkeypatch.setattr(core, "settings", replace(core.settings, llama_cpp_context=32768))
+    monkeypatch.setattr(core, "_task_client", lambda: FakeClient())
     assert core._model_context_budget(
         "executor-model",
         {"provider": "llama_cpp", "model": "primary-model", "model_num_ctx": 32768},
     ) == (65536, 2048)
+
+
+def test_model_context_budget_does_not_trust_stale_checkpoint_when_profile_unavailable(monkeypatch):
+    from agent import core
+
+    class FakeClient:
+        def model_profile(self, model):
+            raise RuntimeError("server unavailable")
+
+    monkeypatch.setattr(core, "_task_client", lambda: FakeClient())
+    assert core._model_context_budget(
+        "primary-model",
+        {"provider": "llama_cpp", "model": "primary-model", "model_num_ctx": 65536},
+    ) == (4096, 2048)
 
 
 def test_context_builder_fails_after_all_budget_reduction_attempts():
