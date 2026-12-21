@@ -58,15 +58,35 @@ def test_executor_knowledge_excludes_full_project_brief(tmp_path):
         "architecture.md": "# Architecture\\n\\nCurrent module map",
         "contracts.md": "# Contracts\\n\\nCurrent API contract",
     })
-    (project_knowledge.knowledge_root(tmp_path) / 'handoffs' / 'accepted.md').write_text(
-        "# Accepted Stage\\n\\nVerified current implementation", encoding="utf-8"
+    project_knowledge.save_handoff(
+        tmp_path, "task-current", "step-1",
+        "# Accepted Stage\\n\\nVerified current implementation",
     )
-    context = project_knowledge.collect_executor_context_sources(tmp_path)
+    project_knowledge.save_handoff(
+        tmp_path, "task-current", "step-2",
+        "# Reopened Stage\\n\\nStale implementation details",
+    )
+    project_knowledge.save_handoff(
+        tmp_path, "another-task", "step-1",
+        "# Other Task\\n\\nUnrelated project work",
+    )
+    context = project_knowledge.collect_executor_context_sources(
+        tmp_path, task_id="task-current", accepted_stage_ids=["step-1"],
+    )
     assert "PRIVATE-ORIGINAL-GOAL" not in context
     assert "full roadmap" not in context
     assert "Current module map" in context
     assert "Current API contract" in context
     assert "Verified current implementation" in context
+    assert "Stale implementation details" not in context
+    assert "Unrelated project work" not in context
+
+
+def test_context_builder_prompt_avoids_repeating_stage_instructions():
+    from agent.context_builder import SYSTEM_PROMPT
+
+    assert "Do NOT restate" in SYSTEM_PROMPT
+    assert "Do not generate a generic file-inspection checklist" in SYSTEM_PROMPT
 
 def test_context_discovery_uses_clean_request_context():
     calls = []
