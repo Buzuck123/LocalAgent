@@ -2951,6 +2951,8 @@ Do not execute the task; only plan it.
 STEP_TASK_PROMPT_SYSTEM = """You are LocalAgent's Planner. Write the task_prompt in English, regardless of the user's language. Preserve exact identifiers, paths, commands, and literal source strings. Prepare a concise working instruction for the current plan step.
 Use the original goal, current step, and expected result.
 Describe only the concrete work and observable checks needed for this step. Do not repeat general agent/tool rules or instructions for other stages.
+Do not prescribe a broad repository inventory, a full reread of the project, or a checklist of files to inspect. The Executor receives a separate stage-specific Context Package with project architecture and useful paths; ask it to inspect only exact files that must be changed or whose current state is uncertain.
+Do not request lengthy narrated reasoning or a preliminary implementation plan. Prefer direct execution and concise reporting.
 Return only JSON, without Markdown: {"task_prompt":"Concrete work and checks for this step"}
 """
 
@@ -3177,6 +3179,9 @@ def _build_executor_stage_messages(messages, step, task_id, attachments=None):
         "\n\nLANGUAGE: All internal reasoning, tool-call descriptions, and the final stage report must be in English. Preserve exact source literals, code, commands, paths, identifiers, and tool evidence. " +
         "PLANNER-EXECUTOR MODE: You are the Executor for one independent stage. "
         "You do not receive the user's overall task. Do not infer or attempt later stages. "
+        "Use the supplied Context Package as the project map; avoid broad repository scans and do not reread files merely to reconfirm facts already supplied. "
+        "Inspect only files whose exact current contents are necessary for implementation or whose context is explicitly marked uncertain. "
+        "Do not narrate a long plan or reasoning; proceed with the smallest useful inspection and then act. "
         "Complete only the stage described in the user message, then return a concise report: "
         "what was done, what was not done, and why. "
         f"The exclusive project working directory for this task is {root}. "
@@ -3804,97 +3809,6 @@ def _finalize_terminal_journal_after_remote_control(task_id: str, result: dict[s
         result,
     )
 
-
-def _review_completed_steps_on_resume(
-    plan, messages, step_attempts, step_tool_evidence=None,
-    task_id=None, conversation_id=None, reasoning=True, planner_model="bonsai2.5-27b",
-):
-    """Ask Planner to re-review every completed stage when resuming a saved plan."""
-    completed = [
-        step for step in plan.get("steps", [])
-        if isinstance(step, dict) and step.get("status") == "completed"
-    ]
-    for step in completed:
-        decision = _review_step(
-            plan, step, step.get("review_reason") or "",
-            reasoning=reasoning,
-            task_id=task_id,
-            planner_model=planner_model,
-        )
-        if decision.get("decision") == "complete_step":
-            reason = str(decision.get("reason") or "").strip()
-            if reason:
-                step["review_reason"] = (
-                    f"Planner re-reviewed the accepted stage on resume: {reason[:900]}"
-                )
-            continue
-
-        if decision.get("decision") in {"revise_step", "revise_plan"} and conversation_id and task_id:
-            _git_task_checkpoint(
-                conversation_id, task_id,
-                f"Resume review rollback before {step.get('id')}", rollback=True,
-                rollback_before_stage_id=(
-                    step.get("id") if decision.get("decision") == "revise_step" else None
-                ),
-            )
-
-        if decision.get("decision") == "question":
-            step["status"] = "blocked"
-            step["review_reason"] = decision.get("reason")
-            plan["current_step_id"] = step.get("id")
-            plan["status"] = "paused"
-            plan["resume_review_question"] = decision.get("question") or "Как продолжить работу над сохранённым результатом?"
-            plan["resume_review_reason"] = decision.get("reason") or "Planner не смог подтвердить сохранённый результат."
-            return {step.get("id")}
-
-        if decision.get("decision") == "revise_plan":
-            completed_before = [
-                item for item in plan.get("steps", [])
-                if item.get("status") == "completed"
-                and item.get("id") != step.get("id")
-            ]
-            specs = _controller_revise_plan_specs(
-                completed_before, decision.get("plan_update", {}).get("steps", []), 1,
-            )
-            revised = create_plan(plan.get("goal", ""), specs)
-            _restore_revised_plan_terminal_states(revised, completed_before)
-            plan.clear()
-            plan.update(revised)
-            current = current_step(plan)
-            if current:
-                current["task_prompt"] = (
-                    "Planner re-reviewed the saved work and revised the remaining route. "
-                    + str(decision.get("reason") or "")
-                )
-            return {step.get("id")}
-
-        affected = {step.get("id")}
-        changed = True
-        while changed:
-            changed = False
-            for item in plan.get("steps", []):
-                if item.get("id") not in affected and any(
-                    dep in affected for dep in item.get("dependencies", [])
-                ):
-                    affected.add(item.get("id"))
-                    changed = True
-        for item in plan.get("steps", []):
-            if item.get("id") not in affected:
-                continue
-            item["status"] = "in_progress" if item.get("id") == step.get("id") else "pending"
-            item["review_reason"] = None
-            if isinstance(step_attempts, dict):
-                step_attempts.pop(item.get("id"), None)
-            if isinstance(step_tool_evidence, dict):
-                step_tool_evidence.pop(item.get("id"), None)
-        step["task_prompt"] = decision.get("task_prompt") or (
-            "Planner re-reviewed the saved result and reopened this stage. "
-            + str(decision.get("reason") or "Reassess and complete the stage.")
-        )
-        plan["current_step_id"] = step.get("id")
-        plan["status"] = "in_progress"
-        return affected
-    return set()
 
 def _model_visible_tool_calls(tool_calls):
     """Summarize only current public tool intents using their active argument schemas."""
@@ -5937,14 +5851,6 @@ class Agent:
             tool_result_archive, raw_tool_result_archive = _sanitize_tool_result_archive_for_model(
                 saved_tool_archive, saved_raw_tool_archive,
             )
-            reopened_steps = (
-                _review_completed_steps_on_resume(
-                    plan, messages, step_attempts, step_tool_evidence, task_id,
-                    conversation_id=cid,
-                    reasoning=reasoning,
-                    planner_model=checkpoint.get("planner_model") or "bonsai2.5-27b",
-                ) if was_resuming_saved_plan else set()
-            )
 
             # Every new planned stage receives a Planner-authored, stage-specific
             # instruction before the isolated Executor context is created.
@@ -6031,45 +5937,6 @@ class Agent:
             db.acknowledge_checkpointed_tool_operations(task_id)
             if not state.get("execution_events"):
                 append_execution_event(state, "task_started", detail="План и контрольная точка загружены", status="running")
-            if reopened_steps:
-                state["reopened_unverified_steps"] = sorted(reopened_steps)
-                # Reopened work starts a fresh Executor context. Preserve a pending
-                # tool journal verbatim so an interrupted external operation is never replayed.
-                if not pending_calls and not state.get("current_tool"):
-                    state["messages"] = messages = [
-                        {"role": "system", "content": SYSTEM_PROMPT},
-                        {"role": "user", "content": str(task.get("user_message") or "")},
-                    ]
-                    state["executor_context_id"] = None
-                    state["context_summary"] = ""
-                    state["context_compactions"] = 0
-                    state["tool_result_archive"] = {}
-                    state["raw_tool_result_archive"] = {}
-                    state["tool_failure_history"] = []
-                    state["unresolved_tool_contract_errors"] = []
-                    state["executor_stage_id"] = None
-                if plan.get("status") == "paused" and plan.get("resume_review_question"):
-                    state["phase"] = "paused"
-                    state["pending_question"] = plan["resume_review_question"]
-                    state["blocked_reason"] = plan.get("resume_review_reason") or "Planner review blocked resume."
-                    plan.pop("resume_review_question", None)
-                    plan.pop("resume_review_reason", None)
-                    state["pause_reason"] = "needs_user_input"
-                    state["clarification"] = {
-                        "question": state["pending_question"],
-                        "reason": state["blocked_reason"],
-                        "answer": None,
-                        "resolved": False,
-                    }
-                    save_checkpoint(state)
-                    db.update_task(
-                        task_id,
-                        status="paused",
-                        result=state["blocked_reason"] + "\n\nВопрос: " + state["pending_question"],
-                        error=None,
-                    )
-                    return
-
             db.update_task(task_id, status="running", error=None)
             save_checkpoint(state)
 
