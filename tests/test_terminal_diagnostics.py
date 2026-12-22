@@ -1140,3 +1140,51 @@ def test_recovery_tools_expose_container_recreation_only_after_restart():
     ])}
     assert "recreate_sandbox_container" in after_restart
     assert "restart_sandbox_container" not in after_restart
+
+
+def test_interrupt_stage_waits_before_operation_and_bash_verification(monkeypatch):
+    from agent import db
+    from agent import sandbox_manager as sandbox_module
+    from types import SimpleNamespace
+
+    events = []
+    class Manager:
+        def collect_terminal_diagnostics(self, *args, **kwargs):
+            return {"runtime_responsive": True, "operation_state": "running"}
+        def interrupt_operation(self, *args):
+            events.append("interrupt")
+            return {"state": "interrupted", "interrupted": True}
+        def verify_terminal_session(self, *args):
+            events.append("verify")
+            return {"verified": True}
+    monkeypatch.setattr(sandbox_module, "sandbox_manager", Manager())
+    monkeypatch.setattr(db, "create_terminal_diagnostic", lambda *a, **k: {})
+    monkeypatch.setattr(db, "update_terminal_diagnostic", lambda *a, **k: {})
+    monkeypatch.setattr(core, "settings", SimpleNamespace(terminal_recovery_settle_seconds=15))
+    monkeypatch.setattr(core.time, "sleep", lambda seconds: events.append(("sleep", seconds)))
+    def fake_chat(messages, tools=None, reasoning=True, model=None):
+        return {"message": {"tool_calls": [{
+            "id": "interrupt",
+            "function": {"name": "interrupt_terminal_operation", "arguments": {"reason": "stalled"}},
+        }]}}
+    monkeypatch.setattr(core, "_client_chat", fake_chat)
+    result = core._run_terminal_diagnostic(
+        "task-1", "conversation-1",
+        {"operation_id": "op-1", "_terminal_command": "sleep 999",
+         "_terminal_output": "", "_elapsed_seconds": 600, "_idle_seconds": 600},
+    )
+    assert result[0] == "interrupt_operation"
+    assert events == ["interrupt", ("sleep", 15.0), "verify"]
+
+
+def test_failed_interrupt_keeps_active_operation_until_recovery(monkeypatch):
+    manager = object.__new__(SandboxManager)
+    manager._guard = __import__("threading").RLock()
+    manager._active_operations = {"c1": {"operation_id": "op1", "state": "running"}}
+    manager._runtimes = {"c1": type("Runtime", (), {
+        "interrupt_operation": lambda self, *a, **k: {"state": "failed", "error": "not confirmed"}
+    })()}
+    manager._runtime_factory = lambda **kwargs: manager._runtimes["c1"]
+    result = manager.interrupt_operation("c1", "op1")
+    assert result["state"] == "failed"
+    assert manager.get_active_operation("c1") is not None

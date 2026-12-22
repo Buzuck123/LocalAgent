@@ -1890,6 +1890,9 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
                     try:
                         if action == "interrupt_operation":
                             recovery = sandbox_manager.interrupt_operation(conversation_id, operation_id)
+                            settle_seconds = max(0.0, float(getattr(settings, "terminal_recovery_settle_seconds", 15)))
+                            if settle_seconds:
+                                time.sleep(settle_seconds)
                             state = str(recovery.get("state") or "")
                             if state == "interrupted" or recovery.get("interrupted") is True:
                                 verification = sandbox_manager.verify_terminal_session(conversation_id)
@@ -1898,12 +1901,37 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
                                 if not recovery["verified"]:
                                     recovery["error"] = verification.get("error") or "main Bash session did not answer the health probe"
                                     action = "recovery_failed"
-                            elif state in {"completed", "timed_out", "failed"}:
-                                # The command won the race with Ctrl+C. Let the outer
-                                # controller fetch its final output without reporting an intervention.
-                                recovery["verified"] = False
                             else:
-                                action = "recovery_failed"
+                                try:
+                                    operation = sandbox_manager.get_operation(
+                                        conversation_id, operation_id,
+                                        cursor=int(terminal_result.get("cursor") or 0),
+                                        max_output_chars=1_048_576, wait_timeout=0,
+                                    )
+                                except Exception as poll_exc:
+                                    operation = {"state": "unknown", "poll_error": type(poll_exc).__name__}
+                                operation_state = str(operation.get("state") or "unknown")
+                                recovery["operation_after_interrupt"] = operation
+                                if operation_state in {"completed", "timed_out"} or (
+                                    operation_state == "failed" and operation.get("exit_code") is not None
+                                ):
+                                    verification = sandbox_manager.verify_terminal_session(conversation_id)
+                                    recovery["main_session"] = verification
+                                    recovery["verified"] = verification.get("verified") is True
+                                    recovery["natural_completion"] = recovery["verified"]
+                                    recovery["state"] = operation_state
+                                    if not recovery["verified"]:
+                                        recovery["error"] = verification.get("error") or "Bash did not answer after the operation completed"
+                                        action = "recovery_failed"
+                                else:
+                                    recovery["outcome_uncertain"] = True
+                                    verification = sandbox_manager.verify_terminal_session(conversation_id)
+                                    recovery["main_session"] = verification
+                                    recovery["verified"] = verification.get("verified") is True
+                                    recovery["state"] = "interrupt_uncertain" if recovery["verified"] else "failed"
+                                    if not recovery["verified"]:
+                                        recovery["error"] = verification.get("error") or "interrupt outcome and Bash health are unconfirmed"
+                                    action = "recovery_failed"
                         elif action == "reset_bash_session":
                             recovery = sandbox_manager.reset_terminal_session(
                                 conversation_id, confirm_reset=True, reason=reason
@@ -1916,6 +1944,10 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
                                     recovery["error"] = verification.get("error") or "main Bash session did not answer the health probe"
                             if recovery.get("verified") is not True:
                                 action = "recovery_failed"
+                            if any(isinstance(item, dict) and item.get("action") == "interrupt_operation"
+                                   and isinstance(item.get("result"), dict) and item["result"].get("outcome_uncertain")
+                                   for item in actions):
+                                recovery["interrupt_outcome_uncertain"] = True
                         elif action == "restart_container":
                             try:
                                 recovery = sandbox_manager.restart_container(conversation_id, reason=reason)
@@ -1930,6 +1962,10 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
                                     recovery["error"] = verification.get("error") or "main Bash session did not answer the health probe"
                             if recovery.get("verified") is not True:
                                 action = "recovery_failed"
+                            if any(isinstance(item, dict) and item.get("action") == "interrupt_operation"
+                                   and isinstance(item.get("result"), dict) and item["result"].get("outcome_uncertain")
+                                   for item in actions):
+                                recovery["interrupt_outcome_uncertain"] = True
                         else:
                             try:
                                 recovery = sandbox_manager.recreate_container(conversation_id, reason=reason)
@@ -2007,6 +2043,8 @@ def _terminal_recovery_report(action, reason, result):
             "The interrupt attempt did not confirm that the command stopped; the operation state remains uncertain. "
             "Processes and files must be checked before continuing."
         )
+    if isinstance(recovery, dict) and recovery.get("interrupt_outcome_uncertain"):
+        consequence = "The Bash session was restored, but it is not possible to determine whether Ctrl+C stopped the command or the command completed on its own. The original command is not considered successful; partial changes may have occurred."
     return f"Diagnostics: {reason}\nAction taken: {action}. {consequence}"
 
 
@@ -2255,6 +2293,7 @@ def _resume_pending_terminal_diagnostic(task_id, conversation_id, pending):
             )
 
     if final_recovery_action:
+        result["_terminal_diagnostic_intervened"] = True
         result["diagnostic_report"] = _terminal_recovery_report(
             final_recovery_action, final_recovery_reason, {"recovery": recovery}
         )
