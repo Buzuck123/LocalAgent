@@ -1483,7 +1483,8 @@ Available observation tools:
 Recovery is staged. The controller exposes only the next permitted action:
 1. interrupt_terminal_operation: interrupt a stuck operation;
 2. reset_bash_session: recreate the primary Bash session if interruption did not help;
-3. restart_sandbox_container: restart the container; if it cannot start or SWE-ReX is unresponsive, the controller will recreate it automatically.
+3. restart_sandbox_container: restart the existing container and verify Bash after the settling delay;
+4. recreate_sandbox_container: recreate the container only if restart failed, preserving the shared workspace.
 
 The controller verifies every action. If the operation finishes during diagnosis, do not propose recovery: wait for the fresh result and return it to the primary agent. Silence alone does not prove that a command is stuck.
 
@@ -1625,7 +1626,7 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
 
     snapshot = collect_snapshot()
     observed_state = str(snapshot.get("operation_state") or "")
-    recovery_stages = ("interrupt_operation", "reset_bash_session", "restart_container")
+    recovery_stages = ("interrupt_operation", "reset_bash_session", "restart_container", "recreate_container")
     attempted_stages = {
         str(item.get("action") or "") for item in actions if isinstance(item, dict)
     }
@@ -1638,7 +1639,7 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
     recovery_needs_next_stage = (
         isinstance(last_recovery_result, dict)
         and last_recovery_result.get("verified") is not True
-        and last_recovery_result.get("state") not in {"completed", "timed_out", "failed"}
+        and last_recovery_result.get("natural_completion") is not True
     )
     next_recovery_stage = next(
         (stage for stage in recovery_stages if stage not in attempted_stages), None
@@ -1793,7 +1794,7 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
                     last_recovery = next(
                         (item for item in reversed(actions)
                          if isinstance(item, dict) and item.get("action") in {
-                             "interrupt_operation", "reset_bash_session", "restart_container",
+                             "interrupt_operation", "reset_bash_session", "restart_container", "recreate_container",
                          }),
                         None,
                     )
@@ -1801,7 +1802,7 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
                     needs_next_stage = (
                         isinstance(last_result, dict)
                         and last_result.get("verified") is not True
-                        and last_result.get("state") not in {"completed", "timed_out", "failed"}
+                        and last_result.get("natural_completion") is not True
                     )
                     next_stage = next(
                         (stage for stage in ("interrupt_operation", "reset_bash_session", "restart_container")
@@ -1875,7 +1876,7 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
                     })
                 elif tool_name in {
                     "interrupt_terminal_operation", "reset_bash_session",
-                    "restart_sandbox_container",
+                    "restart_sandbox_container", "recreate_sandbox_container",
                 } and tool_name in available_tool_names:
                     reason = str(args.get("reason") or "Diagnostic recovery")[:1000]
                     recovery_attempted = True
@@ -1883,6 +1884,7 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
                         "interrupt_terminal_operation": "interrupt_operation",
                         "reset_bash_session": "reset_bash_session",
                         "restart_sandbox_container": "restart_container",
+                        "recreate_sandbox_container": "recreate_container",
                     }
                     action = action_map[tool_name]
                     try:
@@ -1914,14 +1916,12 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
                                     recovery["error"] = verification.get("error") or "main Bash session did not answer the health probe"
                             if recovery.get("verified") is not True:
                                 action = "recovery_failed"
-                        else:
+                        elif action == "restart_container":
                             try:
                                 recovery = sandbox_manager.restart_container(conversation_id, reason=reason)
                             except Exception as restart_exc:
-                                recovery = {
-                                    "state": "restart_failed", "verified": False,
-                                    "error": f"{type(restart_exc).__name__}: {str(restart_exc)[:500]}",
-                                }
+                                recovery = {"state": "restart_failed", "verified": False,
+                                            "error": f"{type(restart_exc).__name__}: {str(restart_exc)[:500]}"}
                             if recovery.get("verified") is True:
                                 verification = sandbox_manager.verify_terminal_session(conversation_id)
                                 recovery["main_session"] = verification
@@ -1929,19 +1929,19 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
                                 if not recovery["verified"]:
                                     recovery["error"] = verification.get("error") or "main Bash session did not answer the health probe"
                             if recovery.get("verified") is not True:
-                                # Restart and recreation are one recovery stage:
-                                # if the existing container cannot come back, replace it.
-                                try:
-                                    recreated = sandbox_manager.recreate_container(
-                                        conversation_id, reason=(reason + "; container restart failed")[:1000]
-                                    )
-                                except Exception as recreate_exc:
-                                    recreated = {
-                                        "state": "recreation_failed", "verified": False,
-                                        "error": f"{type(recreate_exc).__name__}: {str(recreate_exc)[:500]}",
-                                    }
-                                recreated["restart_error"] = recovery.get("error") or recovery.get("state")
-                                recovery = recreated
+                                action = "recovery_failed"
+                        else:
+                            try:
+                                recovery = sandbox_manager.recreate_container(conversation_id, reason=reason)
+                            except Exception as recreate_exc:
+                                recovery = {"state": "recreation_failed", "verified": False,
+                                            "error": f"{type(recreate_exc).__name__}: {str(recreate_exc)[:500]}"}
+                            if recovery.get("verified") is True:
+                                verification = sandbox_manager.verify_terminal_session(conversation_id)
+                                recovery["main_session"] = verification
+                                recovery["verified"] = verification.get("verified") is True
+                                if not recovery["verified"]:
+                                    recovery["error"] = verification.get("error") or "main Bash session did not answer the health probe"
                             if recovery.get("verified") is not True:
                                 action = "recovery_failed"
                     except Exception as exc:
@@ -2113,7 +2113,7 @@ def _resume_pending_terminal_diagnostic(task_id, conversation_id, pending):
                     "actions": actions or [],
                 },
             )
-        if action in {"interrupt_operation", "reset_bash_session", "restart_container"}:
+        if action in {"interrupt_operation", "reset_bash_session", "restart_container", "recreate_container"}:
             confirmed = (
                 isinstance(recovery, dict)
                 and (
@@ -2123,7 +2123,9 @@ def _resume_pending_terminal_diagnostic(task_id, conversation_id, pending):
                     ))
                     or (action == "reset_bash_session" and recovery.get("state") == "reset"
                         and recovery.get("verified") is True)
-                    or (action == "restart_container" and recovery.get("state") in {"restarted", "recreated"}
+                    or (action == "restart_container" and recovery.get("state") == "restarted"
+                        and recovery.get("verified") is True)
+                    or (action == "recreate_container" and recovery.get("state") == "recreated"
                         and recovery.get("verified") is True)
                 )
             )
@@ -2135,8 +2137,8 @@ def _resume_pending_terminal_diagnostic(task_id, conversation_id, pending):
                     result["state"] = (
                         "interrupted" if action == "interrupt_operation"
                         else "reset" if action == "reset_bash_session"
-                        else "recreated" if action == "restart_container" and recovery.get("state") == "recreated"
-                        else "restarted"
+                        else "recreated" if action == "recreate_container"
+                        else "restarted
                     )
                     final_recovery_action = action
                     final_recovery_reason = reason
@@ -2598,6 +2600,7 @@ def _dispatch_tool_for_task(name, arguments, task_id, idempotency_key=None,
                             # the diagnostic controller. Do not silently skip a
                             # recovery stage with a second automatic reset here.
                             result["shell_state"] = "available"
+                            result["_terminal_diagnostic_intervened"] = True
                             break
                 if diagnostic_id:
                     db.update_terminal_diagnostic(
@@ -2617,6 +2620,7 @@ def _dispatch_tool_for_task(name, arguments, task_id, idempotency_key=None,
                     "exit_code": result.get("exit_code"),
                     "timed_out": result.get("timed_out", False),
                     "interrupted": result.get("interrupted", False),
+                    "_terminal_diagnostic_intervened": bool(result.get("_terminal_diagnostic_intervened") or diagnostic_intervened),
                 }
         else:
             result = dispatch_tool(name, arguments)
@@ -3615,6 +3619,8 @@ def _restore_revised_plan_terminal_states(revised_plan, previous_terminal_steps)
 
 def _tool_result_is_successful(result):
     """Whether the tool call returned a usable result, not whether its command achieved its goal."""
+    if isinstance(result, dict) and result.get("_terminal_diagnostic_intervened") is True:
+        return False
     if isinstance(result, dict) and "_terminal_text" in result:
         # A shell command's nonzero exit status is terminal output, not a failure
         # of the LocalAgent tool call. The model judges the transcript itself.

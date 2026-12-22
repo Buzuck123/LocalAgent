@@ -313,7 +313,7 @@ def test_diagnostic_recovery_tools_are_exposed_in_order():
     assert "restart_sandbox_container" not in after_interrupt
     assert "restart_sandbox_container" in after_reset
     assert "recreate_sandbox_container" not in after_reset
-    assert "recreate_sandbox_container" not in after_restart
+    assert "recreate_sandbox_container" in after_restart
 
 
 def test_terminal_diagnostic_isolated_from_user_task_and_uses_only_diagnostic_tools(monkeypatch):
@@ -419,7 +419,7 @@ def test_failed_main_probe_after_interrupt_exposes_session_reset_next(monkeypatc
     assert "restart_sandbox_container" not in next_tools
 
 
-def test_container_restart_automatically_recreates_when_restart_fails(monkeypatch):
+def test_container_restart_failure_exposes_recreate_as_a_separate_stage(monkeypatch):
     from agent import db
     from agent import sandbox_manager as sandbox_module
 
@@ -464,10 +464,12 @@ def test_container_restart_automatically_recreates_when_restart_fails(monkeypatc
         ],
     )
 
-    assert action == "restart_container"
-    assert recovery["state"] == "recreated"
-    assert recovery["verified"] is True
-    assert manager.recreated is True
+    assert action == "recovery_failed"
+    assert recovery["state"] == "restart_failed"
+    assert recovery["verified"] is False
+    assert manager.recreated is False
+    next_tools = {item["function"]["name"] for item in core._terminal_diagnostic_tools(actions)}
+    assert "recreate_sandbox_container" in next_tools
 
 
 def test_diagnostic_agent_cannot_reset_bash_directly(monkeypatch):
@@ -1121,3 +1123,20 @@ def test_terminal_diagnostic_tool_descriptions_are_english():
     restart = next(item["function"] for item in tools if item["function"]["name"] == "restart_sandbox_container")
     assert restart["description"] == "Restart the sandbox container. The controller will verify the action's result."
     assert not any("\u0400" <= char <= "\u04ff" for item in tools for char in item["function"]["description"])
+
+
+def test_terminal_diagnostic_intervention_is_never_reported_as_tool_success():
+    assert core._tool_result_is_successful({
+        "_terminal_text": "The Bash session was restored.",
+        "_terminal_diagnostic_intervened": True,
+    }) is False
+
+
+def test_recovery_tools_expose_container_recreation_only_after_restart():
+    after_restart = {item["function"]["name"] for item in core._terminal_diagnostic_tools([
+        {"action": "interrupt_operation"},
+        {"action": "reset_bash_session"},
+        {"action": "restart_container"},
+    ])}
+    assert "recreate_sandbox_container" in after_restart
+    assert "restart_sandbox_container" not in after_restart

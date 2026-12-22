@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+- Make terminal recovery strictly staged: Ctrl+C, Bash session reset, container restart, then explicit container recreation.
+- Add a configurable 15-second settling delay before Bash health probes after reset, restart, and recreation.
+- Preserve the shared workspace on container recreation and mark diagnostic recovery interventions as failed tool calls.
+
 ## 0.9.0-exp-planner-executor — isolated Planner–Executor loop
 
 - Plan mode now assigns separate model roles: Planner defaults to `bonsai2.5-27b`; Executor defaults to `qwen3.5:9b`. Direct Mode continues to use its existing selected model and conversation flow.

@@ -1155,6 +1155,7 @@ print(json.dumps(result))
             if not runtime.is_alive():
                 raise SandboxError("Контейнер перезапущен, но SWE-ReX не подтвердил доступность.")
             runtime.ensure_session("main")
+            time.sleep(max(0.0, float(getattr(settings, "terminal_recovery_settle_seconds", 15))))
             probe = runtime.run("unset SWEREX_AUTH_TOKEN; printf '__LOCALAGENT_CONTAINER_RESTART_READY__'",
                                 session="main", timeout=10)
             if probe.get("exit_code") != 0 or probe.get("timed_out") or "__LOCALAGENT_CONTAINER_RESTART_READY__" not in str(probe.get("stdout") or ""):
@@ -1194,6 +1195,7 @@ print(json.dumps(result))
             if not runtime.is_alive():
                 raise SandboxError("Новый контейнер создан, но SWE-ReX не отвечает.")
             runtime.ensure_session("main")
+            time.sleep(max(0.0, float(getattr(settings, "terminal_recovery_settle_seconds", 15))))
             probe = runtime.run(
                 "unset SWEREX_AUTH_TOKEN; printf '__LOCALAGENT_CONTAINER_RECREATED_READY__'",
                 session="main", timeout=10,
@@ -1427,7 +1429,7 @@ print(json.dumps(result))
         if not callable(interrupter):
             return {"state": "unsupported", "interrupted": False, "message": "Runtime не поддерживает удалённый interrupt."}
         result = interrupter(target, session="main")
-        if result.get("state") in {"interrupted", "completed", "timed_out", "failed"}:
+        if result.get("state") in {"interrupted", "completed", "timed_out"}:
             with self._guard:
                 active = self._active_operations.get(conversation_id)
                 if active and active.get("operation_id") == target:
@@ -1482,6 +1484,7 @@ print(json.dumps(result))
                     "активное состояние сохранено."
                 )
 
+            time.sleep(max(0.0, float(getattr(settings, "terminal_recovery_settle_seconds", 15))))
             probe = runtime.run(
                 "unset SWEREX_AUTH_TOKEN; printf '__LOCALAGENT_RESET_READY__'",
                 session="main", timeout=10,

@@ -55,6 +55,7 @@ class Settings:
     terminal_idle_timeout_seconds: float = float(os.getenv("TERMINAL_IDLE_TIMEOUT_SECONDS", "300"))
     terminal_max_wait_seconds: float = float(os.getenv("TERMINAL_MAX_WAIT_SECONDS", "300"))
     terminal_poll_interval_seconds: float = float(os.getenv("TERMINAL_POLL_INTERVAL_SECONDS", "2"))
+    terminal_recovery_settle_seconds: float = float(os.getenv("TERMINAL_RECOVERY_SETTLE_SECONDS", "15"))
 
 settings = Settings()
 settings.database_path.parent.mkdir(parents=True, exist_ok=True)
