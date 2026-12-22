@@ -3232,11 +3232,7 @@ def _update_project_knowledge_after_stage(
         )},
         {"role": "user", "content": json.dumps({
             "accepted_stage": stage,
-            "executor_report": {
-            "source": "Executor LLM",
-            "type": "stage_completion_report",
-            "content": str(executor_report or ""),
-        },
+            "executor_report": str(executor_report or ""),
             "current_project_knowledge": current,
         }, ensure_ascii=False, default=str)},
     ], None, reasoning=reasoning, model=planner_model)
@@ -4066,7 +4062,11 @@ def _review_step(
             "description": step.get("description"),
             "expected_result": step.get("expected_result"),
         },
-        "executor_report": str(executor_report or ""),
+        "executor_report": {
+            "source": "Executor LLM",
+            "type": "stage_completion_report",
+            "content": str(executor_report or ""),
+        },
         "task_project_root": _task_project_root(task_id) if task_id else None,
         "revision_required": revision_required,
     }
