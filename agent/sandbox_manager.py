@@ -102,11 +102,11 @@ class SandboxManager:
         active = self.get_active_operation(conversation_id)
         if active:
             raise SandboxBusyError(
-                "Bash-сессия занята фоновой терминальной операцией "
-                f"(состояние: {active['state']}). "
-                "Сначала вызови terminal с пустой command для ожидания, "
-                "передай интерактивный ввод через terminal или отправь CTRL+C. "
-                "Обычные команды и операции с файлами пока не выполняются."
+                "The Bash session is busy with a background terminal operation "
+                f"(state: {active['state']}). "
+                "First call terminal with an empty command to wait, "
+                "send interactive input through terminal, or send CTRL+C. "
+                "Ordinary commands and file operations are blocked until the active operation releases Bash."
             )
 
     @staticmethod
@@ -654,7 +654,7 @@ print(json.dumps(result))
         # Ctrl+C interrupts; any other text is sent as interactive input.
         if active is None:
             if not command.strip():
-                return {"_terminal_text": "Терминал свободен.", "state": "idle"}
+                return {"_terminal_text": "The terminal is idle.", "state": "idle"}
             with self._guard:
                 self._new_sessions.discard(conversation_id)
             started = self.start_operation(
@@ -662,7 +662,7 @@ print(json.dumps(result))
             )
             if started.get("state") == "failed":
                 output = str(started.get("stdout") or started.get("stderr") or "")
-                return {"_terminal_text": output or "Не удалось запустить команду.",
+                return {"_terminal_text": output or "The command could not be started.",
                         "state": "failed", "exit_code": started.get("exit_code")}
             operation_id = str(started["operation_id"])
             started_now = time.monotonic()
@@ -799,7 +799,7 @@ print(json.dumps(result))
             if diagnostic and diagnostic not in output:
                 output = (output.rstrip() + "\n" + diagnostic).lstrip("\n")
         if state == "timed_out":
-            diagnostic = str(latest.get("stderr") or "Команда превысила установленный жёсткий timeout.")
+            diagnostic = str(latest.get("stderr") or "The command exceeded the configured hard timeout.")
             if diagnostic and diagnostic not in output:
                 output = (output.rstrip() + "\n" + diagnostic).lstrip("\n")
 
@@ -836,16 +836,16 @@ print(json.dumps(result))
                     )
                     if shell_state == "recreated":
                         output = (output.rstrip() + "\n" +
-                                  "[Bash-сессия была создана заново; переменные и функции предыдущей сессии не сохранены.]").lstrip("\n")
+                                  "[The Bash session was recreated; variables and functions from the previous session were not preserved.]").lstrip("\n")
                 else:
                     shell_state = "unavailable"
                     detail = str(probe.get("stderr") or probe.get("failure_reason") or "Bash probe returned no confirmation")
                     output = (output.rstrip() + "\n" +
-                              "[Не удалось подтвердить работоспособность Bash-сессии: " + detail[:300] + "]").lstrip("\n")
+                              "[Bash session health could not be verified: " + detail[:300] + "]").lstrip("\n")
             except Exception as session_exc:
                 shell_state = "unavailable"
                 output = (output.rstrip() + "\n" +
-                          "[Не удалось подтвердить/восстановить Bash-сессию: " +
+                          "[The Bash session could not be verified or restored: " +
                           f"{type(session_exc).__name__}: {str(session_exc)[:300]}]").lstrip("\n")
         text = self._terminal_control_text(
             output, "running" if still_running else state, elapsed,
@@ -855,12 +855,12 @@ print(json.dumps(result))
         )
         if active.get("output_truncated"):
             text = (text.rstrip() + "\n" +
-                    "[Внимание: SWE-ReX сообщил об ограничении объёма одного фрагмента вывода; "
-                    "экранный вывод может быть неполным.]").lstrip("\n")
+                    "[Warning: SWE-ReX reported a limit on the size of one output chunk; "
+                    "the displayed output may be incomplete.]").lstrip("\n")
         if latest.get("container_recreated"):
             text = (text.rstrip() + "\n" +
-                    "[Контейнер отсутствовал и был автоматически пересоздан. Общая рабочая папка сохранена; "
-                    "результат прежней терминальной операции недоступен.]").lstrip("\n")
+                    "[The container was missing and was automatically recreated. The shared workspace was preserved; "
+                    "the previous terminal operation result is unavailable.]").lstrip("\n")
         if still_running:
             active["state"] = "waiting_input" if waiting else state
         idle_seconds = max(0.0, time.monotonic() - last_output_at)
@@ -1022,9 +1022,9 @@ print(json.dumps(result))
     def run_diagnostic_terminal(self, conversation_id: str, command: str, *, timeout: int = 10) -> dict[str, Any]:
         """Run one allow-listed read-only command in an isolated, unprivileged SWE-ReX session."""
         if not isinstance(command, str) or not command.strip() or len(command) > 2000 or "\x00" in command:
-            raise ValueError("Диагностическая команда должна быть непустой и не длиннее 2000 символов.")
+            raise ValueError("The diagnostic command must be non-empty and no longer than 2000 characters.")
         if not isinstance(timeout, int) or isinstance(timeout, bool) or not 1 <= timeout <= 20:
-            raise ValueError("Тайм-аут диагностической команды должен быть от 1 до 20 секунд.")
+            raise ValueError("The diagnostic command timeout must be between 1 and 20 seconds.")
         argv = shlex.split(command, posix=True)
         allowed = {
             "ps", "ls", "stat", "file", "head", "tail", "cat", "df", "free",
@@ -1034,7 +1034,7 @@ print(json.dumps(result))
         }
         executable = os.path.basename(argv[0]) if argv else ""
         if not argv or executable not in allowed:
-            raise ValueError("Разрешены read-only проверки: ps, ls, stat, file, head, tail, cat, df, free, uptime, ss, lsof, du, wc, readlink, realpath, id, whoami, uname, date, mount, namei, pip show, dpkg-query -W, dpkg -s, npm list, git status/diff/log/show, test -e/-f/-d.")
+            raise ValueError("Allowed read-only checks: ps, ls, stat, file, head, tail, cat, df, free, uptime, ss, lsof, du, wc, readlink, realpath, id, whoami, uname, date, mount, namei, pip show, dpkg-query -W, dpkg -s, npm list, git status/diff/log/show, test -e/-f/-d.")
         read_only_subcommands = {
             "pip": {"show"}, "pip3": {"show"},
             "dpkg-query": {"-W", "--show"}, "dpkg": {"-s"},
@@ -1045,22 +1045,22 @@ print(json.dumps(result))
         if executable in read_only_subcommands and (
             len(argv) < 2 or argv[1] not in read_only_subcommands[executable]
         ):
-            raise ValueError(f"Для {executable} разрешены только read-only подкоманды: "
+            raise ValueError(f"Only these read-only subcommands are allowed for {executable}: "
                              + ", ".join(sorted(read_only_subcommands[executable])))
         forbidden = {"-exec", "-execdir", "-delete", "-fprint", "-fls", "--pre", "--post", "--output",
                      "--force", "--hard", "install", "uninstall", "remove", "upgrade", "update",
                      "checkout", "reset", "clean", "commit", "merge", "rebase", "push", "pull"}
         if any(arg in forbidden or arg.startswith("--pre=") or arg.startswith("--post=") for arg in argv[1:]):
-            raise ValueError("Команда содержит аргумент, несовместимый с режимом только чтения.")
+            raise ValueError("The command contains an argument that is incompatible with read-only mode.")
         runtime = self._runtimes.get(conversation_id)
         if runtime is None:
             record = db.get_sandbox(conversation_id)
             if not record:
-                raise SandboxError("Sandbox не найден; диагностическая Bash-сессия не запускается.")
+                raise SandboxError("The sandbox was not found; the diagnostic Bash session will not be started.")
             runtime = self._runtime_factory(port=record["host_port"], token=record["auth_token"])
             self._runtimes[conversation_id] = runtime
         if not runtime.is_alive():
-            raise SandboxError("SWE-ReX не отвечает; диагностическая Bash-сессия не запускается.")
+            raise SandboxError("SWE-ReX is not responding; the diagnostic Bash session will not be started.")
         runtime.ensure_session("diagnostic")
         # Use only the allow-listed basename, but let the container PATH locate
         # tools such as pip3/npm which may live outside /usr/bin.
