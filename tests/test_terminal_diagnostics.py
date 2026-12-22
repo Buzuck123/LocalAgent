@@ -1242,7 +1242,8 @@ def test_uncertain_interrupt_with_responsive_bash_is_reported_honestly():
     assert "not considered successful" in report
 
 
-def test_failed_recovery_action_waits_and_probes_before_escalation(monkeypatch):
+@pytest.mark.parametrize("raises", [True, False])
+def test_failed_recovery_action_waits_and_probes_before_escalation(monkeypatch, raises):
     from agent import db
     from agent import sandbox_manager as sandbox_module
     from types import SimpleNamespace
@@ -1253,7 +1254,9 @@ def test_failed_recovery_action_waits_and_probes_before_escalation(monkeypatch):
             return {"runtime_responsive": False, "operation_state": "running"}
         def restart_container(self, *args, **kwargs):
             events.append("restart")
-            raise RuntimeError("restart command returned an error")
+            if raises:
+                raise RuntimeError("restart command returned an error")
+            return {"state": "failed", "verified": False, "error": "restart was not confirmed"}
         def verify_terminal_session(self, *args):
             events.append("verify")
             return {"verified": False, "error": "probe failed"}
