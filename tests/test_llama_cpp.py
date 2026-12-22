@@ -143,6 +143,7 @@ def test_streaming_openai_tool_call_is_normalized(monkeypatch):
                             + [b"data: [DONE]\n\n"])
     opener = FakeOpener(response)
     client = LlamaCppClient()
+    monkeypatch.setattr(client, "_count_prompt_tokens", lambda *args, **kwargs: None)
     client.opener = opener
     sanitizer_calls = []
     original_safe_messages = client._safe_messages
@@ -215,6 +216,7 @@ def test_generation_budget_uses_confirmed_selected_model_context(monkeypatch):
 
     model = "qwen35-4b"
     client = LlamaCppClient()
+    monkeypatch.setattr(client, "_count_prompt_tokens", lambda *args, **kwargs: None)
     opener = FakeOpener()
     client.opener = opener
     monkeypatch.setattr("agent.core.estimate_tokens", lambda *args, **kwargs: 65767)
@@ -267,6 +269,7 @@ def test_streaming_response_preserves_length_finish_reason(monkeypatch):
         + [b"data: [DONE]\n\n"]
     )
     client = LlamaCppClient()
+    monkeypatch.setattr(client, "_count_prompt_tokens", lambda *args, **kwargs: None)
     client.opener = FakeOpener(response)
 
     result = client.chat([{"role": "user", "content": "implement the stage"}], model="bonsai")
@@ -506,6 +509,7 @@ def test_reasoning_false_sends_per_request_none_override(monkeypatch):
             return FakeResponse()
 
     client = LlamaCppClient()
+    monkeypatch.setattr(client, "_count_prompt_tokens", lambda *args, **kwargs: None)
     opener = FakeOpener()
     client.opener = opener
 
@@ -540,6 +544,7 @@ def test_reasoning_true_leaves_router_reasoning_effort_unchanged(monkeypatch):
             return FakeResponse()
 
     client = LlamaCppClient()
+    monkeypatch.setattr(client, "_count_prompt_tokens", lambda *args, **kwargs: None)
     opener = FakeOpener()
     client.opener = opener
 
@@ -550,3 +555,67 @@ def test_reasoning_true_leaves_router_reasoning_effort_unchanged(monkeypatch):
     )
 
     assert "reasoning_effort" not in opener.payload
+
+
+def test_llama_cpp_exact_input_token_counter_uses_chat_completion_endpoint(monkeypatch):
+    client = LlamaCppClient()
+    captured = {}
+
+    def fake_json_request(path, *, method="GET", payload=None, timeout=None):
+        captured.update(path=path, method=method, payload=payload, timeout=timeout)
+        return {"input_tokens": 40643}
+
+    monkeypatch.setattr(client, "_json_request", fake_json_request)
+    messages = [{"role": "user", "content": "Review the completed stage"}]
+    tools = [{"type": "function", "function": {"name": "terminal"}}]
+
+    count = client._count_prompt_tokens("qwen35-9b", messages, tools=tools)
+
+    assert count == 40643
+    assert captured["path"] == "/chat/completions/input_tokens"
+    assert captured["method"] == "POST"
+    assert captured["payload"] == {
+        "model": "qwen35-9b",
+        "messages": messages,
+        "tools": tools,
+    }
+
+
+def test_generation_budget_prefers_exact_server_token_count(monkeypatch):
+    class FakeResponse:
+        def __iter__(self):
+            chunk = {"choices": [{"delta": {"content": "Decision"}, "finish_reason": "stop"}]}
+            return iter([
+                ("data: " + json.dumps(chunk) + "\\n\\n").encode(),
+                b"data: [DONE]\\n\\n",
+            ])
+
+        def close(self):
+            pass
+
+    class FakeOpener:
+        def __init__(self):
+            self.payload = None
+
+        def open(self, request, timeout=None):
+            self.payload = json.loads(request.data.decode("utf-8"))
+            return FakeResponse()
+
+    client = LlamaCppClient()
+    opener = FakeOpener()
+    client.opener = opener
+    monkeypatch.setattr(client, "_count_prompt_tokens", lambda *args, **kwargs: 40643)
+    monkeypatch.setattr("agent.core.estimate_tokens", lambda *args, **kwargs: 65536)
+    monkeypatch.setattr(client, "model_profile", lambda selected: {
+        "model": selected,
+        "num_ctx": 65536,
+        "runtime_context_limit": 65536,
+        "runtime_context_confirmed": True,
+        "source": "llama_cpp_router_args",
+    })
+
+    client.chat([{"role": "user", "content": "Review stage"}], model="qwen35-9b")
+
+    assert opener.payload["max_tokens"] == 24893
+    assert client.last_generation_stats["estimated_prompt_tokens"] == 40643
+    assert client.last_generation_stats["prompt_estimate_source"] == "llama_cpp_exact"
