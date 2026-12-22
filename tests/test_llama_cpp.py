@@ -2,6 +2,7 @@ import json
 
 from agent.llama_cpp import LlamaCppClient
 from agent.config import settings
+from agent import core
 
 
 def test_model_profile_uses_configured_server_context():
@@ -190,6 +191,52 @@ def test_streaming_openai_tool_call_is_normalized(monkeypatch):
 
 
 
+
+
+def test_generation_budget_uses_confirmed_selected_model_context(monkeypatch):
+    class FakeResponse:
+        def __iter__(self):
+            chunk = {"choices": [{"delta": {"content": "The"}, "finish_reason": "stop"}]}
+            return iter([
+                ("data: " + json.dumps(chunk) + "\n\n").encode(),
+                b"data: [DONE]\n\n",
+            ])
+
+        def close(self):
+            pass
+
+    class FakeOpener:
+        def __init__(self):
+            self.payload = None
+
+        def open(self, request, timeout=None):
+            self.payload = json.loads(request.data.decode("utf-8"))
+            return FakeResponse()
+
+    model = "qwen35-4b"
+    client = LlamaCppClient()
+    opener = FakeOpener()
+    client.opener = opener
+    monkeypatch.setattr("agent.core.estimate_tokens", lambda *args, **kwargs: 65767)
+    monkeypatch.setattr(client, "model_profile", lambda selected: {
+        "model": selected,
+        "num_ctx": 131072,
+        "runtime_context_limit": 131072,
+        "runtime_context_confirmed": True,
+        "source": "llama_cpp_router_args",
+    })
+
+    context_token = core._CURRENT_MODEL_CONTEXT.set(65536)
+    model_token = core._CURRENT_MODEL_OVERRIDE.set(model)
+    try:
+        client.chat([{"role": "user", "content": "Continue implementation"}], model=model)
+    finally:
+        core._CURRENT_MODEL_CONTEXT.reset(context_token)
+        core._CURRENT_MODEL_OVERRIDE.reset(model_token)
+
+    assert opener.payload["max_tokens"] == 65305
+    assert client.last_generation_stats["num_ctx"] == 131072
+    assert core._CURRENT_MODEL_CONTEXT.get() is None
 
 def test_streaming_response_preserves_length_finish_reason(monkeypatch):
     class FakeResponse:

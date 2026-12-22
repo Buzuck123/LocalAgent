@@ -380,8 +380,32 @@ class LlamaCppClient:
             selected = model or db.get_app_setting("selected_llama_cpp_model", self.model)
             model_messages = self._safe_messages(messages, selected, tools=tools)
             task_id = _current_task_id()
-            from .core import _CURRENT_MODEL_CONTEXT
-            context_limit = _CURRENT_MODEL_CONTEXT.get() or settings.llama_cpp_context
+            from .core import _CURRENT_MODEL_CONTEXT, _CURRENT_MODEL_OVERRIDE
+            task_context = _CURRENT_MODEL_CONTEXT.get()
+            task_model = _CURRENT_MODEL_OVERRIDE.get()
+            # Resolve the selected model's live runtime context for this request.
+            # The task ContextVar may be absent in a worker thread or stale when
+            # the selected model/runtime allocation differs from the task snapshot.
+            profile = self.model_profile(selected)
+            profile_context = profile.get("runtime_context_limit") or profile.get("num_ctx")
+            try:
+                profile_context = int(profile_context)
+            except (TypeError, ValueError):
+                profile_context = 0
+            profile_confirmed = (
+                profile.get("runtime_context_confirmed") is True and profile_context > 0
+            )
+            if profile_confirmed:
+                context_limit = profile_context
+                # Keep the task-level context in sync only when this is the
+                # pinned task model; planner/auxiliary model calls must not
+                # overwrite the Executor's context allocation.
+                if task_model == selected:
+                    _CURRENT_MODEL_CONTEXT.set(context_limit)
+            elif task_model == selected and isinstance(task_context, int) and task_context > 0:
+                context_limit = task_context
+            else:
+                context_limit = settings.llama_cpp_context
             from .core import estimate_tokens
             try:
                 budget_messages = list(model_messages)
@@ -423,7 +447,7 @@ class LlamaCppClient:
                 "parent_request_id": parent_request_id,
                 "model": selected,
                 "reasoning_requested": bool(reasoning),
-                "model_profile": self.model_profile(selected),
+                "model_profile": profile,
                 "generation_parameters": {
                     "stream": True, "max_tokens": max_output_tokens,
                     "reasoning_effort": "none" if not reasoning else "router_default",
