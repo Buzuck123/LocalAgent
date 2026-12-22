@@ -586,8 +586,8 @@ def test_generation_budget_prefers_exact_server_token_count(monkeypatch):
         def __iter__(self):
             chunk = {"choices": [{"delta": {"content": "Decision"}, "finish_reason": "stop"}]}
             return iter([
-                ("data: " + json.dumps(chunk) + "\\n\\n").encode(),
-                b"data: [DONE]\\n\\n",
+                ("data: " + json.dumps(chunk) + "\n\n").encode(),
+                b"data: [DONE]\n\n",
             ])
 
         def close(self):
