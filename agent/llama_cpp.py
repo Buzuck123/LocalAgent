@@ -602,6 +602,8 @@ class LlamaCppClient:
                     "finish_reason": finish_reason,
                     "num_ctx": int(context_limit), "num_predict": max_output_tokens,
                     "current_prompt_tokens": prompt_tokens,
+                    "estimated_prompt_tokens": estimated_prompt_tokens,
+                    "prompt_estimate_source": prompt_estimate_source,
                     "context_used_tokens": prompt_tokens,
                     "prompt_tokens_per_second": None,
                 }
