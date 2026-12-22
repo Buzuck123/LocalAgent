@@ -971,7 +971,7 @@ def test_diagnostic_terminal_does_not_create_session_when_swerex_is_unresponsive
     runtime = Runtime()
     manager._runtimes = {"conversation-1": runtime}
 
-    with pytest.raises(SandboxError, match="SWE-ReX не отвечает"):
+    with pytest.raises(SandboxError, match="SWE-ReX is not responding"):
         manager.run_diagnostic_terminal("conversation-1", "ps -ef")
     assert runtime.created is False
 
