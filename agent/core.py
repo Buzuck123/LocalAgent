@@ -2633,7 +2633,7 @@ def _dispatch_tool_for_task(name, arguments, task_id, idempotency_key=None,
                                 "failed" if action == "interrupt_operation" and recovery.get("outcome_uncertain")
                                 else "interrupted" if action == "interrupt_operation"
                                 else "reset" if action == "reset_bash_session"
-                                else "recreated" if action == "restart_container" and recovery.get("state") == "recreated"
+                                else "recreated" if action == "recreate_container"
                                 else "restarted"
                             )
                             result["diagnostic_report"] = _terminal_recovery_report(action, reason, {"recovery": recovery})
