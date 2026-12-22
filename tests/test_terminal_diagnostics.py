@@ -433,7 +433,7 @@ def test_container_restart_failure_exposes_recreate_as_a_separate_stage(monkeypa
             raise RuntimeError("container could not restart")
 
         def verify_terminal_session(self, conversation_id):
-            return {"verified": False, "error": "probe failed"}
+            return {"verified": bash_available, "error": None if bash_available else "probe failed"}
 
         def recreate_container(self, conversation_id, *, reason):
             self.recreated = True
@@ -1243,7 +1243,8 @@ def test_uncertain_interrupt_with_responsive_bash_is_reported_honestly():
 
 
 @pytest.mark.parametrize("raises", [True, False])
-def test_failed_recovery_action_waits_and_probes_before_escalation(monkeypatch, raises):
+@pytest.mark.parametrize("bash_available", [True, False])
+def test_failed_recovery_action_waits_and_probes_before_escalation(monkeypatch, raises, bash_available):
     from agent import db
     from agent import sandbox_manager as sandbox_module
     from types import SimpleNamespace
@@ -1281,5 +1282,5 @@ def test_failed_recovery_action_waits_and_probes_before_escalation(monkeypatch, 
             {"action": "reset_bash_session", "result": {"state": "reset", "verified": False}},
         ],
     )
-    assert result[0] == "recovery_failed"
+    assert result[0] == ("restart_container" if bash_available else "recovery_failed")
     assert events == ["restart", ("sleep", 15.0), "verify"]
