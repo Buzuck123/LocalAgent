@@ -569,7 +569,7 @@ def test_llama_cpp_exact_input_token_counter_uses_chat_completion_endpoint(monke
     messages = [{"role": "user", "content": "Review the completed stage"}]
     tools = [{"type": "function", "function": {"name": "terminal"}}]
 
-    count = client._count_prompt_tokens("qwen35-9b", messages, tools=tools)
+    count = client._count_prompt_tokens("qwen35-9b", messages, tools=tools, reasoning=False)
 
     assert count == 40643
     assert captured["path"] == "/chat/completions/input_tokens"
@@ -579,6 +579,7 @@ def test_llama_cpp_exact_input_token_counter_uses_chat_completion_endpoint(monke
         "messages": messages,
         "tools": tools,
         "tool_choice": "auto",
+        "reasoning_effort": "none",
     }
 
 
