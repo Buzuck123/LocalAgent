@@ -198,8 +198,8 @@ def test_generation_budget_uses_confirmed_selected_model_context(monkeypatch):
         def __iter__(self):
             chunk = {"choices": [{"delta": {"content": "The"}, "finish_reason": "stop"}]}
             return iter([
-                ("data: " + json.dumps(chunk) + "\\n\\n").encode(),
-                b"data: [DONE]\\n\\n",
+                ("data: " + json.dumps(chunk) + "\n\n").encode(),
+                b"data: [DONE]\n\n",
             ])
 
         def close(self):
