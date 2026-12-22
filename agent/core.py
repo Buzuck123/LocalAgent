@@ -3283,7 +3283,7 @@ def _update_project_knowledge_after_stage(
             "current_documents": {name: current.get(name, "") for name in ("architecture.md", "contracts.md", "decisions.md")},
             "accepted_handoff": handoff,
         }, ensure_ascii=False, default=str)},
-    ], None, reasoning=PLANNER_REASONING, model=planner_model)
+    ], None, reasoning=reasoning, model=planner_model)
     update_text = str((writer_response.get("message") or {}).get("content") or "")
     updates = {}
     for match in re.finditer(r"<knowledge file=\"([a-z_]+\.md)\">(.*?)</knowledge>", update_text, re.DOTALL):
@@ -4130,7 +4130,7 @@ def _review_step(
                 response = _planner_chat_with_reasoning_fallback(
                     planner_messages,
                     planner_tools,
-                    reasoning=PLANNER_REASONING,
+                    reasoning=reasoning,
                     model=planner_model,
                 )
                 assistant_message = response.get("message", {}) or {}
@@ -4248,7 +4248,7 @@ def _create_plan_with_retries(user_message, max_attempts=3, reasoning=True, atta
     ]
     last_error = None
     for attempt in range(1, max_attempts + 1):
-        response = _client_chat(
+        response = _planner_chat_with_reasoning_fallback(
             planner_messages,
             None,
             reasoning=PLANNER_REASONING,
@@ -6379,7 +6379,7 @@ class Agent:
                         set_activity(f"Готовлю инструкции для этапа: {active_step['description']}")
                         for prompt_attempt in range(1, 4):
                             try:
-                                prompt_response = _client_chat(
+                                prompt_response = _planner_chat_with_reasoning_fallback(
                                     [
                                         {"role": "system", "content": STEP_TASK_PROMPT_SYSTEM},
                                         {"role": "user", "content": json.dumps(
