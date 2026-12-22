@@ -1226,3 +1226,12 @@ def test_forced_session_recovery_does_not_stop_when_original_operation_is_comple
     assert terminal_result["_force_session_recovery"] is True
     assert actions[-1]["result"]["natural_completion"] is True
     assert core._terminal_diagnostic_tools(actions)[-1]["function"]["name"] == "reset_bash_session"
+
+
+def test_uncertain_interrupt_with_responsive_bash_is_reported_honestly():
+    report = core._terminal_recovery_report(
+        "interrupt_operation", "Interrupt acknowledgement was inconclusive.",
+        {"recovery": {"outcome_uncertain": True, "verified": True}},
+    )
+    assert "not possible to determine whether Ctrl+C stopped the command" in report
+    assert "not considered successful" in report
