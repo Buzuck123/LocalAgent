@@ -1960,8 +1960,6 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
                                 recovery["verified"] = verification.get("verified") is True
                                 if not recovery["verified"]:
                                     recovery["error"] = verification.get("error") or "main Bash session did not answer the health probe"
-                            if recovery.get("verified") is not True:
-                                action = "recovery_failed"
                             if any(isinstance(item, dict) and item.get("action") == "interrupt_operation"
                                    and isinstance(item.get("result"), dict) and item["result"].get("outcome_uncertain")
                                    for item in actions):
@@ -2009,6 +2007,10 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
                                 + str(verification.get("error") or "unknown error")
                             )[:1500]
                             action = "recovery_failed"
+                    if isinstance(recovery, dict) and action == "interrupt_operation":
+                        recovery.setdefault("action_status", "sent")
+                        recovery.setdefault("session_status", "available" if recovery.get("verified") is True else "unavailable")
+                        recovery.setdefault("operation_status", "interrupted" if recovery.get("state") == "interrupted" else ("completed" if recovery.get("natural_completion") else "unknown"))
                     if isinstance(recovery, dict) and action != "interrupt_operation" and action != "recovery_failed":
                         if recovery.get("verified") is not True:
                             if settle_seconds:
