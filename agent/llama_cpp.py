@@ -447,7 +447,7 @@ class LlamaCppClient:
                 "parent_request_id": parent_request_id,
                 "model": selected,
                 "reasoning_requested": bool(reasoning),
-                "model_profile": self.model_profile(selected),
+                "model_profile": profile,
                 "generation_parameters": {
                     "stream": True, "max_tokens": max_output_tokens,
                     "reasoning_effort": "none" if not reasoning else "router_default",
