@@ -432,6 +432,9 @@ def test_container_restart_failure_exposes_recreate_as_a_separate_stage(monkeypa
         def restart_container(self, conversation_id, *, reason):
             raise RuntimeError("container could not restart")
 
+        def verify_terminal_session(self, conversation_id):
+            return {"verified": False, "error": "probe failed"}
+
         def recreate_container(self, conversation_id, *, reason):
             self.recreated = True
             return {"state": "recreated", "verified": True, "workspace_preserved": True}
@@ -465,7 +468,8 @@ def test_container_restart_failure_exposes_recreate_as_a_separate_stage(monkeypa
     )
 
     assert action == "recovery_failed"
-    assert recovery["state"] == "restart_failed"
+    assert recovery["state"] == "recovery_failed"
+    assert recovery["action_attempted"] == "restart_container"
     assert recovery["verified"] is False
     assert manager.recreated is False
     next_tools = {item["function"]["name"] for item in core._terminal_diagnostic_tools(actions)}

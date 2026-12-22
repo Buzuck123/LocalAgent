@@ -1954,11 +1954,7 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
                                    for item in actions):
                                 recovery["interrupt_outcome_uncertain"] = True
                         elif action == "restart_container":
-                            try:
-                                recovery = sandbox_manager.restart_container(conversation_id, reason=reason)
-                            except Exception as restart_exc:
-                                recovery = {"state": "restart_failed", "verified": False,
-                                            "error": f"{type(restart_exc).__name__}: {str(restart_exc)[:500]}"}
+                            recovery = sandbox_manager.restart_container(conversation_id, reason=reason)
                             if recovery.get("verified") is True:
                                 verification = sandbox_manager.verify_terminal_session(conversation_id)
                                 recovery["main_session"] = verification
@@ -1972,11 +1968,7 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
                                    for item in actions):
                                 recovery["interrupt_outcome_uncertain"] = True
                         else:
-                            try:
-                                recovery = sandbox_manager.recreate_container(conversation_id, reason=reason)
-                            except Exception as recreate_exc:
-                                recovery = {"state": "recreation_failed", "verified": False,
-                                            "error": f"{type(recreate_exc).__name__}: {str(recreate_exc)[:500]}"}
+                            recovery = sandbox_manager.recreate_container(conversation_id, reason=reason)
                             if recovery.get("verified") is True:
                                 verification = sandbox_manager.verify_terminal_session(conversation_id)
                                 recovery["main_session"] = verification
