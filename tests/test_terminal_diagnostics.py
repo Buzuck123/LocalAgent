@@ -1235,3 +1235,43 @@ def test_uncertain_interrupt_with_responsive_bash_is_reported_honestly():
     )
     assert "not possible to determine whether Ctrl+C stopped the command" in report
     assert "not considered successful" in report
+
+
+def test_failed_recovery_action_waits_and_probes_before_escalation(monkeypatch):
+    from agent import db
+    from agent import sandbox_manager as sandbox_module
+    from types import SimpleNamespace
+
+    events = []
+    class Manager:
+        def collect_terminal_diagnostics(self, *args, **kwargs):
+            return {"runtime_responsive": False, "operation_state": "running"}
+        def restart_container(self, *args, **kwargs):
+            events.append("restart")
+            raise RuntimeError("restart command returned an error")
+        def verify_terminal_session(self, *args):
+            events.append("verify")
+            return {"verified": False, "error": "probe failed"}
+    monkeypatch.setattr(sandbox_module, "sandbox_manager", Manager())
+    monkeypatch.setattr(db, "update_terminal_diagnostic", lambda *a, **k: {})
+    monkeypatch.setattr(core, "settings", SimpleNamespace(terminal_recovery_settle_seconds=15))
+    monkeypatch.setattr(core.time, "sleep", lambda seconds: events.append(("sleep", seconds)))
+    def fake_chat(messages, tools=None, reasoning=True, model=None):
+        return {"message": {"tool_calls": [{
+            "id": "restart",
+            "function": {"name": "restart_sandbox_container", "arguments": {"reason": "runtime offline"}},
+        }]}}
+    monkeypatch.setattr(core, "_client_chat", fake_chat)
+    result = core._run_terminal_diagnostic(
+        "task-1", "conversation-1",
+        {"operation_id": "op-1", "_terminal_command": "sleep 999",
+         "_terminal_output": "", "_elapsed_seconds": 600, "_idle_seconds": 600},
+        diagnostic_id="diag-1",
+        diagnostic_messages=[{"role": "system", "content": core.TERMINAL_DIAGNOSTIC_SYSTEM_PROMPT}],
+        diagnostic_actions=[
+            {"action": "interrupt_operation", "result": {"state": "interrupted", "verified": False}},
+            {"action": "reset_bash_session", "result": {"state": "reset", "verified": False}},
+        ],
+    )
+    assert result[0] == "recovery_failed"
+    assert events == ["restart", ("sleep", 15.0), "verify"]

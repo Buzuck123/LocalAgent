@@ -1990,11 +1990,32 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
                                    for item in actions):
                                 recovery["interrupt_outcome_uncertain"] = True
                     except Exception as exc:
+                        attempted_action = action
                         recovery = {
-                            "state": "recovery_failed", "action_attempted": action,
+                            "state": "recovery_failed", "action_attempted": attempted_action,
                             "error": f"{type(exc).__name__}: {str(exc)[:1000]}", "verified": False,
                         }
-                        action = "recovery_failed"
+                        if settle_seconds:
+                            time.sleep(settle_seconds)
+                        try:
+                            verification = sandbox_manager.verify_terminal_session(conversation_id)
+                        except Exception as verify_exc:
+                            verification = {
+                                "verified": False,
+                                "error": f"{type(verify_exc).__name__}: {str(verify_exc)[:500]}",
+                            }
+                        recovery["main_session"] = verification
+                        recovery["verified"] = verification.get("verified") is True
+                        if recovery["verified"]:
+                            recovery["state"] = "recovery_uncertain"
+                            recovery["outcome_uncertain"] = True
+                            action = attempted_action
+                        else:
+                            recovery["error"] = (
+                                recovery.get("error") + "; Bash probe failed: "
+                                + str(verification.get("error") or "unknown error")
+                            )[:1500]
+                            action = "recovery_failed"
                     tool_result = {"action": action, "recovery": recovery}
                     actions.append({"action": action_map[tool_name], "reason": reason, "result": recovery})
                 else:
@@ -2053,7 +2074,7 @@ def _terminal_recovery_report(action, reason, result):
             "Processes and files must be checked before continuing."
         )
     if isinstance(recovery, dict) and (recovery.get("interrupt_outcome_uncertain") or recovery.get("outcome_uncertain")):
-        consequence = "The Bash session was restored, but it is not possible to determine whether Ctrl+C stopped the command or the command completed on its own. The original command is not considered successful; partial changes may have occurred."
+        consequence = "The Bash session responded after the recovery attempt, but the controller could not establish whether the original command stopped because of the intervention or completed on its own. The original command is not considered successful; partial changes may have occurred."
     return f"Diagnostics: {reason}\nAction taken: {action}. {consequence}"
 
 
@@ -2168,12 +2189,15 @@ def _resume_pending_terminal_diagnostic(task_id, conversation_id, pending):
                          or recovery.get("outcome_uncertain") is True)
                         and recovery.get("verified") is True
                     ))
-                    or (action == "reset_bash_session" and recovery.get("state") == "reset"
-                        and recovery.get("verified") is True)
-                    or (action == "restart_container" and recovery.get("state") == "restarted"
-                        and recovery.get("verified") is True)
-                    or (action == "recreate_container" and recovery.get("state") == "recreated"
-                        and recovery.get("verified") is True)
+                    or (action == "reset_bash_session" and (
+                        recovery.get("state") == "reset" or recovery.get("outcome_uncertain") is True
+                    ) and recovery.get("verified") is True)
+                    or (action == "restart_container" and (
+                        recovery.get("state") == "restarted" or recovery.get("outcome_uncertain") is True
+                    ) and recovery.get("verified") is True)
+                    or (action == "recreate_container" and (
+                        recovery.get("state") == "recreated" or recovery.get("outcome_uncertain") is True
+                    ) and recovery.get("verified") is True)
                 )
             )
             if confirmed:
@@ -2182,7 +2206,7 @@ def _resume_pending_terminal_diagnostic(task_id, conversation_id, pending):
                     pass
                 else:
                     result["state"] = (
-                        "failed" if action == "interrupt_operation" and recovery.get("outcome_uncertain")
+                        "failed" if recovery.get("outcome_uncertain")
                         else "interrupted" if action == "interrupt_operation"
                         else "reset" if action == "reset_bash_session"
                         else "recreated" if action == "recreate_container"
@@ -2579,13 +2603,14 @@ def _dispatch_tool_for_task(name, arguments, task_id, idempotency_key=None,
                         elif action == "reset_bash_session":
                             recovery_confirmed = (
                                 isinstance(recovery, dict)
-                                and recovery.get("state") == "reset"
+                                and (recovery.get("state") == "reset" or recovery.get("outcome_uncertain") is True)
                                 and recovery.get("verified") is True
                             )
                         else:
                             recovery_confirmed = (
                                 isinstance(recovery, dict)
-                                and recovery.get("state") in {"restarted", "recreated"}
+                                and (recovery.get("state") in {"restarted", "recreated"}
+                                     or recovery.get("outcome_uncertain") is True)
                                 and recovery.get("verified") is True
                             )
                         if not recovery_confirmed:
@@ -2630,7 +2655,7 @@ def _dispatch_tool_for_task(name, arguments, task_id, idempotency_key=None,
                                 except Exception:
                                     logger.debug("Could not fetch terminal tail after diagnostic interrupt", exc_info=True)
                             result["state"] = (
-                                "failed" if action == "interrupt_operation" and recovery.get("outcome_uncertain")
+                                "failed" if recovery.get("outcome_uncertain")
                                 else "interrupted" if action == "interrupt_operation"
                                 else "reset" if action == "reset_bash_session"
                                 else "recreated" if action == "recreate_container"
