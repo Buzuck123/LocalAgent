@@ -377,6 +377,7 @@ class LlamaCppClient:
         payload = {"model": model, "messages": messages}
         if tools:
             payload["tools"] = tools
+            payload["tool_choice"] = "auto"
         try:
             result = self._json_request(
                 "/chat/completions/input_tokens",
