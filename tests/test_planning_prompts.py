@@ -105,3 +105,49 @@ def test_plan_context_keeps_current_focus_without_rigid_stage_lock():
     assert "adjacent work" in context
     assert "Plan overview (orientation, not a rigid script)" in context
     assert "success criteria" not in context.lower()
+
+
+def test_unindented_bullets_after_numbered_stage_headings_are_details():
+    response = """1. Project Initialization and Architecture
+- Create the project directory
+- Set up index.html
+- Initialize package.json
+2. Core Game Engine and Rendering System
+- Implement the main game loop
+- Add canvas rendering
+3. Player Mechanics and Controls
+- Implement player movement
+- Add keyboard controls"""
+    parsed = core._parse_plan_json(response)
+    assert len(parsed["steps"]) == 3
+    assert parsed["steps"][0]["description"].splitlines() == [
+        "Project Initialization and Architecture",
+        "- Create the project directory",
+        "- Set up index.html",
+        "- Initialize package.json",
+    ]
+    assert parsed["steps"][1]["description"].splitlines() == [
+        "Core Game Engine and Rendering System",
+        "- Implement the main game loop",
+        "- Add canvas rendering",
+    ]
+    assert parsed["steps"][2]["description"].splitlines() == [
+        "Player Mechanics and Controls",
+        "- Implement player movement",
+        "- Add keyboard controls",
+    ]
+
+
+def test_standalone_unindented_bullet_list_remains_separate_stages():
+    response = """- Initialize the project
+- Implement the game loop
+- Add player controls
+- Build the production bundle"""
+    parsed = core._parse_plan_json(response)
+    assert len(parsed["steps"]) == 4
+    assert [step["description"] for step in parsed["steps"]] == [
+        "Initialize the project",
+        "Implement the game loop",
+        "Add player controls",
+        "Build the production bundle",
+    ]
