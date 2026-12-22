@@ -1521,7 +1521,7 @@ print(json.dumps(result))
         runtime = self.get_runtime(conversation_id)
         sender = getattr(runtime, "send_input", None)
         if not callable(sender):
-            raise SandboxError("Runtime не поддерживает интерактивный ввод.")
+            raise SandboxError("The runtime does not support interactive input.")
         return sender(operation_id, value, session="main", sendline=sendline)
 
     def resize_terminal(self, conversation_id: str, rows: int = 24, cols: int = 80) -> dict[str, Any]:
