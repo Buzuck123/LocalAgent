@@ -1238,7 +1238,7 @@ def test_uncertain_interrupt_with_responsive_bash_is_reported_honestly():
         "interrupt_operation", "Interrupt acknowledgement was inconclusive.",
         {"recovery": {"outcome_uncertain": True, "verified": True}},
     )
-    assert "not possible to determine whether Ctrl+C stopped the command" in report
+    assert "could not establish whether the original command stopped" in report
     assert "not considered successful" in report
 
 
@@ -1260,7 +1260,10 @@ def test_failed_recovery_action_waits_and_probes_before_escalation(monkeypatch, 
             return {"state": "failed", "verified": False, "error": "restart was not confirmed"}
         def verify_terminal_session(self, *args):
             events.append("verify")
-            return {"verified": False, "error": "probe failed"}
+            return {
+                "verified": bash_available,
+                **({} if bash_available else {"error": "probe failed"}),
+            }
     monkeypatch.setattr(sandbox_module, "sandbox_manager", Manager())
     monkeypatch.setattr(db, "update_terminal_diagnostic", lambda *a, **k: {})
     monkeypatch.setattr(core, "settings", SimpleNamespace(terminal_recovery_settle_seconds=15))
