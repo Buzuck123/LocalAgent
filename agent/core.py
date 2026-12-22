@@ -1574,17 +1574,17 @@ def _terminal_command_impact_note(command):
         impact = "Check process, service, and permission state; system changes may have completed only partially."
     else:
         impact = "Check the command's side effects and the working directory/environment; execution may have stopped after partial changes."
-    return f"Последняя команда: {text[:700] or '(не сохранена)'}. {impact}"
+    return f"Last command: {text[:700] or '(not saved)'}. {impact}"
 
 
 def _terminal_diagnostic_pause_report(terminal_result, error):
     command = str((terminal_result or {}).get("_terminal_command") or "")
     return (
-        "Задача приостановлена: диагностическая LLM недоступна "
+        "Task paused because the diagnostic LLM is unavailable "
         f"({type(error).__name__}: {str(error)[:500]}). "
-        "Терминальная операция не отменялась и не запускалась повторно. "
-        "После возобновления сначала продолжится диагностика, будет проверена исходная операция "
-        "и работоспособность Bash-сессии; основной агент не получит управление до успешной проверки.\n"
+        "The terminal operation was not cancelled or restarted. "
+        "After resume, diagnostics will continue by checking the original operation and Bash session; "
+        "the primary agent will not regain control until the session is verified.\n"
         + _terminal_command_impact_note(command)
     )
 
@@ -2133,7 +2133,7 @@ def _resume_pending_terminal_diagnostic(task_id, conversation_id, pending):
     actions = pending.get("actions") if isinstance(pending.get("actions"), list) else None
     if not operation_id:
         raise TerminalRecoveryPending(
-            "В контрольной точке отсутствует ID исходной терминальной операции.",
+            "The checkpoint does not contain the original terminal operation ID.",
             pending=pending,
         )
 
@@ -2151,7 +2151,7 @@ def _resume_pending_terminal_diagnostic(task_id, conversation_id, pending):
             continue
         if action == "recovery_exhausted":
             raise TerminalRecoveryPending(
-                "Все диагностические способы восстановления исчерпаны; основная Bash-сессия не отвечает.",
+                "All diagnostic recovery stages are exhausted; the primary Bash session is unresponsive.",
                 pending={
                     "terminal_result": result,
                     "diagnostic_id": diagnostic_id,
@@ -2285,7 +2285,7 @@ def _resume_pending_terminal_diagnostic(task_id, conversation_id, pending):
                 **_terminal_session_recovery_pending(result, diagnostic_id, messages, actions),
             }
             raise TerminalRecoveryPending(
-                "Не удалось подтвердить работоспособность Bash-сессии даже после попытки её восстановления: "
+                "Bash session health could not be verified after the recovery attempt: "
                 + str(session_recovery.get("error") or "unknown error"),
                 pending=updated_pending,
             )
@@ -2372,7 +2372,7 @@ def _dispatch_tool_for_task(name, arguments, task_id, idempotency_key=None,
                     "terminal_resize", "load_file_for_model", "publish_file"}:
             task = db.get_task(task_id) if task_id else None
             if not task:
-                raise RuntimeError("Не удалось определить диалог для sandbox-инструмента")
+                raise RuntimeError("Could not resolve the conversation for the sandbox tool.")
             result = dispatch_tool(name, arguments, conversation_id=task["conversation_id"],
                                    idempotency_key=idempotency_key)
             if name == "terminal" and result.get("_diagnostic_due"):
@@ -2396,7 +2396,7 @@ def _dispatch_tool_for_task(name, arguments, task_id, idempotency_key=None,
                         continue
                     if action == "recovery_exhausted":
                         raise TerminalRecoveryPending(
-                            "Все диагностические способы восстановления исчерпаны; основная Bash-сессия не отвечает.",
+                            "All diagnostic recovery stages are exhausted; the primary Bash session is unresponsive.",
                             pending={
                                 "terminal_result": result,
                                 "diagnostic_id": diagnostic_id,
@@ -2450,7 +2450,7 @@ def _dispatch_tool_for_task(name, arguments, task_id, idempotency_key=None,
                                     )
                                     if not session_recovery.get("verified"):
                                         raise TerminalRecoveryPending(
-                                            "Исходная операция завершилась, но Bash-сессия не восстановлена: "
+                                            "The original operation finished, but the Bash session was not restored: "
                                             + str(session_recovery.get("error") or "unknown error"),
                                             pending=_terminal_session_recovery_pending(
                                                 result, diagnostic_id, diagnostic_messages, diagnostic_actions,
@@ -2536,7 +2536,7 @@ def _dispatch_tool_for_task(name, arguments, task_id, idempotency_key=None,
                                 )
                                 if not session_recovery.get("verified"):
                                     raise TerminalRecoveryPending(
-                                        "Исходная операция завершилась, но Bash-сессия не восстановлена: "
+                                        "The original operation finished, but the Bash session was not restored: "
                                         + str(session_recovery.get("error") or "unknown error"),
                                         pending=_terminal_session_recovery_pending(
                                             result, diagnostic_id, diagnostic_messages, diagnostic_actions,
@@ -2561,8 +2561,8 @@ def _dispatch_tool_for_task(name, arguments, task_id, idempotency_key=None,
                             result["_diagnostic_due"] = True
                             result["_runtime_error"] = f"{type(exc).__name__}: {str(exc)[:500]}"
                             notice = (
-                                "\n[Прерывание совпало с завершением операции, но итог пока недоступен. "
-                                "Диагност продолжит проверять исходную операцию; новая команда не запускается.]"
+                                "\n[The interrupt raced with operation completion, but the final result is not yet available. "
+                                "Diagnostics will continue checking the original operation; no new command will be started.]"
                             )
                             result["_terminal_text"] = str(result.get("_terminal_text") or "") + notice
                             result["_terminal_output"] = str(result.get("_terminal_output") or "") + notice
@@ -7821,7 +7821,7 @@ class Agent:
                 pending = exc.pending
                 pause_reason = "terminal_recovery_unverified"
                 report = (
-                    "Задача приостановлена: восстановление терминала не подтверждено. "
+                    "Task paused because terminal recovery could not be verified. "
                     + str(exc)[:1000] + "\n"
                     + _terminal_command_impact_note(
                         (pending.get("terminal_result") or {}).get("_terminal_command")

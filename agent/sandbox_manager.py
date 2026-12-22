@@ -1104,7 +1104,7 @@ print(json.dumps(result))
             if active:
                 return {
                     "verified": False,
-                    "error": f"Bash-сессия занята операцией {active['operation_id']} (state={active['state']}).",
+                    "error": f"The Bash session is busy with operation {active['operation_id']} (state={active['state']}).",
                 }
             runtime = self.get_runtime(conversation_id, check_proxy=False)
             marker = "__LOCALAGENT_RESUME_BASH_READY__"
@@ -1139,7 +1139,7 @@ print(json.dumps(result))
         with self._lock_for(conversation_id):
             record = db.get_sandbox(conversation_id)
             if not record or not record.get("container_id"):
-                raise SandboxError("Не найден существующий контейнер для перезапуска.")
+                raise SandboxError("The existing sandbox container was not found for restart.")
             container_id = str(record["container_id"])
             self._podman("restart", container_id)
             stale = self._runtimes.pop(conversation_id, None)
@@ -1153,13 +1153,13 @@ print(json.dumps(result))
                     break
                 time.sleep(1)
             if not runtime.is_alive():
-                raise SandboxError("Контейнер перезапущен, но SWE-ReX не подтвердил доступность.")
+                raise SandboxError("The container restarted, but SWE-ReX did not become available.")
             runtime.ensure_session("main")
             time.sleep(max(0.0, float(getattr(settings, "terminal_recovery_settle_seconds", 15))))
             probe = runtime.run("unset SWEREX_AUTH_TOKEN; printf '__LOCALAGENT_CONTAINER_RESTART_READY__'",
                                 session="main", timeout=10)
             if probe.get("exit_code") != 0 or probe.get("timed_out") or "__LOCALAGENT_CONTAINER_RESTART_READY__" not in str(probe.get("stdout") or ""):
-                raise SandboxError("Контейнер запущен, но проверка новой Bash-сессии не прошла.")
+                raise SandboxError("The container started, but the new Bash session health probe failed.")
             with self._guard:
                 self._active_operations.pop(conversation_id, None)
                 self._new_sessions.discard(conversation_id)
@@ -1175,7 +1175,7 @@ print(json.dumps(result))
         with self._lock_for(conversation_id):
             record = db.get_sandbox(conversation_id)
             if not record:
-                raise SandboxError("Не найдена запись sandbox; токен для восстановления отсутствует.")
+                raise SandboxError("The sandbox record was not found; the recovery token is unavailable.")
             old_id = str(record.get("container_id") or "")
             if old_id:
                 self._podman("rm", "-f", old_id, check=False)
@@ -1193,7 +1193,7 @@ print(json.dumps(result))
             while time.monotonic() < deadline and not runtime.is_alive():
                 time.sleep(1)
             if not runtime.is_alive():
-                raise SandboxError("Новый контейнер создан, но SWE-ReX не отвечает.")
+                raise SandboxError("The new container was created, but SWE-ReX is not responding.")
             runtime.ensure_session("main")
             time.sleep(max(0.0, float(getattr(settings, "terminal_recovery_settle_seconds", 15))))
             probe = runtime.run(
@@ -1202,7 +1202,7 @@ print(json.dumps(result))
             )
             if (probe.get("exit_code") != 0 or probe.get("timed_out")
                     or "__LOCALAGENT_CONTAINER_RECREATED_READY__" not in str(probe.get("stdout") or "")):
-                raise SandboxError("Новый контейнер запущен, но проверка Bash-сессии не прошла.")
+                raise SandboxError("The new container started, but the Bash session health probe failed.")
             with self._guard:
                 self._active_operations.pop(conversation_id, None)
                 self._new_sessions.discard(conversation_id)
@@ -1211,7 +1211,7 @@ print(json.dumps(result))
                 "state": "recreated", "container_recreated": True,
                 "previous_container_id": old_id or None, "container_id": container_id,
                 "workspace_preserved": True, "verified": True, "reason": reason.strip(),
-                "message": "Контейнер пересоздан; общая рабочая папка сохранена, внутреннее состояние старого контейнера утрачено.",
+                "message": "The container was recreated; the shared workspace was preserved, but the old container's internal state was lost.",
             }
 
     def _recover_proxy_after_network_error(self, runtime: SandboxRuntime, result: dict[str, Any]) -> dict[str, Any] | None:
@@ -1255,13 +1255,13 @@ print(json.dumps(result))
         if container_recreated:
             result = {
                 "state": "failed", "output": "",
-                "failure_reason": "Контейнер отсутствовал и был автоматически пересоздан; результат прежней операции недоступен.",
+                "failure_reason": "The container was missing and was automatically recreated; the previous operation result is unavailable.",
                 "exit_code": 1, "container_recreated": True,
             }
         else:
             getter = getattr(runtime, "get_operation", None)
             if not callable(getter):
-                raise SandboxError("Подключённый SandboxRuntime не поддерживает polling фоновых операций.")
+                raise SandboxError("The connected SandboxRuntime does not support background operation polling.")
             try:
                 result = getter(operation_id, session="main", cursor=cursor,
                                 max_output_chars=max_output_chars, wait_timeout=wait_timeout)
@@ -1278,19 +1278,19 @@ print(json.dumps(result))
                     creator = getattr(runtime, "ensure_session", None)
                     created = bool(creator("main")) if callable(creator) else False
                     if not created:
-                        raise SandboxError("Основная Bash-сессия отсутствует и не была пересоздана.") from exc
+                        raise SandboxError("The primary Bash session is missing and could not be recreated.") from exc
                     probe = runtime.run(
                         "unset SWEREX_AUTH_TOKEN; printf '__LOCALAGENT_MISSING_SESSION_RECOVERED__'",
                         session="main", timeout=10,
                     )
                     if (probe.get("exit_code") != 0 or probe.get("timed_out")
                             or "__LOCALAGENT_MISSING_SESSION_RECOVERED__" not in str(probe.get("stdout") or "")):
-                        raise SandboxError("Bash-сессия пересоздана, но проверочная команда не прошла.") from exc
+                        raise SandboxError("The Bash session was recreated, but its health probe failed.") from exc
                     with self._guard:
                         self._new_sessions.add(conversation_id)
                     result = {
                         "state": "failed", "output": "",
-                        "failure_reason": "Основная Bash-сессия отсутствовала и была автоматически пересоздана; результат прежней операции недоступен.",
+                        "failure_reason": "The primary Bash session was missing and was automatically recreated; the previous operation result is unavailable.",
                         "exit_code": 1, "shell_recreated": True,
                     }
                 elif missing_operation:
@@ -1299,7 +1299,7 @@ print(json.dumps(result))
                     if shell_was_recreated:
                         result = {
                             "state": "failed", "output": "",
-                            "failure_reason": "После автоматического запуска контейнера или пересоздания Bash-сессии исходная операция больше недоступна; её результат не был восстановлен.",
+                            "failure_reason": "The original operation is no longer available after automatic container startup or Bash session recreation; its result was not recovered.",
                             "exit_code": 1, "shell_recreated": True,
                         }
                     else:
@@ -1418,16 +1418,16 @@ print(json.dumps(result))
         if not target:
             target = self._find_persisted_active_operation(conversation_id)
         if not target:
-            return {"state": "idle", "interrupted": False, "message": "Нет активной терминальной операции."}
+            return {"state": "idle", "interrupted": False, "message": "There is no active terminal operation."}
         runtime = self._runtimes.get(conversation_id)
         if runtime is None:
             record = db.get_sandbox(conversation_id)
             if not record:
-                return {"state": "unknown", "interrupted": False, "message": "Sandbox не найден; удалённая операция не подтверждена как остановленная."}
+                return {"state": "unknown", "interrupted": False, "message": "The sandbox was not found; the remote operation is not confirmed as stopped."}
             runtime = self._runtime_factory(port=record["host_port"], token=record["auth_token"])
         interrupter = getattr(runtime, "interrupt_operation", None)
         if not callable(interrupter):
-            return {"state": "unsupported", "interrupted": False, "message": "Runtime не поддерживает удалённый interrupt."}
+            return {"state": "unsupported", "interrupted": False, "message": "The runtime does not support remote interruption."}
         result = interrupter(target, session="main")
         if result.get("state") in {"interrupted", "completed", "timed_out"}:
             with self._guard:
@@ -1474,14 +1474,14 @@ print(json.dumps(result))
             closer = getattr(runtime, "close_session", None)
             creator = getattr(runtime, "ensure_session", None)
             if not callable(closer) or not callable(creator):
-                raise SandboxError("Runtime не поддерживает безопасное пересоздание Bash-сессии.")
+                raise SandboxError("The runtime does not support safe Bash session recreation.")
 
             closer("main")
             created = creator("main")
             if created is not True:
                 raise SandboxError(
-                    "SWE-ReX не подтвердил создание новой Bash-сессии после закрытия старой; "
-                    "активное состояние сохранено."
+                    "SWE-ReX did not confirm creation of a new Bash session after the old one was closed; "
+                    "the active state was preserved."
                 )
 
             time.sleep(max(0.0, float(getattr(settings, "terminal_recovery_settle_seconds", 15))))
@@ -1492,8 +1492,8 @@ print(json.dumps(result))
             if (probe.get("exit_code") != 0 or probe.get("timed_out")
                     or "__LOCALAGENT_RESET_READY__" not in str(probe.get("stdout") or "")):
                 raise SandboxError(
-                    "Новая Bash-сессия создана, но проверочная команда не прошла; "
-                    "состояние операции не сброшено."
+                    "A new Bash session was created, but its health probe failed; "
+                    "the operation state was not cleared."
                 )
 
             with self._guard:
@@ -1512,8 +1512,8 @@ print(json.dumps(result))
                 "workspace_preserved": True,
                 "verified": True,
                 "message": (
-                    "Bash-сессия пересоздана в прежнем контейнере. Файлы и workspace сохранены; "
-                    "переменные, функции и процессы старой shell-сессии не сохраняются."
+                    "The Bash session was recreated in the existing container. Files and workspace were preserved; "
+                    "variables, functions, and processes from the old shell session were not preserved."
                 ),
             }
 
