@@ -52,6 +52,29 @@ def test_context_builder_uses_isolated_llm_call_and_returns_markdown():
     assert "Web app" not in serialized
 
 
+def test_context_builder_retries_empty_output_with_explicit_token_budget():
+    calls = []
+
+    def llm(messages, tools=None):
+        calls.append(messages)
+        if len(calls) == 1:
+            return {"message": {"content": ""}}
+        retry_instruction = messages[-1]["content"]
+        assert "too large to fit the available output budget" in retry_instruction
+        assert "maximum of 128 tokens" in retry_instruction
+        return {"message": {"content": "# Stage Context\n\nUse the existing API."}}
+
+    package = build_context_package(
+        llm,
+        "# Project\nAPI lives in src/api.py",
+        {"description": "Add settings", "expected_result": "Settings saved"},
+        token_budget=128,
+    )
+
+    assert package.startswith("# Stage Context")
+    assert len(calls) == 2
+
+
 def test_executor_knowledge_excludes_full_project_brief(tmp_path):
     project_knowledge.initialize(tmp_path, {
         "project_brief.md": "# Brief\\n\\nPRIVATE-ORIGINAL-GOAL and full roadmap",
