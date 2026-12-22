@@ -1825,7 +1825,9 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
                             diagnostic_id, messages, actions, last_result,
                         )
                     if additional_state in {"completed", "interrupted", "timed_out", "failed", "waiting_input"}:
-                        if additional_state == "waiting_input" or not needs_next_stage:
+                        if additional_state == "waiting_input" or (
+                            not needs_next_stage and not terminal_result.get("_force_session_recovery")
+                        ):
                             tool_result = {"ok": True, "diagnostics": additional_report,
                                            "operation_resolved": True}
                             messages.append({

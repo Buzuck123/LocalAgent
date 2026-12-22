@@ -1217,3 +1217,12 @@ def test_terminal_failed_state_overrides_available_text():
     assert core._tool_result_is_successful({
         "_terminal_text": "Recovery report text", "state": "failed",
     }) is False
+
+
+def test_forced_session_recovery_does_not_stop_when_original_operation_is_completed():
+    pending = core._terminal_session_recovery_pending({"state": "completed"})
+    terminal_result = pending["terminal_result"]
+    actions = pending["actions"]
+    assert terminal_result["_force_session_recovery"] is True
+    assert actions[-1]["result"]["natural_completion"] is True
+    assert core._terminal_diagnostic_tools(actions)[-1]["function"]["name"] == "reset_bash_session"
