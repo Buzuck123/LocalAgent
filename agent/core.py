@@ -3071,6 +3071,9 @@ def _ask_model_tool(arguments, *, conversation_id, context_messages, main_model,
 
 PLAN_CONTEXT_MARKER = "[LOCAL_AGENT_PLAN_CONTEXT]"
 
+# Planner uses structured decisions and does not need extended reasoning tokens.
+PLANNER_REASONING = False
+
 PLAN_SYSTEM_PROMPT = """You are LocalAgent's Planner. All generated plan content must be in English, regardless of the language of the original user request. Translate the user's intent into English internally, while preserving exact names, paths, commands, quoted literals, and other source identifiers. Create a concise execution plan for LocalAgent.
 Do not create a final-answer, final-report, or user-facing summary stage. The final response is produced after the plan is resolved, outside the plan.
 Return a SIMPLE numbered or bulleted plain-text list. Do NOT return JSON, code fences, ids, dependencies, acceptance checks, or other metadata.
@@ -3235,7 +3238,7 @@ def _update_project_knowledge_after_stage(
             "executor_report": str(executor_report or ""),
             "current_project_knowledge": current,
         }, ensure_ascii=False, default=str)},
-    ], None, reasoning=reasoning, model=planner_model)
+    ], None, reasoning=PLANNER_REASONING, model=planner_model)
     handoff = str((handoff_response.get("message") or {}).get("content") or "").strip()
     if not handoff:
         raise ValueError("Planner produced an empty stage handoff")
@@ -3251,7 +3254,7 @@ def _update_project_knowledge_after_stage(
             "current_documents": {name: current.get(name, "") for name in ("architecture.md", "contracts.md", "decisions.md")},
             "accepted_handoff": handoff,
         }, ensure_ascii=False, default=str)},
-    ], None, reasoning=reasoning, model=planner_model)
+    ], None, reasoning=PLANNER_REASONING, model=planner_model)
     update_text = str((writer_response.get("message") or {}).get("content") or "")
     updates = {}
     for match in re.finditer(r"<knowledge file=\"([a-z_]+\.md)\">(.*?)</knowledge>", update_text, re.DOTALL):
@@ -4098,7 +4101,7 @@ def _review_step(
                 response = _client_chat(
                     planner_messages,
                     planner_tools,
-                    reasoning=reasoning,
+                    reasoning=PLANNER_REASONING,
                     model=planner_model,
                 )
                 assistant_message = response.get("message", {}) or {}
@@ -4161,7 +4164,7 @@ def _review_step(
                 followup_response = _client_chat(
                     planner_messages + [{"role": "user", "content": branch_guidance}],
                     None,
-                    reasoning=reasoning,
+                    reasoning=PLANNER_REASONING,
                     model=planner_model,
                 )
                 followup_data = _parse_json_object(
@@ -4219,7 +4222,7 @@ def _create_plan_with_retries(user_message, max_attempts=3, reasoning=True, atta
         response = _client_chat(
             planner_messages,
             None,
-            reasoning=reasoning,
+            reasoning=PLANNER_REASONING,
             model=model,
         )
         content = response.get("message", {}).get("content", "")
@@ -6355,7 +6358,7 @@ class Agent:
                                         )},
                                     ],
                                     None,
-                                    reasoning=reasoning,
+                                    reasoning=PLANNER_REASONING,
                                     model=state.get("planner_model") or "bonsai2.5-27b",
                                 )
                                 active_step["task_prompt"] = _parse_step_task_json(
@@ -6422,7 +6425,7 @@ class Agent:
                             executor_context_limit, _executor_predict = _model_context_budget(executor_model, checkpoint)
                             active_stage_for_context["context_package"] = build_context_package(
                                 lambda prompt_messages, prompt_tools=None: _client_chat(
-                                    prompt_messages, prompt_tools, reasoning=reasoning,
+                                    prompt_messages, prompt_tools, reasoning=PLANNER_REASONING,
                                     model=state.get("planner_model") or "bonsai2.5-27b",
                                 ),
                                 knowledge_text, active_stage_for_context,
