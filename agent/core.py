@@ -1807,7 +1807,7 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
                         and last_result.get("natural_completion") is not True
                     )
                     next_stage = next(
-                        (stage for stage in ("interrupt_operation", "reset_bash_session", "restart_container")
+                        (stage for stage in ("interrupt_operation", "reset_bash_session", "restart_container", "recreate_container")
                          if stage not in attempted_stages),
                         None,
                     )
@@ -1891,10 +1891,11 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
                         "recreate_sandbox_container": "recreate_container",
                     }
                     action = action_map[tool_name]
+                    settle_seconds = max(0.0, float(getattr(settings, "terminal_recovery_settle_seconds", 15)))
+                    attempted_action = action
                     try:
                         if action == "interrupt_operation":
                             recovery = sandbox_manager.interrupt_operation(conversation_id, operation_id)
-                            settle_seconds = max(0.0, float(getattr(settings, "terminal_recovery_settle_seconds", 15)))
                             if settle_seconds:
                                 time.sleep(settle_seconds)
                             state = str(recovery.get("state") or "")
@@ -1947,8 +1948,6 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
                                 recovery["verified"] = verification.get("verified") is True
                                 if not recovery["verified"]:
                                     recovery["error"] = verification.get("error") or "main Bash session did not answer the health probe"
-                            if recovery.get("verified") is not True:
-                                action = "recovery_failed"
                             if any(isinstance(item, dict) and item.get("action") == "interrupt_operation"
                                    and isinstance(item.get("result"), dict) and item["result"].get("outcome_uncertain")
                                    for item in actions):
@@ -1982,7 +1981,6 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
                                    for item in actions):
                                 recovery["interrupt_outcome_uncertain"] = True
                     except Exception as exc:
-                        attempted_action = action
                         recovery = {
                             "state": "recovery_failed", "action_attempted": attempted_action,
                             "error": f"{type(exc).__name__}: {str(exc)[:1000]}", "verified": False,
@@ -1998,6 +1996,9 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
                             }
                         recovery["main_session"] = verification
                         recovery["verified"] = verification.get("verified") is True
+                        recovery["action_status"] = "failed"
+                        recovery["session_status"] = "available" if recovery["verified"] else "unavailable"
+                        recovery["operation_status"] = "unknown"
                         if recovery["verified"]:
                             recovery["state"] = "recovery_uncertain"
                             recovery["outcome_uncertain"] = True
@@ -2008,6 +2009,28 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
                                 + str(verification.get("error") or "unknown error")
                             )[:1500]
                             action = "recovery_failed"
+                    if isinstance(recovery, dict) and action != "interrupt_operation" and action != "recovery_failed":
+                        if recovery.get("verified") is not True:
+                            if settle_seconds:
+                                time.sleep(settle_seconds)
+                            try:
+                                verification = sandbox_manager.verify_terminal_session(conversation_id)
+                            except Exception as verify_exc:
+                                verification = {
+                                    "verified": False,
+                                    "error": f"{type(verify_exc).__name__}: {str(verify_exc)[:500]}",
+                                }
+                            recovery["main_session"] = verification
+                            recovery["verified"] = verification.get("verified") is True
+                            recovery["action_status"] = "failed"
+                            recovery["session_status"] = "available" if recovery["verified"] else "unavailable"
+                            recovery["operation_status"] = "unknown"
+                            recovery["error"] = str(recovery.get("error") or "Recovery action did not confirm success")[:1000]
+                            action = attempted_action if recovery["verified"] else "recovery_failed"
+                        else:
+                            recovery.setdefault("action_status", "succeeded")
+                            recovery.setdefault("session_status", "available")
+                            recovery.setdefault("operation_status", "unknown")
                     tool_result = {"action": action, "recovery": recovery}
                     actions.append({"action": action_map[tool_name], "reason": reason, "result": recovery})
                 else:
