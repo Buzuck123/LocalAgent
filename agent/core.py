@@ -3493,29 +3493,34 @@ def _parse_plan_json(content):
         except json.JSONDecodeError: data = None
         if isinstance(data, dict) and isinstance(data.get("steps"), list): return data
         if content.lstrip().startswith("{"): raise ValueError("Некорректный JSON плана")
-    marker = re.compile(r"^(\s*)(?:(?:[-*•])|(?:\d+[.)、]))\s+(.+?)\s*$")
+    marker = re.compile(r"^(\\s*)(?P<marker>[-*•]|\\d+[.)、])\\s+(?P<text>.+?)\\s*$")
     parsed, current = [], None
     for raw_line in content.splitlines():
         if not raw_line.strip(): continue
         match = marker.match(raw_line)
         if match:
             indent = len(match.group(1).expandtabs(4))
-            text = match.group(2).strip()
-            if current is None or indent == 0:
-                if current is not None: parsed.append(current)
-                current = {"title": text, "details": []}
-            else:
+            marker_token = match.group("marker")
+            is_numbered = marker_token[0].isdigit()
+            text = match.group("text").strip()
+            if current is None:
+                current = {"title": text, "details": [], "numbered": is_numbered}
+            elif indent > 0 or (current.get("numbered") and not is_numbered):
+                # Bullets immediately following a numbered stage heading are
+                # its details even when the model omits indentation entirely.
                 current["details"].append(text)
+            else:
+                parsed.append(current)
+                current = {"title": text, "details": [], "numbered": is_numbered}
             continue
         stripped = raw_line.strip()
         if current is None:
             if stripped.endswith(":"): continue
-            current = {"title": stripped, "details": []}
+            current = {"title": stripped, "details": [], "numbered": False}
         elif raw_line[:1].isspace(): current["details"].append(stripped)
         else:
             parsed.append(current)
-            current = {"title": stripped, "details": []}
-    if current is not None: parsed.append(current)
+            current = {"title": stripped, "details": [], "numbered": False}
     cleaned = []
     for item in parsed:
         title = re.sub(r"\s+", " ", item["title"]).strip(" .;\t")
