@@ -3257,7 +3257,7 @@ def _update_project_knowledge_after_stage(
         return None
     root = _task_knowledge_host_root(task_id)
     current = project_knowledge.read_current(root)
-    handoff_response = _client_chat([
+    handoff_response = _planner_chat_with_reasoning_fallback([
         {"role": "system", "content": (
             "You are the Project Planner. Write the accepted-stage handoff in English. Translate any non-English narrative from the Executor report into English, preserving exact identifiers, paths, commands, and evidence literals. Turn the report into a concise, factual accepted-stage handoff. "
             "The handoff is visible to the Executor. Include only facts about this accepted stage: completed work, files created/changed, architecture changes, contracts, actual verification, and known limitations. Never include the original user request, overall project goal, future plan stages, or unaccepted work. Do not invent facts or claim checks were run. If the report is vague, keep the handoff cautious. Return Markdown only."
@@ -3272,7 +3272,7 @@ def _update_project_knowledge_after_stage(
     if not handoff:
         raise ValueError("Planner produced an empty stage handoff")
     project_knowledge.save_handoff(root, task_id, str(stage.get("id") or "stage"), handoff)
-    writer_response = _client_chat([
+    writer_response = _planner_chat_with_reasoning_fallback([
         {"role": "system", "content": (
             "You maintain current Project Knowledge in Markdown. All generated Project Knowledge must be in English. Translate non-English narrative in the accepted handoff into English, while preserving exact identifiers, paths, commands, code, and evidence literals. Update only documents materially affected by this accepted stage. "
             "Translate non-English narrative in existing documents into English while preserving exact identifiers, paths, commands, code, and evidence literals. Keep unrelated documents semantically unchanged; preserve all still-valid knowledge; remove or correct stale statements; keep decisions history "
