@@ -10,6 +10,7 @@ import zipfile
 import hashlib
 import shutil
 import subprocess
+import pymupdf as fitz
 from pathlib import Path
 from typing import Any
 from .config import settings
@@ -178,7 +179,6 @@ def _extract_document_visuals(name: str, raw: bytes, *, max_images: int = 12) ->
 
     if ext == ".pdf":
         try:
-            import fitz
             document = fitz.open(stream=raw, filetype="pdf")
             try:
                 for index, page in enumerate(document):

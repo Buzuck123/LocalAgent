@@ -173,7 +173,7 @@ def test_terminal_reports_when_bash_session_had_to_be_recreated(monkeypatch):
     manager.get_runtime = lambda cid: SimpleNamespace(ensure_session=lambda session="main": True)
     result = manager.terminal_command("conversation-session", "exit")
     assert result["shell_state"] == "recreated"
-    assert "Bash-сессия" in result["_terminal_text"]
+    assert "Bash session" in result["_terminal_text"]
 
 
 
