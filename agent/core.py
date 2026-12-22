@@ -2064,10 +2064,14 @@ def _terminal_recovery_report(action, reason, result):
     if action == "interrupt_operation":
         recovery = result.get("recovery")
         main_session = recovery.get("main_session") if isinstance(recovery, dict) else None
-        if isinstance(main_session, dict) and main_session.get("shell_recreated"):
-            consequence = "The command was interrupted by diagnostics; verification found the main session missing, so it was recreated and verified. Partial file or environment changes may have occurred."
+        if isinstance(recovery, dict) and recovery.get("natural_completion"):
+            consequence = "The original command completed naturally during the interrupt attempt; the main Bash session was verified. Its result should be evaluated from the captured terminal output."
+        elif isinstance(recovery, dict) and recovery.get("state") == "interrupted":
+            consequence = "Ctrl+C was confirmed and the main Bash session was verified. The command may have made partial file or environment changes before stopping."
+        elif isinstance(main_session, dict) and main_session.get("shell_recreated"):
+            consequence = "The interrupt outcome is uncertain; verification found the main session missing, so it was recreated and verified. Partial file or environment changes may have occurred."
         else:
-            consequence = "The command was interrupted by diagnostics; successful completion was not confirmed, and partial file or environment changes may have occurred."
+            consequence = "The interrupt outcome is uncertain; successful completion was not confirmed, and partial file or environment changes may have occurred."
     elif action == "reset_bash_session":
         consequence = "The Bash session was recreated in the existing container; the command is not considered completed, and partial file or environment changes may have occurred."
     elif action == "recreate_container":
