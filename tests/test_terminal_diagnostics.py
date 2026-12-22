@@ -442,6 +442,7 @@ def test_container_restart_failure_exposes_recreate_as_a_separate_stage(monkeypa
     manager = Manager()
     monkeypatch.setattr(sandbox_module, "sandbox_manager", manager)
     monkeypatch.setattr(db, "update_terminal_diagnostic", lambda *args, **kwargs: {})
+    monkeypatch.setattr(core.time, "sleep", lambda seconds: None)
     calls = []
 
     def fake_chat(messages, tools=None, reasoning=True, model=None):
