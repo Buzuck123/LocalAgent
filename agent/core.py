@@ -1980,6 +1980,10 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
                                     recovery["error"] = verification.get("error") or "main Bash session did not answer the health probe"
                             if recovery.get("verified") is not True:
                                 action = "recovery_failed"
+                            if any(isinstance(item, dict) and item.get("action") == "interrupt_operation"
+                                   and isinstance(item.get("result"), dict) and item["result"].get("outcome_uncertain")
+                                   for item in actions):
+                                recovery["interrupt_outcome_uncertain"] = True
                     except Exception as exc:
                         recovery = {
                             "state": "recovery_failed", "action_attempted": action,
@@ -3650,16 +3654,16 @@ def _tool_result_is_successful(result):
     """Whether the tool call returned a usable result, not whether its command achieved its goal."""
     if isinstance(result, dict) and result.get("_terminal_diagnostic_intervened") is True:
         return False
-    if isinstance(result, dict) and "_terminal_text" in result:
+    if not isinstance(result, dict):
+        return result is not None
+    if result.get("state") in {"failed", "interrupted", "timed_out"}:
+        return False
+    if result.get("ok") is False or result.get("success") is False:
+        return False
+    if "_terminal_text" in result:
         # A shell command's nonzero exit status is terminal output, not a failure
         # of the LocalAgent tool call. The model judges the transcript itself.
         return True
-    if not isinstance(result, dict):
-        return result is not None
-    if result.get("ok") is False or result.get("success") is False:
-        return False
-    if result.get("state") in {"failed", "interrupted", "timed_out"}:
-        return False
     if result.get("error"):
         return False
     if result.get("exit_code") not in (None, 0):

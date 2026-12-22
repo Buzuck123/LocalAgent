@@ -1211,3 +1211,9 @@ def test_terminal_session_health_failure_is_not_recovered_outside_staged_diagnos
     assert pending["terminal_result"]["_force_session_recovery"] is True
     assert pending["actions"][0]["action"] == "interrupt_operation"
     assert pending["actions"][0]["result"]["natural_completion"] is True
+
+
+def test_terminal_failed_state_overrides_available_text():
+    assert core._tool_result_is_successful({
+        "_terminal_text": "Recovery report text", "state": "failed",
+    }) is False
