@@ -3493,7 +3493,7 @@ def _parse_plan_json(content):
         except json.JSONDecodeError: data = None
         if isinstance(data, dict) and isinstance(data.get("steps"), list): return data
         if content.lstrip().startswith("{"): raise ValueError("Некорректный JSON плана")
-    marker = re.compile(r"^(\\s*)(?P<marker>[-*•]|\\d+[.)、])\\s+(?P<text>.+?)\\s*$")
+    marker = re.compile(r"^(\s*)(?P<marker>[-*•]|\d+[.)、])\s+(?P<text>.+?)\s*$")
     parsed, current = [], None
     for raw_line in content.splitlines():
         if not raw_line.strip(): continue
