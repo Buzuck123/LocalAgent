@@ -578,6 +578,7 @@ def test_llama_cpp_exact_input_token_counter_uses_chat_completion_endpoint(monke
         "model": "qwen35-9b",
         "messages": messages,
         "tools": tools,
+        "tool_choice": "auto",
     }
 
 
