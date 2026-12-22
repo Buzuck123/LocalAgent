@@ -2771,6 +2771,38 @@ def _client_chat(messages, tools=None, reasoning=True, model=None, target_client
     return response
 
 
+def _planner_chat_with_reasoning_fallback(messages, tools=None, *, reasoning=True, model=None):
+    """Retry a Planner turn without reasoning only when generation was cut off before any answer."""
+    response = _client_chat(messages, tools, reasoning=reasoning, model=model)
+    message = response.get("message", {}) if isinstance(response, dict) else {}
+    stats = getattr(_task_client(), "last_generation_stats", {}) or {}
+    finish_reason = response.get("finish_reason") if isinstance(response, dict) else None
+    if finish_reason is None:
+        finish_reason = stats.get("finish_reason")
+
+    content = message.get("content") if isinstance(message, dict) else ""
+    tool_calls = message.get("tool_calls") if isinstance(message, dict) else None
+    if reasoning and finish_reason == "length" and not str(content or "").strip() and not tool_calls:
+        parent_request_id = stats.get("request_id")
+        fallback_info = {
+            "parent_request_id": parent_request_id,
+            "model": (response.get("model") if isinstance(response, dict) else None) or model,
+            "finish_reason": finish_reason,
+            "reasoning_fallback": "none_after_empty_length",
+        }
+        try:
+            db.record_debug_trace(
+                _CURRENT_MODEL_TASK_ID.get(), "planner_reasoning_fallback", fallback_info,
+            )
+        except Exception:
+            logger.debug("Could not record Planner reasoning fallback trace", exc_info=True)
+        return _client_chat(
+            messages, tools, reasoning=False, model=model,
+            parent_request_id=parent_request_id,
+        )
+    return response
+
+
 def _executor_chat_with_reasoning_fallback(messages, tools=None, *, reasoning=True, model=None):
     """Safely retry empty Executor turns without replaying any tool action."""
     response = _client_chat(messages, tools, reasoning=reasoning, model=model)
@@ -3225,7 +3257,7 @@ def _update_project_knowledge_after_stage(
         return None
     root = _task_knowledge_host_root(task_id)
     current = project_knowledge.read_current(root)
-    handoff_response = _client_chat([
+    handoff_response = _planner_chat_with_reasoning_fallback([
         {"role": "system", "content": (
             "You are the Project Planner. Write the accepted-stage handoff in English. Translate any non-English narrative from the Executor report into English, preserving exact identifiers, paths, commands, and evidence literals. Turn the report into a concise, factual accepted-stage handoff. "
             "The handoff is visible to the Executor. Include only facts about this accepted stage: completed work, files created/changed, architecture changes, contracts, actual verification, and known limitations. Never include the original user request, overall project goal, future plan stages, or unaccepted work. Do not invent facts or claim checks were run. If the report is vague, keep the handoff cautious. Return Markdown only."
@@ -3240,7 +3272,7 @@ def _update_project_knowledge_after_stage(
     if not handoff:
         raise ValueError("Planner produced an empty stage handoff")
     project_knowledge.save_handoff(root, task_id, str(stage.get("id") or "stage"), handoff)
-    writer_response = _client_chat([
+    writer_response = _planner_chat_with_reasoning_fallback([
         {"role": "system", "content": (
             "You maintain current Project Knowledge in Markdown. All generated Project Knowledge must be in English. Translate non-English narrative in the accepted handoff into English, while preserving exact identifiers, paths, commands, code, and evidence literals. Update only documents materially affected by this accepted stage. "
             "Translate non-English narrative in existing documents into English while preserving exact identifiers, paths, commands, code, and evidence literals. Keep unrelated documents semantically unchanged; preserve all still-valid knowledge; remove or correct stale statements; keep decisions history "
@@ -4095,7 +4127,7 @@ def _review_step(
             # has enough evidence, while the task controller's normal lifecycle
             # and tool-operation safeguards still apply.
             while True:
-                response = _client_chat(
+                response = _planner_chat_with_reasoning_fallback(
                     planner_messages,
                     planner_tools,
                     reasoning=reasoning,
@@ -4158,7 +4190,7 @@ def _review_step(
                     "plan_update": "Return a JSON object with exactly one field, plan_update, containing steps: a list of remaining stage descriptions. Replace only unfinished work; preserve accepted stages and the original goal.",
                     "question": "Return a JSON object with exactly one field, question: a specific concise question for the user.",
                 }[followup_key]
-                followup_response = _client_chat(
+                followup_response = _planner_chat_with_reasoning_fallback(
                     planner_messages + [{"role": "user", "content": branch_guidance}],
                     None,
                     reasoning=reasoning,
@@ -4216,7 +4248,7 @@ def _create_plan_with_retries(user_message, max_attempts=3, reasoning=True, atta
     ]
     last_error = None
     for attempt in range(1, max_attempts + 1):
-        response = _client_chat(
+        response = _planner_chat_with_reasoning_fallback(
             planner_messages,
             None,
             reasoning=reasoning,
@@ -6347,7 +6379,7 @@ class Agent:
                         set_activity(f"Готовлю инструкции для этапа: {active_step['description']}")
                         for prompt_attempt in range(1, 4):
                             try:
-                                prompt_response = _client_chat(
+                                prompt_response = _planner_chat_with_reasoning_fallback(
                                     [
                                         {"role": "system", "content": STEP_TASK_PROMPT_SYSTEM},
                                         {"role": "user", "content": json.dumps(
@@ -6421,7 +6453,7 @@ class Agent:
                             executor_model = str(state.get("executor_model") or "qwen3.5:9b")
                             executor_context_limit, _executor_predict = _model_context_budget(executor_model, checkpoint)
                             active_stage_for_context["context_package"] = build_context_package(
-                                lambda prompt_messages, prompt_tools=None: _client_chat(
+                                lambda prompt_messages, prompt_tools=None: _planner_chat_with_reasoning_fallback(
                                     prompt_messages, prompt_tools, reasoning=reasoning,
                                     model=state.get("planner_model") or "bonsai2.5-27b",
                                 ),
