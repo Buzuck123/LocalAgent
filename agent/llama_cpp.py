@@ -370,6 +370,31 @@ class LlamaCppClient:
             safe.append(item)
         return safe
 
+    def _count_prompt_tokens(self, model: str, messages: list[dict], tools=None) -> int | None:
+        """Ask llama.cpp to count the fully templated chat request with its own tokenizer."""
+        if getattr(self, "_input_token_count_supported", None) is False:
+            return None
+        payload = {"model": model, "messages": messages}
+        if tools:
+            payload["tools"] = tools
+        try:
+            result = self._json_request(
+                "/chat/completions/input_tokens",
+                method="POST",
+                payload=payload,
+                timeout=min(float(settings.llama_cpp_timeout), 20.0),
+            )
+            count = int(result.get("input_tokens"))
+            if count < 0:
+                return None
+        except Exception:
+            # Older llama.cpp builds may not expose the input-token endpoint.
+            # Fall back to the local estimate rather than blocking generation.
+            self._input_token_count_supported = False
+            return None
+        self._input_token_count_supported = True
+        return count
+
     def chat(self, messages: list[dict], tools: list[dict] | None = None,
              reasoning: bool = True, model: str | None = None,
              parent_request_id: str | None = None) -> dict:
@@ -407,16 +432,19 @@ class LlamaCppClient:
             else:
                 context_limit = settings.llama_cpp_context
             from .core import estimate_tokens
-            try:
-                budget_messages = list(model_messages)
-                if tools:
-                    budget_messages.append({
-                        "role": "system",
-                        "content": json.dumps(tools, ensure_ascii=False, default=str),
-                    })
-                estimated_prompt_tokens = int(estimate_tokens(budget_messages, model=selected))
-            except Exception:
-                estimated_prompt_tokens = 0
+            estimated_prompt_tokens = self._count_prompt_tokens(selected, model_messages, tools=tools)
+            prompt_estimate_source = "llama_cpp_exact" if estimated_prompt_tokens is not None else "local_heuristic"
+            if estimated_prompt_tokens is None:
+                try:
+                    budget_messages = list(model_messages)
+                    if tools:
+                        budget_messages.append({
+                            "role": "system",
+                            "content": json.dumps(tools, ensure_ascii=False, default=str),
+                        })
+                    estimated_prompt_tokens = int(estimate_tokens(budget_messages, model=selected))
+                except Exception:
+                    estimated_prompt_tokens = 0
             # The configured generation budget is half of the allocated context,
             # further bounded by the estimated free context remaining after prompt.
             max_output_tokens = max(
@@ -456,6 +484,8 @@ class LlamaCppClient:
                 "messages": self._trace_safe_messages(model_messages),
                 "tools": tools or [],
                 "context_estimate": context_limit,
+                "estimated_prompt_tokens": estimated_prompt_tokens,
+                "prompt_estimate_source": prompt_estimate_source,
                 "provider": "llama_cpp",
             })
             started = time.monotonic()
@@ -471,6 +501,8 @@ class LlamaCppClient:
                 "active": True, "tokens_per_second": 0.0, "estimated": True,
                 "eval_count": 0, "prompt_eval_count": 0,
                 "current_prompt_tokens": estimated_prompt_tokens,
+                "estimated_prompt_tokens": estimated_prompt_tokens,
+                "prompt_estimate_source": prompt_estimate_source,
                 "context_used_tokens": estimated_prompt_tokens, "num_ctx": int(context_limit),
                 "num_predict": max_output_tokens,
                 "model": selected, "started_at": time.time(),
