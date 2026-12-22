@@ -433,7 +433,7 @@ def test_container_restart_failure_exposes_recreate_as_a_separate_stage(monkeypa
             raise RuntimeError("container could not restart")
 
         def verify_terminal_session(self, conversation_id):
-            return {"verified": bash_available, "error": None if bash_available else "probe failed"}
+            return {"verified": False, "error": "probe failed"}
 
         def recreate_container(self, conversation_id, *, reason):
             self.recreated = True
