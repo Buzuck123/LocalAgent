@@ -176,7 +176,7 @@ def _assistant_response_has_usable_output(message: Any) -> bool:
 
 
 def _executor_needs_reasoning_fallback(response, assistant_message, reasoning, generation_stats=None) -> bool:
-    """Retry only a reasoning-enabled, length-truncated response with no output."""
+    """Retry a reasoning-enabled, length-truncated response that produced no output."""
     if not reasoning or _assistant_response_has_usable_output(assistant_message):
         return False
     stats = generation_stats if isinstance(generation_stats, dict) else {}
@@ -184,6 +184,20 @@ def _executor_needs_reasoning_fallback(response, assistant_message, reasoning, g
         response.get("finish_reason") if isinstance(response, dict) else None
     ) or stats.get("finish_reason")
     return str(finish_reason or "").lower() == "length"
+
+
+def _executor_needs_reasoning_only_recovery(response, assistant_message, generation_stats=None) -> bool:
+    """Recover a normally stopped turn that emitted only internal reasoning."""
+    if not isinstance(assistant_message, dict) or _assistant_response_has_usable_output(assistant_message):
+        return False
+    thinking = assistant_message.get("thinking")
+    if not isinstance(thinking, str) or not thinking.strip():
+        return False
+    stats = generation_stats if isinstance(generation_stats, dict) else {}
+    finish_reason = (
+        response.get("finish_reason") if isinstance(response, dict) else None
+    ) or stats.get("finish_reason")
+    return str(finish_reason or "").lower() == "stop"
 
 
 def _normalize_terminal_text(value) -> str:
@@ -2668,18 +2682,47 @@ def _client_chat(messages, tools=None, reasoning=True, model=None, target_client
 
 
 def _executor_chat_with_reasoning_fallback(messages, tools=None, *, reasoning=True, model=None):
-    """Retry an empty Executor generation once with model reasoning disabled.
-
-    Only a completed length-limited response with neither text nor tool calls is
-    eligible. No tool has run at this point, so replaying the same checkpointed
-    request cannot duplicate an action.
-    """
+    """Safely retry empty Executor turns without replaying any tool action."""
     response = _client_chat(messages, tools, reasoning=reasoning, model=model)
     message = response.get("message", {}) if isinstance(response, dict) else {}
     stats = getattr(_task_client(), "last_generation_stats", {}) or {}
     finish_reason = response.get("finish_reason") if isinstance(response, dict) else None
     if finish_reason is None:
         finish_reason = stats.get("finish_reason")
+
+    if _executor_needs_reasoning_only_recovery(response, message, stats):
+        parent_request_id = stats.get("request_id")
+        recovery_info = {
+            "parent_request_id": parent_request_id,
+            "request_id": parent_request_id,
+            "model": (response.get("model") if isinstance(response, dict) else None) or model,
+            "finish_reason": finish_reason,
+            "thinking_chars": len(str(message.get("thinking") or "")),
+            "recovery": "reasoning_only_stop",
+        }
+        try:
+            db.record_debug_trace(
+                _CURRENT_MODEL_TASK_ID.get(), "executor_empty_response_recovery", recovery_info,
+            )
+        except Exception:
+            logger.debug("Could not record Executor empty-response recovery trace", exc_info=True)
+
+        # No tool_calls were returned, so no external action was executed. Add a
+        # controller instruction (not the model's private thinking) and retry once.
+        recovery_messages = list(messages)
+        recovery_messages.append({
+            "role": "user",
+            "content": (
+                "Your previous generation ended normally but contained only internal reasoning, "
+                "with no user-facing answer and no tool calls. Continue the original task now. "
+                "Do not reveal or repeat internal reasoning. Provide the requested answer or make "
+                "the necessary tool calls."
+            ),
+        })
+        return _client_chat(
+            recovery_messages, tools, reasoning=False, model=model,
+            parent_request_id=parent_request_id,
+        )
 
     if _executor_needs_reasoning_fallback(response, message, reasoning, stats):
         stats = getattr(_task_client(), "last_generation_stats", {}) or {}
