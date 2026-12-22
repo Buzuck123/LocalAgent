@@ -1,4 +1,5 @@
 from pathlib import Path
+from contextlib import asynccontextmanager
 import json
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
@@ -13,7 +14,13 @@ from .version import VERSION
 from .attachments import save_uploads_to_host_workspace, cleanup_conversation_attachments
 from .sandbox_manager import sandbox_manager, SandboxError
 
-app = FastAPI(title="LocalAgent", version=VERSION)
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    initialize()
+    yield
+
+
+app = FastAPI(title="LocalAgent", version=VERSION, lifespan=lifespan)
 STATIC = Path(__file__).resolve().parent.parent / "static"
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
@@ -61,10 +68,6 @@ class ContextCompactionSettings(BaseModel):
 class ProjectCleanupRequest(BaseModel):
     confirm: bool = False
     older_than_days: int = Field(default=30, ge=30, le=3650)
-
-@app.on_event("startup")
-def startup():
-    initialize()
 
 @app.get("/")
 def index():
