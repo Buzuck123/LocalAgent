@@ -40,7 +40,29 @@ def build_context_package(llm_call, knowledge: str, stage: dict,
         response = llm_call(messages, None)
         content = str((response.get("message") or {}).get("content") or "").strip()
         if not content:
-            raise ValueError("Context Builder returned an empty Context Package")
+            if budget is None:
+                raise ValueError("Context Builder returned an empty Context Package")
+            feedback = f"empty response; requested output budget: {budget} tokens"
+            if attempt < MAX_REDUCTION_ATTEMPTS:
+                messages.extend([
+                    {"role": "assistant", "content": ""},
+                    {
+                        "role": "user",
+                        "content": (
+                            "Your previous Context Package generation was too large to fit the available "
+                            "output budget and returned no usable content. Regenerate it from scratch, "
+                            f"strictly within a maximum of {budget} tokens. "
+                            "Keep only stage-critical project facts, interfaces, contracts, and accepted "
+                            "decisions needed by the current Executor stage. Remove background and unrelated "
+                            "details. Return the Context Package itself, not an explanation."
+                        ),
+                    },
+                ])
+                continue
+            raise ValueError(
+                "Context Builder returned an empty Context Package after "
+                f"{MAX_REDUCTION_ATTEMPTS} attempts (requested output budget: {budget} tokens)"
+            )
         if budget is None:
             if len(content) > max_chars:
                 content = content[:max_chars].rstrip() + "\n\n[Context Package trimmed to its configured character budget.]"
