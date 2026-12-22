@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Fix a malformed terminal recovery state string that prevented Python from importing `agent.core`.
 - Make terminal recovery strictly staged: Ctrl+C, Bash session reset, container restart, then explicit container recreation.
 - Add a configurable 15-second settling delay after Ctrl+C, Bash reset, container restart, and recreation, before verifying Bash health.
 - Preserve the shared workspace on container recreation and mark diagnostic recovery interventions as failed tool calls.

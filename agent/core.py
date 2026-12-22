@@ -2202,7 +2202,7 @@ def _resume_pending_terminal_diagnostic(task_id, conversation_id, pending):
                         else "interrupted" if action == "interrupt_operation"
                         else "reset" if action == "reset_bash_session"
                         else "recreated" if action == "recreate_container"
-                        else "restarted
+                        else "restarted"
                     )
                     final_recovery_action = action
                     final_recovery_reason = reason
