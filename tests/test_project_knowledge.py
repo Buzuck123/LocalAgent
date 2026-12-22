@@ -62,11 +62,11 @@ def test_context_builder_retries_empty_output_with_explicit_token_budget():
         retry_instruction = messages[-1]["content"]
         assert "too large to fit the available output budget" in retry_instruction
         assert "maximum of 128 tokens" in retry_instruction
-        return {"message": {"content": "# Stage Context\\n\\nUse the existing API."}}
+        return {"message": {"content": "# Stage Context\n\nUse the existing API."}}
 
     package = build_context_package(
         llm,
-        "# Project\\nAPI lives in src/api.py",
+        "# Project\nAPI lives in src/api.py",
         {"description": "Add settings", "expected_result": "Settings saved"},
         token_budget=128,
     )
