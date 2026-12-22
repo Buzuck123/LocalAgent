@@ -1514,6 +1514,8 @@ def _terminal_diagnostic_tools(actions):
         recovery = ("reset_bash_session", "Recreate the primary Bash session")
     elif "restart_container" not in attempted:
         recovery = ("restart_sandbox_container", "Restart the sandbox container")
+    elif "recreate_container" not in attempted:
+        recovery = ("recreate_sandbox_container", "Recreate the sandbox container as the final recovery stage")
     if recovery:
         name, description = recovery
         tools.append({"type": "function", "function": {"name": name,
