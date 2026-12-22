@@ -1188,3 +1188,26 @@ def test_failed_interrupt_keeps_active_operation_until_recovery(monkeypatch):
     result = manager.interrupt_operation("c1", "op1")
     assert result["state"] == "failed"
     assert manager.get_active_operation("c1") is not None
+
+
+def test_terminal_session_health_failure_is_not_recovered_outside_staged_diagnostics(monkeypatch):
+    from agent import sandbox_manager as sandbox_module
+    class Manager:
+        def verify_terminal_session(self, conversation_id):
+            return {"verified": False, "error": "probe failed"}
+        def reset_terminal_session(self, *args, **kwargs):
+            raise AssertionError("health verification must not bypass staged recovery")
+        def restart_container(self, *args, **kwargs):
+            raise AssertionError("health verification must not bypass staged recovery")
+        def recreate_container(self, *args, **kwargs):
+            raise AssertionError("health verification must not bypass staged recovery")
+    monkeypatch.setattr(sandbox_module, "sandbox_manager", Manager())
+    verification = core._verify_or_recover_terminal_session("conversation-1", "sleep 1")
+    assert verification["verified"] is False
+    assert verification["action"] is None
+    pending = core._terminal_session_recovery_pending(
+        {"state": "completed", "_terminal_command": "sleep 1"}
+    )
+    assert pending["terminal_result"]["_force_session_recovery"] is True
+    assert pending["actions"][0]["action"] == "interrupt_operation"
+    assert pending["actions"][0]["result"]["natural_completion"] is True

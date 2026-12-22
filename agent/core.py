@@ -1660,7 +1660,7 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
             diagnostic_id, messages, actions, last_recovery_result,
         )
     if observed_state in {"completed", "interrupted", "timed_out", "failed", "waiting_input"}:
-        if observed_state == "waiting_input" or not recovery_needs_next_stage:
+        if observed_state == "waiting_input" or (not recovery_needs_next_stage and not terminal_result.get("_force_session_recovery")):
             # The command resolved itself or is explicitly waiting for input.
             return (
                 "continue_waiting",
@@ -2062,6 +2062,7 @@ def _record_tool_debug_trace(task_id, event_type, payload):
 
 
 def _verify_or_recover_terminal_session(conversation_id, command):
+    """Observe Bash health only; all explicit recovery belongs to the staged diagnostic controller."""
     from .sandbox_manager import sandbox_manager
 
     verification = sandbox_manager.verify_terminal_session(conversation_id)
@@ -2071,7 +2072,7 @@ def _verify_or_recover_terminal_session(conversation_id, command):
                 "verified": True, "action": "reset_bash_session",
                 "recovery": {"state": "reset", "verified": True, "automatic": True},
                 "verification": verification,
-                "reason": "Verification found that the main session was missing and recreated it automatically.",
+                "reason": "The health probe found that the main Bash session was missing and it was recreated.",
             }
         return {"verified": True, "action": None, "verification": verification}
     reason = (
@@ -2079,38 +2080,36 @@ def _verify_or_recover_terminal_session(conversation_id, command):
         + str(command or "terminal operation")[:500]
         + ": " + str(verification.get("error") or "reason not specified")
     )
-    try:
-        recovery = sandbox_manager.reset_terminal_session(
-            conversation_id, confirm_reset=True, reason=reason[:1000]
-        )
-    except Exception as exc:
-        recovery = {"verified": False, "error": f"{type(exc).__name__}: {str(exc)[:500]}"}
-    if isinstance(recovery, dict) and recovery.get("verified") is True:
-        return {"verified": True, "action": "reset_bash_session", "recovery": recovery, "reason": reason}
-    try:
-        recovery = sandbox_manager.restart_container(
-            conversation_id, reason=(reason + "; Bash reset did not restore the session")[:1000]
-        )
-    except Exception as exc:
-        recovery = {"verified": False, "error": f"{type(exc).__name__}: {str(exc)[:500]}"}
-    if isinstance(recovery, dict) and recovery.get("verified") is True:
-        return {"verified": True, "action": "restart_container", "recovery": recovery,
-                "reason": reason + "; Bash reset did not restore the session"}
-    try:
-        recreated = sandbox_manager.recreate_container(
-            conversation_id, reason=(reason + "; restart did not restore SWE-ReX")[:1000]
-        )
-    except Exception as exc:
-        recreated = {"verified": False, "error": f"{type(exc).__name__}: {str(exc)[:500]}"}
-    if isinstance(recreated, dict) and recreated.get("verified") is True:
-        return {"verified": True, "action": "recreate_container", "recovery": recreated,
-                "reason": reason + "; existing container could not be recovered"}
     return {
-        "verified": False,
-        "action": "recreate_container",
-        "reason": reason,
-        "recovery": recreated,
-        "error": str(recreated.get("error") or recreated.get("state") or "unknown error"),
+        "verified": False, "action": None, "verification": verification,
+        "reason": reason, "error": str(verification.get("error") or "Bash session did not answer"),
+    }
+
+
+def _terminal_session_recovery_pending(result, diagnostic_id=None, messages=None, actions=None):
+    """Persist a terminal result while scheduling only the next permitted recovery stage."""
+    terminal_result = dict(result or {})
+    terminal_result["_force_session_recovery"] = True
+    staged_actions = list(actions or [])
+    if not any(
+        isinstance(item, dict) and item.get("action") in {
+            "interrupt_operation", "reset_bash_session", "restart_container", "recreate_container",
+        }
+        for item in staged_actions
+    ):
+        staged_actions.append({
+            "action": "interrupt_operation",
+            "result": {
+                "state": str(terminal_result.get("state") or "completed"),
+                "natural_completion": True,
+                "verified": False,
+            },
+        })
+    return {
+        "terminal_result": terminal_result,
+        "diagnostic_id": diagnostic_id,
+        "messages": list(messages or []),
+        "actions": staged_actions,
     }
 
 
@@ -2272,10 +2271,7 @@ def _resume_pending_terminal_diagnostic(task_id, conversation_id, pending):
         if not session_recovery.get("verified"):
             updated_pending = {
                 **pending,
-                "terminal_result": result,
-                "diagnostic_id": diagnostic_id,
-                "messages": messages or [],
-                "actions": actions or [],
+                **_terminal_session_recovery_pending(result, diagnostic_id, messages, actions),
             }
             raise TerminalRecoveryPending(
                 "Не удалось подтвердить работоспособность Bash-сессии даже после попытки её восстановления: "
@@ -2445,12 +2441,9 @@ def _dispatch_tool_for_task(name, arguments, task_id, idempotency_key=None,
                                         raise TerminalRecoveryPending(
                                             "Исходная операция завершилась, но Bash-сессия не восстановлена: "
                                             + str(session_recovery.get("error") or "unknown error"),
-                                            pending={
-                                                "terminal_result": result,
-                                                "diagnostic_id": diagnostic_id,
-                                                "messages": diagnostic_messages or [],
-                                                "actions": diagnostic_actions or [],
-                                            },
+                                            pending=_terminal_session_recovery_pending(
+                                                result, diagnostic_id, diagnostic_messages, diagnostic_actions,
+                                            ),
                                         )
                                     if session_recovery.get("action"):
                                         result["diagnostic_report"] = _terminal_recovery_report(
@@ -2534,12 +2527,9 @@ def _dispatch_tool_for_task(name, arguments, task_id, idempotency_key=None,
                                     raise TerminalRecoveryPending(
                                         "Исходная операция завершилась, но Bash-сессия не восстановлена: "
                                         + str(session_recovery.get("error") or "unknown error"),
-                                        pending={
-                                            "terminal_result": result,
-                                            "diagnostic_id": diagnostic_id,
-                                            "messages": diagnostic_messages or [],
-                                            "actions": diagnostic_actions or [],
-                                        },
+                                        pending=_terminal_session_recovery_pending(
+                                            result, diagnostic_id, diagnostic_messages, diagnostic_actions,
+                                        ),
                                     )
                                 if session_recovery.get("action"):
                                     result["diagnostic_report"] = _terminal_recovery_report(
