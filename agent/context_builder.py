@@ -42,7 +42,6 @@ def build_context_package(llm_call, knowledge: str, stage: dict,
         if not content:
             if budget is None:
                 raise ValueError("Context Builder returned an empty Context Package")
-            feedback = f"empty response; requested output budget: {budget} tokens"
             if attempt < MAX_REDUCTION_ATTEMPTS:
                 messages.extend([
                     {"role": "assistant", "content": ""},
