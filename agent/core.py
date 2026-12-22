@@ -4193,7 +4193,7 @@ def _review_step(
                 followup_response = _planner_chat_with_reasoning_fallback(
                     planner_messages + [{"role": "user", "content": branch_guidance}],
                     None,
-                    reasoning=PLANNER_REASONING,
+                    reasoning=reasoning,
                     model=planner_model,
                 )
                 followup_data = _parse_json_object(
@@ -4251,7 +4251,7 @@ def _create_plan_with_retries(user_message, max_attempts=3, reasoning=True, atta
         response = _planner_chat_with_reasoning_fallback(
             planner_messages,
             None,
-            reasoning=PLANNER_REASONING,
+            reasoning=reasoning,
             model=model,
         )
         content = response.get("message", {}).get("content", "")
@@ -6387,7 +6387,7 @@ class Agent:
                                         )},
                                     ],
                                     None,
-                                    reasoning=PLANNER_REASONING,
+                                    reasoning=reasoning,
                                     model=state.get("planner_model") or "bonsai2.5-27b",
                                 )
                                 active_step["task_prompt"] = _parse_step_task_json(
@@ -6454,7 +6454,7 @@ class Agent:
                             executor_context_limit, _executor_predict = _model_context_budget(executor_model, checkpoint)
                             active_stage_for_context["context_package"] = build_context_package(
                                 lambda prompt_messages, prompt_tools=None: _planner_chat_with_reasoning_fallback(
-                                    prompt_messages, prompt_tools, reasoning=PLANNER_REASONING,
+                                    prompt_messages, prompt_tools, reasoning=reasoning,
                                     model=state.get("planner_model") or "bonsai2.5-27b",
                                 ),
                                 knowledge_text, active_stage_for_context,
