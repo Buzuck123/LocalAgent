@@ -1972,8 +1972,6 @@ def _run_terminal_diagnostic(task_id, conversation_id, terminal_result, diagnost
                                 recovery["verified"] = verification.get("verified") is True
                                 if not recovery["verified"]:
                                     recovery["error"] = verification.get("error") or "main Bash session did not answer the health probe"
-                            if recovery.get("verified") is not True:
-                                action = "recovery_failed"
                             if any(isinstance(item, dict) and item.get("action") == "interrupt_operation"
                                    and isinstance(item.get("result"), dict) and item["result"].get("outcome_uncertain")
                                    for item in actions):
