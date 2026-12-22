@@ -3521,6 +3521,8 @@ def _parse_plan_json(content):
         else:
             parsed.append(current)
             current = {"title": stripped, "details": [], "numbered": False}
+    if current is not None:
+        parsed.append(current)
     cleaned = []
     for item in parsed:
         title = re.sub(r"\s+", " ", item["title"]).strip(" .;\t")
