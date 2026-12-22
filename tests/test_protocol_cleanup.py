@@ -55,7 +55,7 @@ def test_stage_reviewer_receives_success_evidence_once_and_keeps_recent_errors(m
     payload = captured["payload"]
     assert "recent_interaction" not in payload
     assert "planning_context" not in payload
-    assert payload["executor_report"] == "The latest attempt needs another check."
+    assert payload["executor_report"]["content"] == "The latest attempt needs another check."
     assert payload["current_stage"]["expected_result"] == "Result"
     assert "verified" not in json.dumps(payload, ensure_ascii=False)
     assert "missing file" not in json.dumps(payload, ensure_ascii=False)
@@ -284,7 +284,7 @@ def test_stage_reviewer_ignores_successful_plain_terminal_transcript_and_keeps_f
     assert "generated output" not in serialized
     assert "traceback" not in serialized
     assert "exit_code" not in serialized
-    assert payload["executor_report"] == "Need another check."
+    assert payload["executor_report"]["content"] == "Need another check."
 
 
 def test_tool_result_retrieval_preserves_safe_json_fragments_without_false_redaction():

@@ -340,7 +340,11 @@ def test_stage_review_payload_contains_only_goal_plan_expectation_and_executor_r
             "description": "Подготовить архитектуру",
             "expected_result": "Архитектура подготовлена",
         },
-        "executor_report": "Краткий отчёт Executor",
+        "executor_report": {
+            "source": "Executor LLM",
+            "type": "stage_completion_report",
+            "content": "Краткий отчёт Executor",
+        },
         "task_project_root": None,
         "revision_required": None,
     }
