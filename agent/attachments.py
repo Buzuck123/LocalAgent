@@ -10,6 +10,7 @@ import zipfile
 import hashlib
 import shutil
 import subprocess
+import pymupdf as fitz
 from pathlib import Path
 from typing import Any
 from .config import settings
