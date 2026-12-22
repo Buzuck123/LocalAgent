@@ -52,7 +52,7 @@ def test_sandbox_manager_detects_in_memory_active_operation_and_blocks_session_u
 
     assert active["operation_id"] == "remote-op-1"
     assert active["state"] == "running"
-    with pytest.raises(SandboxBusyError, match="Bash-сессия занята"):
+    with pytest.raises(SandboxBusyError, match="The Bash session is busy"):
         manager.ensure_session_idle("conversation-1")
 
 
@@ -70,7 +70,7 @@ def test_sandbox_manager_detects_persisted_active_operation_after_restart(monkey
 
     assert active["operation_id"] == "persisted-op"
     assert active["state"] == "waiting_input"
-    with pytest.raises(SandboxBusyError, match="Bash-сессия занята"):
+    with pytest.raises(SandboxBusyError, match="The Bash session is busy"):
         manager.ensure_session_idle("conversation-1")
 
 
@@ -81,7 +81,7 @@ def test_download_file_checks_busy_guard_before_using_runtime(tmp_path, monkeypa
     ))
     target = tmp_path / "download.bin"
 
-    with pytest.raises(SandboxBusyError, match="Bash-сессия занята"):
+    with pytest.raises(SandboxBusyError, match="The Bash session is busy"):
         manager.download_file(
             "conversation-1", "/workspace/source.bin", target
         )
@@ -161,7 +161,7 @@ def test_attachment_upload_reuses_deterministic_path_without_touching_busy_pty(m
 def test_shell_execution_entry_points_refuse_a_busy_session(invoke):
     manager = _manager_with_active_operation()
 
-    with pytest.raises(SandboxBusyError, match="Bash-сессия занята"):
+    with pytest.raises(SandboxBusyError, match="The Bash session is busy"):
         invoke(manager)
 
 
@@ -281,7 +281,7 @@ def test_reset_terminal_session_does_not_clear_active_state_if_new_shell_fails()
     manager._runtimes = {}
     manager.get_runtime = lambda conversation_id, **kwargs: Runtime()
 
-    with pytest.raises(RuntimeError, match="не подтвердил создание новой Bash-сессии"):
+    with pytest.raises(RuntimeError, match="did not confirm creation of a new Bash session"):
         manager.reset_terminal_session(
             "conversation-1", confirm_reset=True, reason="runtime is inconsistent"
         )
