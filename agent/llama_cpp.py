@@ -370,7 +370,7 @@ class LlamaCppClient:
             safe.append(item)
         return safe
 
-    def _count_prompt_tokens(self, model: str, messages: list[dict], tools=None) -> int | None:
+    def _count_prompt_tokens(self, model: str, messages: list[dict], tools=None, reasoning: bool = True) -> int | None:
         """Ask llama.cpp to count the fully templated chat request with its own tokenizer."""
         if getattr(self, "_input_token_count_supported", None) is False:
             return None
@@ -378,6 +378,8 @@ class LlamaCppClient:
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
+        if not reasoning:
+            payload["reasoning_effort"] = "none"
         try:
             result = self._json_request(
                 "/chat/completions/input_tokens",
@@ -433,7 +435,7 @@ class LlamaCppClient:
             else:
                 context_limit = settings.llama_cpp_context
             from .core import estimate_tokens
-            estimated_prompt_tokens = self._count_prompt_tokens(selected, model_messages, tools=tools)
+            estimated_prompt_tokens = self._count_prompt_tokens(selected, model_messages, tools=tools, reasoning=reasoning)
             prompt_estimate_source = "llama_cpp_exact" if estimated_prompt_tokens is not None else "local_heuristic"
             if estimated_prompt_tokens is None:
                 try:
