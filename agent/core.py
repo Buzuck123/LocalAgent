@@ -6663,7 +6663,10 @@ class Agent:
                                 if _task_has_code_files(task_id):
                                     context_serena = serena_manager.get(task_id, _task_knowledge_host_root(task_id))
                                     context_serena_tools = context_serena.list_tools("context_builder")
-                                    context_serena_instructions = context_serena.initial_instructions
+                                    context_serena_instructions = (
+                                        context_serena.initial_instructions
+                                        + "\n\nLocalAgent role: you are the Context Builder. Use only semantic navigation and diagnostics. Do not edit code or use Serena memory, shell, or basic file read/write tools."
+                                    )
                             except Exception as serena_exc:
                                 logger.warning("Serena unavailable to Context Builder for task %s: %s", task_id, serena_exc)
 
