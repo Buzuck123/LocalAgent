@@ -2772,17 +2772,76 @@ def _client_chat(messages, tools=None, reasoning=True, model=None, target_client
 
 
 def _planner_chat_with_reasoning_fallback(messages, tools=None, *, reasoning=True, model=None):
-    """Retry a Planner turn without reasoning only when generation was cut off before any answer."""
+    """Recover Planner turns that stop with no content, then fall back from reasoning if needed."""
     response = _client_chat(messages, tools, reasoning=reasoning, model=model)
     message = response.get("message", {}) if isinstance(response, dict) else {}
-    stats = getattr(_task_client(), "last_generation_stats", {}) or {}
+    stats = dict(getattr(_task_client(), "last_generation_stats", {}) or {})
     finish_reason = response.get("finish_reason") if isinstance(response, dict) else None
     if finish_reason is None:
         finish_reason = stats.get("finish_reason")
 
     content = message.get("content") if isinstance(message, dict) else ""
     tool_calls = message.get("tool_calls") if isinstance(message, dict) else None
-    if reasoning and finish_reason == "length" and not str(content or "").strip() and not tool_calls:
+    empty_stop = (
+        str(finish_reason or "").lower() == "stop"
+        and not str(content or "").strip()
+        and not tool_calls
+    )
+
+    if reasoning and empty_stop:
+        first_parent_request_id = stats.get("request_id")
+        retry_messages = list(messages)
+        retry_messages.append({
+            "role": "user",
+            "content": (
+                "Your previous response ended normally but contained no message content and no tool calls. "
+                "Return the required Planner response in the message content. Do not put the response "
+                "only in internal reasoning."
+            ),
+        })
+        try:
+            db.record_debug_trace(_CURRENT_MODEL_TASK_ID.get(), "planner_empty_stop_retry", {
+                "parent_request_id": first_parent_request_id,
+                "model": (response.get("model") if isinstance(response, dict) else None) or model,
+                "finish_reason": finish_reason,
+                "retry": "same_reasoning_with_content_instruction",
+            })
+        except Exception:
+            logger.debug("Could not record Planner empty-stop retry trace", exc_info=True)
+
+        response = _client_chat(
+            retry_messages, tools, reasoning=True, model=model,
+            parent_request_id=first_parent_request_id,
+        )
+        message = response.get("message", {}) if isinstance(response, dict) else {}
+        retry_stats = dict(getattr(_task_client(), "last_generation_stats", {}) or {})
+        retry_finish_reason = response.get("finish_reason") if isinstance(response, dict) else None
+        if retry_finish_reason is None:
+            retry_finish_reason = retry_stats.get("finish_reason")
+        retry_content = message.get("content") if isinstance(message, dict) else ""
+        retry_tool_calls = message.get("tool_calls") if isinstance(message, dict) else None
+        if (
+            str(retry_finish_reason or "").lower() == "stop"
+            and not str(retry_content or "").strip()
+            and not retry_tool_calls
+        ):
+            second_parent_request_id = retry_stats.get("request_id") or first_parent_request_id
+            try:
+                db.record_debug_trace(_CURRENT_MODEL_TASK_ID.get(), "planner_empty_stop_reasoning_fallback", {
+                    "parent_request_id": second_parent_request_id,
+                    "model": (response.get("model") if isinstance(response, dict) else None) or model,
+                    "finish_reason": retry_finish_reason,
+                    "retry": "reasoning_disabled_without_content_instruction",
+                })
+            except Exception:
+                logger.debug("Could not record Planner reasoning fallback trace", exc_info=True)
+            return _client_chat(
+                messages, tools, reasoning=False, model=model,
+                parent_request_id=second_parent_request_id,
+            )
+        return response
+
+    if reasoning and str(finish_reason or "").lower() == "length" and not str(content or "").strip() and not tool_calls:
         parent_request_id = stats.get("request_id")
         fallback_info = {
             "parent_request_id": parent_request_id,
