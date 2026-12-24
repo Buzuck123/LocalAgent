@@ -25,7 +25,7 @@ from .attachments import ATTACHMENT_ROOT, model_message_content
 from .media_capabilities import model_supports_audio_input
 from . import project_knowledge
 from .context_builder import build_context_package
-from .serena import serena_manager
+from .serena import ROLE_TOOLS, serena_manager
 
 # Backward-compatible alias for existing integrations and regression tests.
 _model_supports_audio_input = model_supports_audio_input
@@ -6579,6 +6579,8 @@ class Agent:
                                 logger.warning("Serena unavailable to Context Builder for task %s: %s", task_id, serena_exc)
 
                             def context_tool_executor(tool_name, tool_arguments):
+                                if tool_name not in ROLE_TOOLS["context_builder"]:
+                                    return {"ok": False, "error": "Context Builder has read-only Serena access; this operation is not available to its role."}
                                 try:
                                     return context_serena.call_tool(tool_name, tool_arguments)
                                 except Exception as tool_exc:
