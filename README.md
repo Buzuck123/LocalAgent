@@ -346,3 +346,10 @@ Plan-mode projects now have a persistent SQLite Project registry and a bind-moun
 Plan-mode Executor can call `discover_project_context(query)` to retrieve a compact, relevant answer from the linked Project's current knowledge and accepted handoffs. The lookup runs in a separate clean LLM call with the Planner model; the Executor receives only the answer, not the complete knowledge corpus. The tool is hidden in Direct/Simple mode and for tasks without a registered Project. As with the Context Package, knowledge can be stale and source-level facts must be checked against the actual files.
 
 The backend `Agent.submit(..., project_id=<existing-project-id>)` accepts a Project selection when starting a new task; `Agent.list_projects(conversation_id=None)` returns active projects for a picker, and `Agent.get_task_project(task_id)` resolves a task's Project. `db.create_task(..., project_id=...)` validates that the Project exists and is active. When no project is selected, the first successful Planner plan creates a new persistent Project. A UI/API endpoint to expose these methods to the frontend is still not included in this repository integration.
+
+
+## Serena semantic code navigation
+
+For planned tasks, LocalAgent can start the host-installed Serena CLI lazily as a task-scoped MCP stdio subprocess. Serena tool names, descriptions, and JSON schemas are discovered from the live server. Planner and Executor receive semantic navigation, diagnostics, and symbol-edit tools; Context Builder receives navigation and diagnostics only. LocalAgent translates project paths internally and keeps its existing terminal and file tools as the fallback when Serena is unavailable.
+
+Serena is optional and is not required for application startup. The default executable is `~/.local/share/uv/tools/serena-agent/bin/serena`; set `SERENA_COMMAND` in `.env` when it is installed elsewhere. The Serena Dashboard remains enabled, but LocalAgent does not open a browser automatically. Serena's generated `.serena/project.yml` is configured to include the optional `get_diagnostics_for_symbol` tool; LocalAgent does not use Serena's `fixed_tools` setting.
