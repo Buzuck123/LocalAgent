@@ -7454,7 +7454,7 @@ class Agent:
                     ),
                     task_id=task_id,
                     serena_role="executor",
-                    serena_enabled=(state.get("execution_mode") != "simple"),
+                    serena_enabled=True,
                 )
                 if any(
                     item.get("function", {}).get("name") in ROLE_TOOLS["executor"]
