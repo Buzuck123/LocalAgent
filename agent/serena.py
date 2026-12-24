@@ -139,7 +139,7 @@ class SerenaClient:
                     result = self._rpc("tools/call", {
                         "name": "initial_instructions", "arguments": {},
                     })
-                    self.initial_instructions = self._result_text(result)
+                    self.initial_instructions = self._result_text(self._map_result_paths(result))
             except Exception:
                 self.close()
                 raise
