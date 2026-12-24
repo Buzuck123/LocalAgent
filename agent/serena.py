@@ -376,6 +376,11 @@ class SerenaClient:
             except OSError:
                 pass
             try:
+                process.wait(timeout=3)
+                return
+            except subprocess.TimeoutExpired:
+                pass
+            try:
                 process.terminate()
                 process.wait(timeout=3)
             except Exception:
