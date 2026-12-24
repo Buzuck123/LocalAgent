@@ -293,7 +293,7 @@ class SerenaClient:
                 raise SerenaError(f"Serena does not expose tool: {name}")
             mapped = _map_value(arguments, self._to_serena_path)
             result = self._rpc("tools/call", {"name": name, "arguments": mapped})
-            result = _map_value(result, self._to_model_path)
+            result = self._map_result_paths(result)
             if result.get("isError"):
                 raise SerenaError(self._result_text(result) or f"Serena tool failed: {name}")
             return result
@@ -305,6 +305,35 @@ class SerenaClient:
             path, _namespace = _virtual_path(value, label="Serena path", allow_work_root=True)
             return str(path)
         return value
+
+    def _map_result_paths(self, value: Any, key: str | None = None):
+        if isinstance(value, dict):
+            return {name: self._map_result_paths(item, name) for name, item in value.items()}
+        if isinstance(value, list):
+            return [self._map_result_paths(item, key) for item in value]
+        if not isinstance(value, str):
+            return value
+        mapped = self._to_model_path(value)
+        if mapped != value or key not in {"relative_path", "file_path", "path"}:
+            return mapped
+        # Serena normally returns project-relative paths. Convert those to the
+        # same workspace-visible absolute paths used by the rest of LocalAgent.
+        try:
+            from .config import settings
+            workspace_root = (settings.workspace_path / "work").resolve()
+            project_root = self.project_root.resolve()
+            if project_root != workspace_root and workspace_root not in project_root.parents:
+                return value
+            relative = Path(value)
+            if relative.is_absolute() or any(part in {"..", "."} for part in relative.parts):
+                if value not in {"", "."}:
+                    return value
+            project_prefix = project_root.relative_to(workspace_root).as_posix()
+            suffix = relative.as_posix() if value not in {"", "."} else ""
+            parts = [part for part in (project_prefix, suffix) if part and part != "."]
+            return "/host-workspace/" + "/".join(parts)
+        except (OSError, ValueError):
+            return value
 
     @staticmethod
     def _to_model_path(value: str) -> str:
