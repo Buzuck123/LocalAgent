@@ -1,0 +1,75 @@
+from pathlib import Path
+from types import SimpleNamespace
+
+from agent import config, tools
+from agent.serena import ROLE_TOOLS, SerenaClient, SerenaManager
+
+
+def test_serena_role_tool_filtering_preserves_original_schemas():
+    client = SerenaClient("/tmp/project")
+    client.start = lambda: None
+    names = sorted(ROLE_TOOLS["planner"] | {"read_file", "execute_shell_command"})
+    client._tools = {
+        name: {
+            "name": name,
+            "description": f"Original description for {name}",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"relative_path": {"type": "string"}},
+                "required": ["relative_path"],
+            },
+        }
+        for name in names
+    }
+
+    planner = client.list_tools("planner")
+    executor = client.list_tools("executor")
+    builder = client.list_tools("context_builder")
+
+    assert {item["function"]["name"] for item in planner} == ROLE_TOOLS["planner"]
+    assert {item["function"]["name"] for item in executor} == ROLE_TOOLS["executor"]
+    assert {item["function"]["name"] for item in builder} == ROLE_TOOLS["context_builder"]
+    assert all("read_file" not in {item["function"]["name"] for item in group}
+               for group in (planner, executor, builder))
+    definition = next(item for item in planner if item["function"]["name"] == "find_symbol")
+    assert definition["function"]["description"] == "Original description for find_symbol"
+    assert definition["function"]["parameters"]["required"] == ["relative_path"]
+
+
+def test_serena_path_mapping_uses_existing_workspace_resolver(tmp_path, monkeypatch):
+    work_root = tmp_path / "work"
+    project_root = work_root / "projects" / "sample"
+    project_root.mkdir(parents=True)
+    (project_root / "src").mkdir()
+    source = project_root / "src" / "main.py"
+    source.write_text("pass\n", encoding="utf-8")
+
+    monkeypatch.setattr(config, "settings", SimpleNamespace(workspace_path=tmp_path))
+    monkeypatch.setattr(tools, "settings", SimpleNamespace(workspace_path=tmp_path))
+
+    mapped = SerenaClient._to_serena_path("/host-workspace/projects/sample/src/main.py")
+    assert mapped == str(source.resolve())
+    restored = SerenaClient._to_model_path(str(source.resolve()))
+    assert restored == "/host-workspace/projects/sample/src/main.py"
+
+
+def test_serena_manager_reuses_and_closes_task_client():
+    class FakeClient:
+        def __init__(self, root):
+            self.project_root = Path(root)
+            self.closed = False
+
+        def close(self):
+            self.closed = True
+
+    manager = SerenaManager(client_factory=FakeClient)
+    first = manager.get("task-1", "/tmp/project")
+    second = manager.get("task-1", "/tmp/project")
+    assert first is second
+
+    manager.close_task("task-1")
+    assert first.closed
+    replacement = manager.get("task-1", "/tmp/project")
+    assert replacement is not first
+    manager.close_all()
+    assert replacement.closed
