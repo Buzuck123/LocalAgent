@@ -82,7 +82,7 @@ def test_optional_symbol_diagnostics_are_enabled_without_fixed_tools(tmp_path):
     config_dir.mkdir(parents=True)
     config_path = config_dir / "project.yml"
     config_path.write_text(
-        "project_name: sample\\nfixed_tools: []\\nincluded_optional_tools: []\\n",
+        "project_name: sample\nfixed_tools: []\nincluded_optional_tools: []\n",
         encoding="utf-8",
     )
 
@@ -98,7 +98,7 @@ def test_optional_symbol_diagnostics_do_not_override_fixed_tools(tmp_path):
     config_dir = project_root / ".serena"
     config_dir.mkdir(parents=True)
     config_path = config_dir / "project.yml"
-    original = "project_name: sample\\nfixed_tools: [find_symbol]\\nincluded_optional_tools: []\\n"
+    original = "project_name: sample\nfixed_tools: [find_symbol]\nincluded_optional_tools: []\n"
     config_path.write_text(original, encoding="utf-8")
 
     client = SerenaClient(project_root)
