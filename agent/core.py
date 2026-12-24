@@ -6201,7 +6201,7 @@ class Agent:
                         planner_serena_executor = None
                         planner_serena_instructions = ""
                         try:
-                            if task.get("project_id") and _task_has_code_files(task_id):
+                            if _task_has_code_files(task_id):
                                 planning_serena = serena_manager.get(task_id, _task_knowledge_host_root(task_id))
                                 planner_serena_tools = planning_serena.list_tools("planner")
                                 planner_serena_executor = planning_serena.call_tool
@@ -6662,8 +6662,8 @@ class Agent:
                             try:
                                 if _task_has_code_files(task_id):
                                     context_serena = serena_manager.get(task_id, _task_knowledge_host_root(task_id))
-                                context_serena_tools = context_serena.list_tools("context_builder")
-                                context_serena_instructions = context_serena.initial_instructions
+                                    context_serena_tools = context_serena.list_tools("context_builder")
+                                    context_serena_instructions = context_serena.initial_instructions
                             except Exception as serena_exc:
                                 logger.warning("Serena unavailable to Context Builder for task %s: %s", task_id, serena_exc)
 
@@ -6788,7 +6788,7 @@ class Agent:
                                 active_step_for_validation.get("description", "") if active_step_for_validation else "",
                                 project_context_enabled=(state.get("execution_mode") != "simple" and bool(task.get("project_id"))),
                                 task_id=task_id,
-                                serena_enabled=(state.get("execution_mode") != "simple"),
+                                serena_enabled=True,
                                 include_all_serena=True,
                             )
                             # A live terminal operation owns the conversation's single
@@ -7456,6 +7456,30 @@ class Agent:
                     serena_role="executor",
                     serena_enabled=(state.get("execution_mode") != "simple"),
                 )
+                if any(
+                    item.get("function", {}).get("name") in ROLE_TOOLS["executor"]
+                    for item in current_tools if isinstance(item, dict)
+                ) and not any(
+                    isinstance(message, dict)
+                    and message.get("role") == "system"
+                    and "Serena Instructions Manual" in str(message.get("content") or "")
+                    for message in messages
+                ):
+                    try:
+                        direct_serena = serena_manager.get(task_id, _task_knowledge_host_root(task_id))
+                        if direct_serena.initial_instructions:
+                            instruction_message = {
+                                "role": "system",
+                                "content": (
+                                    "Serena Instructions Manual (follow its tool usage guidance):\\n"
+                                    + direct_serena.initial_instructions
+                                    + "\\n\\nLocalAgent role: you are the Executor. Use Serena for relevant semantic navigation, diagnostics, and symbol-level edits. Do not use Serena memory, shell, or basic file read/write tools; LocalAgent provides those separately."
+                                ),
+                            }
+                            insert_at = 1 if messages and messages[0].get("role") == "system" else 0
+                            messages.insert(insert_at, instruction_message)
+                    except Exception as serena_exc:
+                        logger.warning("Serena instructions unavailable for task %s: %s", task_id, serena_exc)
                 state["available_tool_names"] = [item["function"]["name"] for item in current_tools]
                 active_step_for_prompt = current_step(plan)
                 continuation_prompt = (
