@@ -1,0 +1,321 @@
+"""Lazy stdio MCP integration for Serena.
+
+The LocalAgent backend owns the Serena subprocess. Tool metadata is discovered
+from the live MCP server; this module only applies role-based advertisement.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import select
+import shutil
+import subprocess
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+PROTOCOL_VERSION = "2024-11-05"
+DEFAULT_TIMEOUT = 30.0
+
+# Keep Serena's public tool names and schemas intact. Optional tools are
+# advertised only when the running Serena configuration actually exposes them.
+READ_TOOLS = {
+    "find_symbol",
+    "get_symbols_overview",
+    "find_referencing_symbols",
+    "find_implementations",
+    "find_declaration",
+    "get_diagnostics_for_file",
+    "get_diagnostics_for_symbol",
+    "search_for_pattern",
+    "find_file",
+}
+EDIT_TOOLS = {
+    "rename_symbol",
+    "replace_symbol_body",
+    "insert_before_symbol",
+    "insert_after_symbol",
+    "safe_delete_symbol",
+}
+ROLE_TOOLS = {
+    "planner": READ_TOOLS | EDIT_TOOLS,
+    "executor": READ_TOOLS | EDIT_TOOLS,
+    "context_builder": READ_TOOLS,
+}
+
+
+class SerenaError(RuntimeError):
+    """Serena could not be started or an MCP operation failed."""
+
+
+def _map_value(value: Any, mapper):
+    if isinstance(value, dict):
+        return {key: _map_value(item, mapper) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_map_value(item, mapper) for item in value]
+    if isinstance(value, str):
+        return mapper(value)
+    return value
+
+
+class SerenaClient:
+    """One synchronous JSON-RPC MCP client backed by a Serena stdio process."""
+
+    def __init__(self, project_root: str | Path, *, command: str | None = None,
+                 timeout: float = DEFAULT_TIMEOUT, popen=subprocess.Popen):
+        self.project_root = Path(project_root).expanduser().resolve()
+        self.command = command or os.getenv(
+            "SERENA_COMMAND",
+            str(Path.home() / ".local/share/uv/tools/serena-agent/bin/serena"),
+        )
+        self.timeout = float(timeout)
+        self._popen = popen
+        self._process = None
+        self._lock = threading.RLock()
+        self._next_id = 0
+        self._tools: dict[str, dict] = {}
+        self.initial_instructions = ""
+
+    @property
+    def running(self) -> bool:
+        return self._process is not None and self._process.poll() is None
+
+    def start(self) -> None:
+        with self._lock:
+            if self.running:
+                return
+            executable = shutil.which(self.command) if os.path.sep not in self.command else self.command
+            if not executable or not Path(executable).is_file():
+                raise SerenaError(f"Serena executable not found: {self.command}")
+            if not self.project_root.is_dir():
+                raise SerenaError(f"Serena project directory does not exist: {self.project_root}")
+            args = [
+                executable, "start-mcp-server",
+                "--project", str(self.project_root),
+                "--context", "desktop-app",
+                "--transport", "stdio",
+                "--agent-interface", "tools",
+                "--open-web-dashboard", "false",
+                "--log-level", "WARNING",
+            ]
+            try:
+                self._process = self._popen(
+                    args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL, text=True, encoding="utf-8",
+                    bufsize=1, cwd=str(self.project_root),
+                )
+                self._rpc("initialize", {
+                    "protocolVersion": PROTOCOL_VERSION,
+                    "capabilities": {},
+                    "clientInfo": {"name": "LocalAgent", "version": "1.0"},
+                })
+                self._notify("notifications/initialized", {})
+                listed = self._rpc("tools/list", {})
+                self._tools = {
+                    item["name"]: item for item in (listed.get("tools") or [])
+                    if isinstance(item, dict) and isinstance(item.get("name"), str)
+                }
+                if not self._tools:
+                    raise SerenaError("Serena MCP server returned no tools")
+                if "initial_instructions" in self._tools:
+                    result = self._rpc("tools/call", {
+                        "name": "initial_instructions", "arguments": {},
+                    })
+                    self.initial_instructions = self._result_text(result)
+            except Exception:
+                self.close()
+                raise
+
+    def _read_message(self) -> dict:
+        process = self._process
+        if process is None or process.stdout is None:
+            raise SerenaError("Serena process is not running")
+        ready, _, _ = select.select([process.stdout], [], [], self.timeout)
+        if not ready:
+            raise SerenaError(f"Timed out waiting for Serena (>{self.timeout:g}s)")
+        line = process.stdout.readline()
+        if not line:
+            code = process.poll()
+            raise SerenaError(f"Serena process closed its output (exit code: {code})")
+        try:
+            payload = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise SerenaError("Serena returned invalid MCP JSON-RPC data") from exc
+        if not isinstance(payload, dict):
+            raise SerenaError("Serena returned a non-object MCP response")
+        return payload
+
+    def _rpc(self, method: str, params: dict) -> dict:
+        if not self.running:
+            raise SerenaError("Serena process is not running")
+        self._next_id += 1
+        request_id = self._next_id
+        request = {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
+        process = self._process
+        try:
+            process.stdin.write(json.dumps(request, ensure_ascii=False) + "\n")
+            process.stdin.flush()
+        except (BrokenPipeError, OSError) as exc:
+            raise SerenaError("Could not write to Serena MCP process") from exc
+        deadline = time.monotonic() + self.timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise SerenaError(f"Timed out waiting for Serena method {method}")
+            old_timeout = self.timeout
+            self.timeout = remaining
+            try:
+                message = self._read_message()
+            finally:
+                self.timeout = old_timeout
+            if message.get("id") != request_id:
+                # Notifications and unrelated messages do not satisfy this call.
+                continue
+            if message.get("error"):
+                error = message["error"]
+                raise SerenaError(str(error.get("message") or error)[:2000])
+            result = message.get("result")
+            return result if isinstance(result, dict) else {}
+
+    def _notify(self, method: str, params: dict) -> None:
+        if not self.running:
+            raise SerenaError("Serena process is not running")
+        self._process.stdin.write(json.dumps({
+            "jsonrpc": "2.0", "method": method, "params": params,
+        }, ensure_ascii=False) + "\n")
+        self._process.stdin.flush()
+
+    @staticmethod
+    def _result_text(result: dict) -> str:
+        content = result.get("content")
+        if isinstance(content, list):
+            return "\n".join(
+                str(item.get("text") or "") for item in content
+                if isinstance(item, dict) and item.get("type") == "text"
+            ).strip()
+        return str(result.get("structuredContent") or "")
+
+    def list_tools(self, role: str | None = None) -> list[dict]:
+        with self._lock:
+            self.start()
+            allowed = ROLE_TOOLS.get(role) if role else None
+            result = []
+            for name, tool in self._tools.items():
+                if allowed is not None and name not in allowed:
+                    continue
+                # MCP inputSchema is the canonical schema. Preserve descriptions,
+                # names and the complete schema; do not synthesize parameters.
+                result.append({
+                    "type": "function",
+                    "function": {
+                        "name": name,
+                        "description": str(tool.get("description") or ""),
+                        "parameters": tool.get("inputSchema") or {"type": "object", "properties": {}},
+                    },
+                })
+            return result
+
+    def supports(self, name: str) -> bool:
+        with self._lock:
+            return name in self._tools
+
+    def call_tool(self, name: str, arguments: dict) -> dict:
+        with self._lock:
+            self.start()
+            if name not in self._tools:
+                raise SerenaError(f"Serena does not expose tool: {name}")
+            mapped = _map_value(arguments, self._to_serena_path)
+            result = self._rpc("tools/call", {"name": name, "arguments": mapped})
+            result = _map_value(result, self._to_model_path)
+            if result.get("isError"):
+                raise SerenaError(self._result_text(result) or f"Serena tool failed: {name}")
+            return result
+
+    @staticmethod
+    def _to_serena_path(value: str) -> str:
+        if value == "/host-workspace" or value.startswith("/host-workspace/"):
+            from .tools import _virtual_path
+            path, _namespace = _virtual_path(value, label="Serena path", allow_work_root=True)
+            return str(path)
+        return value
+
+    @staticmethod
+    def _to_model_path(value: str) -> str:
+        try:
+            from .config import settings
+            root = (settings.workspace_path / "work").resolve()
+            path = Path(value)
+            if path.is_absolute():
+                resolved = path.resolve()
+                if resolved == root:
+                    return "/host-workspace"
+                if root in resolved.parents:
+                    return "/host-workspace/" + resolved.relative_to(root).as_posix()
+        except (OSError, ValueError):
+            pass
+        return value
+
+    def close(self) -> None:
+        with self._lock:
+            process, self._process = self._process, None
+            self._tools = {}
+            self.initial_instructions = ""
+            if process is None:
+                return
+            try:
+                if process.stdin:
+                    process.stdin.close()
+            except OSError:
+                pass
+            try:
+                process.terminate()
+                process.wait(timeout=3)
+            except Exception:
+                try:
+                    process.kill()
+                    process.wait(timeout=2)
+                except Exception:
+                    pass
+
+
+class SerenaManager:
+    """Owns at most one lazy Serena process per active LocalAgent task."""
+
+    def __init__(self, client_factory=SerenaClient):
+        self._client_factory = client_factory
+        self._clients: dict[str, SerenaClient] = {}
+        self._lock = threading.RLock()
+
+    def get(self, task_id: str, project_root: str | Path) -> SerenaClient:
+        key = str(task_id)
+        root = str(Path(project_root).expanduser().resolve())
+        with self._lock:
+            client = self._clients.get(key)
+            if client and str(client.project_root) != root:
+                client.close()
+                self._clients.pop(key, None)
+                client = None
+            if client is None:
+                client = self._client_factory(root)
+                self._clients[key] = client
+            return client
+
+    def close_task(self, task_id: str) -> None:
+        with self._lock:
+            client = self._clients.pop(str(task_id), None)
+        if client:
+            client.close()
+
+    def close_all(self) -> None:
+        with self._lock:
+            clients = list(self._clients.values())
+            self._clients.clear()
+        for client in clients:
+            client.close()
+
+
+serena_manager = SerenaManager()
