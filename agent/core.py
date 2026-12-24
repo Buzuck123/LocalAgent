@@ -637,22 +637,21 @@ def _messages_with_tool_scope(messages: list[dict], tool_definitions: list[dict]
 
 def tools_for_task(goal: str, step_description: str = "", *, project_context_enabled: bool = False,
                    task_id: str | None = None, serena_role: str = "executor",
-                   include_all_serena: bool = False) -> list[dict]:
-    """Build the normal tool catalog plus live Serena schemas for a linked project task."""
+                   serena_enabled: bool = False, include_all_serena: bool = False) -> list[dict]:
+    """Build the normal tool catalog plus live Serena schemas for planned code tasks."""
     definitions = list(TOOL_DEFINITIONS)
     if not project_context_enabled:
         definitions = [
             item for item in definitions
             if item.get("function", {}).get("name") != "discover_project_context"
         ]
-        return definitions
-    if task_id:
+    if task_id and serena_enabled:
         try:
-            task = db.get_task(task_id) or {}
-            if task.get("project_id"):
+            if db.get_task(task_id):
                 client = serena_manager.get(task_id, _task_knowledge_host_root(task_id))
                 definitions.extend(client.list_tools(None if include_all_serena else serena_role))
         except Exception as exc:
+            # Serena is optional; the ordinary LocalAgent toolset remains usable.
             logger.warning("Serena unavailable for task %s: %s", task_id, exc)
     return definitions
 
@@ -2400,7 +2399,7 @@ def _dispatch_tool_for_task(name, arguments, task_id, idempotency_key=None,
     }
     if name not in builtin_names and task_id:
         task = db.get_task(task_id) or {}
-        if task.get("project_id"):
+        if task:
             try:
                 serena = serena_manager.get(task_id, _task_knowledge_host_root(task_id))
                 if serena.supports(name):
@@ -3455,7 +3454,7 @@ def _build_executor_stage_messages(messages, step, task_id, attachments=None):
         f"cd {root} &&. Never use Git outside this exact directory. Do not create commits, switch branches, reset, clean, rebase, or rewrite Git history; LocalAgent manages stage checkpoints."
     )
     task_record = db.get_task(task_id) or {}
-    if task_record.get("project_id"):
+    if task_record:
         try:
             serena = serena_manager.get(task_id, _task_knowledge_host_root(task_id))
             if serena.initial_instructions:
@@ -4220,7 +4219,7 @@ def _review_step(
     ]
     planner_serena = None
     planner_task = db.get_task(task_id) if task_id else None
-    if planner_task and planner_task.get("project_id"):
+    if planner_task:
         try:
             planner_serena = serena_manager.get(task_id, _task_knowledge_host_root(task_id))
             planner_tools.extend(planner_serena.list_tools("planner"))
@@ -6699,6 +6698,7 @@ class Agent:
                                 active_step_for_validation.get("description", "") if active_step_for_validation else "",
                                 project_context_enabled=(state.get("execution_mode") != "simple" and bool(task.get("project_id"))),
                                 task_id=task_id,
+                                serena_enabled=(state.get("execution_mode") != "simple"),
                                 include_all_serena=True,
                             )
                             # A live terminal operation owns the conversation's single
@@ -7364,6 +7364,7 @@ class Agent:
                     ),
                     task_id=task_id,
                     serena_role="executor",
+                    serena_enabled=(state.get("execution_mode") != "simple"),
                 )
                 state["available_tool_names"] = [item["function"]["name"] for item in current_tools]
                 active_step_for_prompt = current_step(plan)
