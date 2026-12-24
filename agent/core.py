@@ -25,6 +25,7 @@ from .attachments import ATTACHMENT_ROOT, model_message_content
 from .media_capabilities import model_supports_audio_input
 from . import project_knowledge
 from .context_builder import build_context_package
+from .serena import ROLE_TOOLS, serena_manager
 
 # Backward-compatible alias for existing integrations and regression tests.
 _model_supports_audio_input = model_supports_audio_input
@@ -634,14 +635,24 @@ def _messages_with_tool_scope(messages: list[dict], tool_definitions: list[dict]
     return result
 
 
-def tools_for_task(goal: str, step_description: str = "", *, project_context_enabled: bool = False) -> list[dict]:
-    """Expose the normal tool catalog and only enable Project Discovery for linked plan tasks."""
+def tools_for_task(goal: str, step_description: str = "", *, project_context_enabled: bool = False,
+                   task_id: str | None = None, serena_role: str = "executor",
+                   serena_enabled: bool = False, include_all_serena: bool = False) -> list[dict]:
+    """Build the normal tool catalog plus live Serena schemas for planned code tasks."""
     definitions = list(TOOL_DEFINITIONS)
     if not project_context_enabled:
         definitions = [
             item for item in definitions
             if item.get("function", {}).get("name") != "discover_project_context"
         ]
+    if task_id and serena_enabled:
+        try:
+            if db.get_task(task_id) and _task_has_code_files(task_id):
+                client = serena_manager.get(task_id, _task_knowledge_host_root(task_id))
+                definitions.extend(client.list_tools(None if include_all_serena else serena_role))
+        except Exception as exc:
+            # Serena is optional; the ordinary LocalAgent toolset remains usable.
+            logger.warning("Serena unavailable for task %s: %s", task_id, exc)
     return definitions
 
 
@@ -2381,6 +2392,34 @@ def _resume_pending_terminal_diagnostic(task_id, conversation_id, pending):
 def _dispatch_tool_for_task(name, arguments, task_id, idempotency_key=None,
                             context_messages=None, main_model=None, context_limit=None,
                             response_reserve_tokens=None):
+    builtin_names = {
+        item.get("function", {}).get("name")
+        for item in TOOL_DEFINITIONS
+        if isinstance(item, dict) and isinstance(item.get("function"), dict)
+    }
+    builtin_names.update({
+        "terminal", "terminal_start", "terminal_poll", "terminal_input",
+        "terminal_resize", "publish_file",
+    })
+    if name not in builtin_names and task_id:
+        task = db.get_task(task_id) or {}
+        if task and _task_has_code_files(task_id):
+            try:
+                serena = serena_manager.get(task_id, _task_knowledge_host_root(task_id))
+                if serena.supports(name):
+                    _record_tool_debug_trace(task_id, "tool_call", {"name": name, "arguments": arguments})
+                    started = time.monotonic()
+                    result = serena.call_tool(name, arguments)
+                    _record_tool_debug_trace(task_id, "tool_result", {
+                        "name": name, "duration_seconds": round(time.monotonic() - started, 3),
+                        "result": result,
+                    })
+                    return result
+            except Exception as exc:
+                _record_tool_debug_trace(task_id, "tool_error", {
+                    "name": name, "error_type": type(exc).__name__, "error": str(exc)[:2000],
+                })
+                raise
     if name == "ask_model":
         _record_tool_debug_trace(task_id, "tool_call", {"name": name, "arguments": arguments})
         started = time.monotonic()
@@ -3299,6 +3338,46 @@ def _task_knowledge_host_root(task_id: str) -> str:
     return str(_task_workspace_host_root(task, task_id))
 
 
+_SERENA_SOURCE_SUFFIXES = {
+    ".py", ".pyi", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts",
+    ".vue", ".svelte", ".astro", ".html", ".css", ".scss", ".less", ".java", ".kt",
+    ".kts", ".scala", ".groovy", ".go", ".rs", ".c", ".h", ".cc", ".cpp", ".cxx",
+    ".hpp", ".hh", ".cs", ".fs", ".fsx", ".vb", ".php", ".rb", ".swift", ".m",
+    ".mm", ".sh", ".bash", ".zsh", ".ps1", ".lua", ".pl", ".pm", ".r", ".R",
+    ".sql", ".ex", ".exs", ".erl", ".hrl", ".hs", ".lhs", ".elm", ".clj", ".cljs",
+    ".cljc", ".edn", ".dart", ".ipynb", ".gd", ".gds", ".v", ".sv", ".vhd", ".vhdl",
+}
+_SERENA_IGNORED_DIRS = {
+    ".git", ".serena", ".venv", "venv", "node_modules", "__pycache__", "dist",
+    "build", "target", ".next", ".cache", ".tox", ".mypy_cache", ".pytest_cache",
+    "vendor", "third_party", "Pods", ".gradle", ".idea", ".turbo", ".pnpm-store", "coverage",
+}
+
+
+def _task_has_code_files(task_id: str) -> bool:
+    """Avoid starting/indexing Serena for tasks whose workspace has no source code."""
+    root = Path(_task_knowledge_host_root(task_id))
+    if not root.is_dir():
+        return False
+    visited_files = 0
+    root_depth = len(root.parts)
+    for current, directories, filenames in os.walk(root):
+        depth = len(Path(current).parts) - root_depth
+        if depth >= 6:
+            directories[:] = []
+        else:
+            directories[:] = [
+                name for name in directories
+                if name not in _SERENA_IGNORED_DIRS and not (Path(current) / name).is_symlink()
+            ]
+        visited_files += len(filenames)
+        if any(Path(filename).suffix.lower() in _SERENA_SOURCE_SUFFIXES for filename in filenames):
+            return True
+        if visited_files >= 5000:
+            return False
+    return False
+
+
 def _update_project_knowledge_after_stage(
     task_id, stage, executor_report, plan, reasoning=True, planner_model="bonsai2.5-27b"
 ):
@@ -3418,6 +3497,18 @@ def _build_executor_stage_messages(messages, step, task_id, attachments=None):
         "Use absolute paths under this directory or prefix shell commands with "
         f"cd {root} &&. Never use Git outside this exact directory. Do not create commits, switch branches, reset, clean, rebase, or rewrite Git history; LocalAgent manages stage checkpoints."
     )
+    task_record = db.get_task(task_id) or {}
+    if task_record and _task_has_code_files(task_id):
+        try:
+            serena = serena_manager.get(task_id, _task_knowledge_host_root(task_id))
+            if serena.initial_instructions:
+                system += (
+                    "\n\nSerena Instructions Manual (follow its tool usage guidance):\n"
+                    + serena.initial_instructions
+                    + "\n\nLocalAgent role: you are the Executor. Use Serena for relevant semantic navigation, diagnostics, and symbol-level edits. Do not use Serena memory, shell, or basic file read/write tools; LocalAgent provides those separately."
+                )
+        except Exception as exc:
+            logger.warning("Serena unavailable while preparing Executor stage %s: %s", task_id, exc)
     prompt = {
         "context_package": step.get("context_package") or "",
         "stage": step.get("description"),
@@ -4170,6 +4261,20 @@ def _review_step(
         and isinstance(item.get("function"), dict)
         and item["function"].get("name") == "terminal"
     ]
+    planner_serena = None
+    planner_task = db.get_task(task_id) if task_id else None
+    if planner_task and _task_has_code_files(task_id):
+        try:
+            planner_serena = serena_manager.get(task_id, _task_knowledge_host_root(task_id))
+            planner_tools.extend(planner_serena.list_tools("planner"))
+            if planner_serena.initial_instructions:
+                planner_messages[0]["content"] += (
+                    "\n\nSerena Instructions Manual (follow its tool usage guidance):\n"
+                    + planner_serena.initial_instructions
+                    + "\n\nLocalAgent role: inspect project architecture, references, implementations, and diagnostics. Symbol-level edits are permitted when needed to correct a verified issue; otherwise leave implementation to Executor. Do not use Serena memory, shell, or basic file read/write tools; LocalAgent provides those separately."
+                )
+        except Exception as exc:
+            logger.warning("Serena unavailable during Planner review for task %s: %s", task_id, exc)
     last_error = None
     for _ in range(max_attempts):
         try:
@@ -4193,8 +4298,10 @@ def _review_step(
                     function = call.get("function", {}) if isinstance(call, dict) else {}
                     tool_name = str(function.get("name") or "")
                     arguments, arguments_error = _parse_tool_arguments(function.get("arguments", {}))
-                    if tool_name != "terminal":
-                        tool_result = {"ok": False, "error": "Planner review may use terminal for checking only; project implementation belongs to Executor."}
+                    if tool_name != "terminal" and not (
+                        planner_serena is not None and planner_serena.supports(tool_name)
+                    ):
+                        tool_result = {"ok": False, "error": "Planner review may use terminal and Serena project inspection; project implementation belongs to Executor."}
                     elif arguments_error:
                         tool_result = {"ok": False, "error": arguments_error}
                     elif not task_id:
@@ -4288,22 +4395,67 @@ def _review_step(
     raise ValueError(f"Could not obtain a valid stage decision after {max_attempts} attempts: {last_error}")
 
 
-def _create_plan_with_retries(user_message, max_attempts=3, reasoning=True, attachments=None, model="bonsai2.5-27b"):
+def _planner_chat_with_tool_loop(messages, tool_definitions, tool_executor, *, reasoning=True, model=None):
+    """Allow Planner to inspect the project while preparing a plan."""
+    if not tool_definitions or not callable(tool_executor):
+        return _planner_chat_with_reasoning_fallback(messages, None, reasoning=reasoning, model=model)
+    for index in range(12):
+        response = _planner_chat_with_reasoning_fallback(
+            messages, tool_definitions, reasoning=reasoning, model=model,
+        )
+        assistant = response.get("message", {}) if isinstance(response, dict) else {}
+        assistant = assistant if isinstance(assistant, dict) else {}
+        tool_calls = assistant.get("tool_calls") or []
+        if not tool_calls:
+            return response
+        messages.append({
+            "role": "assistant",
+            "content": str(assistant.get("content") or ""),
+            "tool_calls": tool_calls,
+        })
+        for call_index, call in enumerate(tool_calls):
+            function = call.get("function", {}) if isinstance(call, dict) else {}
+            function = function if isinstance(function, dict) else {}
+            name = str(function.get("name") or "")
+            arguments, error = _parse_tool_arguments(function.get("arguments", {}))
+            if error:
+                result = {"ok": False, "error": error}
+            else:
+                try:
+                    result = tool_executor(name, arguments)
+                except Exception as exc:
+                    result = {"ok": False, "error": f"{type(exc).__name__}: {str(exc)[:1200]}"}
+            messages.append({
+                "role": "tool",
+                "tool_name": name,
+                "tool_call_id": str(call.get("id") or f"planner-plan-{index}-{call_index}"),
+                "content": json.dumps(result, ensure_ascii=False, default=str),
+            })
+    raise ValueError("Planner exceeded the Serena tool-call limit while preparing the plan")
+
+
+def _create_plan_with_retries(user_message, max_attempts=3, reasoning=True, attachments=None, model="bonsai2.5-27b",
+                             tool_definitions=None, tool_executor=None, serena_instructions=""):
     """Ask for a valid plan, keeping validation retries in one Planner dialogue."""
     normalize_dependencies = (
         "Create a NEW plan only for the remaining work" in user_message
     )
+    planner_system_prompt = PLAN_SYSTEM_PROMPT
+    if serena_instructions.strip():
+        planner_system_prompt += (
+            "\n\nSerena Instructions Manual (follow its tool usage guidance):\n"
+            + serena_instructions.strip()
+            + "\n\nLocalAgent role: you are the Planner. Inspect project architecture, symbols, references, implementations, and diagnostics to prepare a grounded plan. Prefer read-only navigation during planning; use symbol-level edits only when explicitly necessary and safe. Do not use Serena memory, shell, or basic file read/write tools; LocalAgent provides those separately."
+        )
     planner_messages = [
-        {"role": "system", "content": PLAN_SYSTEM_PROMPT},
+        {"role": "system", "content": planner_system_prompt},
         {"role": "user", "content": user_message, **({"attachments": attachments} if attachments else {})},
     ]
     last_error = None
     for attempt in range(1, max_attempts + 1):
-        response = _planner_chat_with_reasoning_fallback(
-            planner_messages,
-            None,
-            reasoning=reasoning,
-            model=model,
+        response = _planner_chat_with_tool_loop(
+            planner_messages, tool_definitions, tool_executor,
+            reasoning=reasoning, model=model,
         )
         content = response.get("message", {}).get("content", "")
         planner_messages.append({"role": "assistant", "content": str(content or "")})
@@ -5732,6 +5884,7 @@ class Agent:
             _CURRENT_MODEL_CONTEXT.set(int(pinned_context))
             return self._run_unified_task_impl(task_id, control)
         finally:
+            serena_manager.close_task(task_id)
             if task_client_token is not None:
                 _CURRENT_TASK_CLIENT.reset(task_client_token)
             _CURRENT_MODEL_CONTEXT.reset(context_token)
@@ -6058,10 +6211,24 @@ class Agent:
                         }])
                     else:
                         set_activity("Составляю план задачи")
+                        planner_serena_tools = None
+                        planner_serena_executor = None
+                        planner_serena_instructions = ""
+                        try:
+                            if _task_has_code_files(task_id):
+                                planning_serena = serena_manager.get(task_id, _task_knowledge_host_root(task_id))
+                                planner_serena_tools = planning_serena.list_tools("planner")
+                                planner_serena_executor = planning_serena.call_tool
+                                planner_serena_instructions = planning_serena.initial_instructions
+                        except Exception as serena_exc:
+                            logger.warning("Serena unavailable during initial planning for task %s: %s", task_id, serena_exc)
                         plan = _create_plan_with_retries(
                             task["user_message"], reasoning=reasoning,
                             attachments=task.get("attachments", []),
                             model=checkpoint.get("planner_model") or "bonsai2.5-27b",
+                            tool_definitions=planner_serena_tools,
+                            tool_executor=planner_serena_executor,
+                            serena_instructions=planner_serena_instructions,
                         )
                         # Only an explicitly selected Project owns a shared project root.
                         # Otherwise _task_project_root() creates the standalone /tasks root.
@@ -6503,6 +6670,28 @@ class Agent:
                             )
                             executor_model = str(state.get("executor_model") or "qwen3.5:9b")
                             executor_context_limit, _executor_predict = _model_context_budget(executor_model, checkpoint)
+                            context_serena = None
+                            context_serena_tools = []
+                            context_serena_instructions = ""
+                            try:
+                                if _task_has_code_files(task_id):
+                                    context_serena = serena_manager.get(task_id, _task_knowledge_host_root(task_id))
+                                    context_serena_tools = context_serena.list_tools("context_builder")
+                                    context_serena_instructions = (
+                                        context_serena.initial_instructions
+                                        + "\n\nLocalAgent role: you are the Context Builder. Use only semantic navigation and diagnostics. Do not edit code or use Serena memory, shell, or basic file read/write tools."
+                                    )
+                            except Exception as serena_exc:
+                                logger.warning("Serena unavailable to Context Builder for task %s: %s", task_id, serena_exc)
+
+                            def context_tool_executor(tool_name, tool_arguments):
+                                if tool_name not in ROLE_TOOLS["context_builder"]:
+                                    return {"ok": False, "error": "Context Builder has read-only Serena access; this operation is not available to its role."}
+                                try:
+                                    return context_serena.call_tool(tool_name, tool_arguments)
+                                except Exception as tool_exc:
+                                    return {"ok": False, "error": f"{type(tool_exc).__name__}: {str(tool_exc)[:1200]}"}
+
                             active_stage_for_context["context_package"] = build_context_package(
                                 lambda prompt_messages, prompt_tools=None: _planner_chat_with_reasoning_fallback(
                                     prompt_messages, prompt_tools, reasoning=reasoning,
@@ -6512,6 +6701,9 @@ class Agent:
                                 max_chars=1_000_000,
                                 token_budget=max(1, int(executor_context_limit * 0.20)),
                                 model=executor_model,
+                                tool_definitions=context_serena_tools,
+                                tool_executor=context_tool_executor if context_serena else None,
+                                serena_instructions=context_serena_instructions,
                             )
                         except Exception as context_exc:
                             # A project stage must not silently proceed without its
@@ -6611,6 +6803,10 @@ class Agent:
                             available_for_validation = tools_for_task(
                                 task.get("user_message", ""),
                                 active_step_for_validation.get("description", "") if active_step_for_validation else "",
+                                project_context_enabled=(state.get("execution_mode") != "simple" and bool(task.get("project_id"))),
+                                task_id=task_id,
+                                serena_enabled=True,
+                                include_all_serena=True,
                             )
                             # A live terminal operation owns the conversation's single
                             # persistent Bash session. Only terminal control calls may
@@ -7273,7 +7469,34 @@ class Agent:
                     project_context_enabled=(
                         state.get("execution_mode") != "simple" and bool(task.get("project_id"))
                     ),
+                    task_id=task_id,
+                    serena_role="executor",
+                    serena_enabled=True,
                 )
+                if any(
+                    item.get("function", {}).get("name") in ROLE_TOOLS["executor"]
+                    for item in current_tools if isinstance(item, dict)
+                ) and not any(
+                    isinstance(message, dict)
+                    and message.get("role") == "system"
+                    and "Serena Instructions Manual" in str(message.get("content") or "")
+                    for message in messages
+                ):
+                    try:
+                        direct_serena = serena_manager.get(task_id, _task_knowledge_host_root(task_id))
+                        if direct_serena.initial_instructions:
+                            instruction_message = {
+                                "role": "system",
+                                "content": (
+                                    "Serena Instructions Manual (follow its tool usage guidance):\n"
+                                    + direct_serena.initial_instructions
+                                    + "\n\nLocalAgent role: you are the Executor. Use Serena for relevant semantic navigation, diagnostics, and symbol-level edits. Do not use Serena memory, shell, or basic file read/write tools; LocalAgent provides those separately."
+                                ),
+                            }
+                            insert_at = 1 if messages and messages[0].get("role") == "system" else 0
+                            messages.insert(insert_at, instruction_message)
+                    except Exception as serena_exc:
+                        logger.warning("Serena instructions unavailable for task %s: %s", task_id, serena_exc)
                 state["available_tool_names"] = [item["function"]["name"] for item in current_tools]
                 active_step_for_prompt = current_step(plan)
                 continuation_prompt = (
