@@ -23,6 +23,7 @@ def test_serena_role_tool_filtering_preserves_original_schemas():
         for name in names
     }
 
+    assert len(ROLE_TOOLS["planner"]) == 14
     planner = client.list_tools("planner")
     executor = client.list_tools("executor")
     builder = client.list_tools("context_builder")
