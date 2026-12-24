@@ -73,3 +73,34 @@ def test_serena_manager_reuses_and_closes_task_client():
     assert replacement is not first
     manager.close_all()
     assert replacement.closed
+
+
+
+def test_optional_symbol_diagnostics_are_enabled_without_fixed_tools(tmp_path):
+    project_root = tmp_path / "project"
+    config_dir = project_root / ".serena"
+    config_dir.mkdir(parents=True)
+    config_path = config_dir / "project.yml"
+    config_path.write_text(
+        "project_name: sample\\nfixed_tools: []\\nincluded_optional_tools: []\\n",
+        encoding="utf-8",
+    )
+
+    client = SerenaClient(project_root)
+    assert client._enable_optional_diagnostic_tool() is True
+    updated = config_path.read_text(encoding="utf-8")
+    assert "get_diagnostics_for_symbol" in updated
+    assert "fixed_tools: []" in updated
+
+
+def test_optional_symbol_diagnostics_do_not_override_fixed_tools(tmp_path):
+    project_root = tmp_path / "project"
+    config_dir = project_root / ".serena"
+    config_dir.mkdir(parents=True)
+    config_path = config_dir / "project.yml"
+    original = "project_name: sample\\nfixed_tools: [find_symbol]\\nincluded_optional_tools: []\\n"
+    config_path.write_text(original, encoding="utf-8")
+
+    client = SerenaClient(project_root)
+    assert client._enable_optional_diagnostic_tool() is False
+    assert config_path.read_text(encoding="utf-8") == original
