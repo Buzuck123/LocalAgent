@@ -64,6 +64,8 @@ def test_ask_model_attaches_supported_container_text_file(monkeypatch):
     auxiliary_client = object()
     monkeypatch.setattr(core, "client", object())
     monkeypatch.setattr(core, "llama_cpp_aux_client", auxiliary_client)
+    from agent import sandbox_manager as sandbox_manager_module
+    monkeypatch.setattr(sandbox_manager_module.sandbox_manager, "inspect_path", lambda *args: "file")
     monkeypatch.setattr(tools, "load_file_for_model", fake_load)
     monkeypatch.setattr(core, "_client_chat", fake_chat)
     result = core._ask_model_tool(
@@ -84,6 +86,8 @@ def test_ask_model_rejects_unsupported_file_type_before_download(monkeypatch):
     def should_not_load(*args, **kwargs):
         raise AssertionError("unsupported file must be rejected before download")
 
+    from agent import sandbox_manager as sandbox_manager_module
+    monkeypatch.setattr(sandbox_manager_module.sandbox_manager, "inspect_path", lambda *args: "file")
     monkeypatch.setattr(tools, "load_file_for_model", should_not_load)
     with pytest.raises(ValueError, match="Формат файла"):
         core._ask_model_tool(
@@ -139,6 +143,8 @@ def test_ask_model_is_advertised_with_only_prompt_and_optional_file():
 
 def test_ask_model_rejects_input_above_shared_32k_budget(monkeypatch):
     monkeypatch.setattr(core, "estimate_tokens", lambda messages, model=None: 33001)
+    from agent import sandbox_manager as sandbox_manager_module
+    monkeypatch.setattr(sandbox_manager_module.sandbox_manager, "inspect_path", lambda *args: "file")
     monkeypatch.setattr(
         tools, "load_file_for_model",
         lambda path, *, conversation_id: {
@@ -194,3 +200,37 @@ def test_ask_model_does_not_start_gemma_if_ollama_unload_fails(monkeypatch):
             context_messages=[], main_model="qwen35-9b", context_limit=65536,
         )
     assert not called
+
+def test_ask_model_explains_that_directory_is_not_a_file(monkeypatch):
+    def should_not_load(*args, **kwargs):
+        raise AssertionError("a directory must be rejected before file loading")
+
+    from agent import sandbox_manager as sandbox_manager_module
+    monkeypatch.setattr(sandbox_manager_module.sandbox_manager, "inspect_path", lambda *args: "directory")
+    monkeypatch.setattr(tools, "load_file_for_model", should_not_load)
+
+    with pytest.raises(ValueError, match="каталог, а не файл") as exc:
+        core._ask_model_tool(
+            {"prompt": "Review this folder", "file": "/workspace/game_logic"},
+            conversation_id="conversation-directory",
+            context_messages=[],
+            main_model="qwen3.5:9b",
+            context_limit=32768,
+        )
+
+    assert "путь к нужному файлу" in str(exc.value)
+
+
+def test_ask_model_reports_missing_path_separately(monkeypatch):
+    from agent import sandbox_manager as sandbox_manager_module
+    monkeypatch.setattr(sandbox_manager_module.sandbox_manager, "inspect_path", lambda *args: "missing")
+
+    with pytest.raises(FileNotFoundError, match="Файл не найден в контейнере"):
+        core._ask_model_tool(
+            {"prompt": "Review", "file": "/workspace/missing.js"},
+            conversation_id="conversation-missing",
+            context_messages=[],
+            main_model="qwen3.5:9b",
+            context_limit=32768,
+        )
+
