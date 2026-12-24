@@ -47,6 +47,8 @@ def test_ask_model_includes_text_and_document_visuals(monkeypatch, tmp_path):
     image_path = tmp_path / "page1.jpg"
     Image.new("RGB", (20, 20), "white").save(image_path)
     monkeypatch.setattr(core, "client", object())
+    from agent import sandbox_manager as sandbox_manager_module
+    monkeypatch.setattr(sandbox_manager_module.sandbox_manager, "inspect_path", lambda *args: "file")
 
     def fake_load(path, *, conversation_id):
         return {
