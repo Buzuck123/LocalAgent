@@ -7471,9 +7471,9 @@ class Agent:
                             instruction_message = {
                                 "role": "system",
                                 "content": (
-                                    "Serena Instructions Manual (follow its tool usage guidance):\\n"
+                                    "Serena Instructions Manual (follow its tool usage guidance):\n"
                                     + direct_serena.initial_instructions
-                                    + "\\n\\nLocalAgent role: you are the Executor. Use Serena for relevant semantic navigation, diagnostics, and symbol-level edits. Do not use Serena memory, shell, or basic file read/write tools; LocalAgent provides those separately."
+                                    + "\n\nLocalAgent role: you are the Executor. Use Serena for relevant semantic navigation, diagnostics, and symbol-level edits. Do not use Serena memory, shell, or basic file read/write tools; LocalAgent provides those separately."
                                 ),
                             }
                             insert_at = 1 if messages and messages[0].get("role") == "system" else 0
