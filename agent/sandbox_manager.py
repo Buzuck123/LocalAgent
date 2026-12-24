@@ -1597,6 +1597,24 @@ print(json.dumps(result))
             result["command"] = command
             return result
 
+    def inspect_path(self, conversation_id: str, source_path: str) -> str:
+        """Classify a container path without downloading its contents."""
+        if not isinstance(source_path, str) or not source_path.startswith("/") or "\\x00" in source_path:
+            raise ValueError("source_path must be an absolute container path")
+        quoted = shlex.quote(source_path)
+        command = (
+            f"if test -d {quoted}; then printf directory; "
+            f"elif test -f {quoted} && test -r {quoted}; then printf file; "
+            f"elif test -e {quoted}; then printf other; else printf missing; fi"
+        )
+        with self._lock_for(conversation_id):
+            self.ensure_session_idle(conversation_id)
+            runtime = self.get_runtime(conversation_id)
+            result = runtime.run(command, session="main", timeout=20)
+        if result.get("exit_code") != 0:
+            raise SandboxError("Could not inspect the container path")
+        return str(result.get("stdout", "")).strip()
+
     def download_file(self, conversation_id: str, source_path: str, target_path: str | Path, *, max_bytes: int | None = None) -> Path:
         """Copy a readable regular container file through bounded base64 chunks."""
         import base64
