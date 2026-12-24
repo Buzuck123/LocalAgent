@@ -198,7 +198,7 @@ def test_serena_client_performs_mcp_stdio_handshake_and_tool_call(tmp_path):
                         else:
                             result = {}
                         response = {"jsonrpc": "2.0", "id": request["id"], "result": result}
-                        os.write(server_write, json.dumps(response).encode("utf-8") + b"\\n")
+                        os.write(server_write, json.dumps(response).encode("utf-8") + b"\n")
                 self._exit_code = 0
                 os.close(server_write)
 
