@@ -4351,22 +4351,67 @@ def _review_step(
     raise ValueError(f"Could not obtain a valid stage decision after {max_attempts} attempts: {last_error}")
 
 
-def _create_plan_with_retries(user_message, max_attempts=3, reasoning=True, attachments=None, model="bonsai2.5-27b"):
+def _planner_chat_with_tool_loop(messages, tool_definitions, tool_executor, *, reasoning=True, model=None):
+    """Allow Planner to inspect the project while preparing a plan."""
+    if not tool_definitions or not callable(tool_executor):
+        return _planner_chat_with_reasoning_fallback(messages, None, reasoning=reasoning, model=model)
+    for index in range(12):
+        response = _planner_chat_with_reasoning_fallback(
+            messages, tool_definitions, reasoning=reasoning, model=model,
+        )
+        assistant = response.get("message", {}) if isinstance(response, dict) else {}
+        assistant = assistant if isinstance(assistant, dict) else {}
+        tool_calls = assistant.get("tool_calls") or []
+        if not tool_calls:
+            return response
+        messages.append({
+            "role": "assistant",
+            "content": str(assistant.get("content") or ""),
+            "tool_calls": tool_calls,
+        })
+        for call_index, call in enumerate(tool_calls):
+            function = call.get("function", {}) if isinstance(call, dict) else {}
+            function = function if isinstance(function, dict) else {}
+            name = str(function.get("name") or "")
+            arguments, error = _parse_tool_arguments(function.get("arguments", {}))
+            if error:
+                result = {"ok": False, "error": error}
+            else:
+                try:
+                    result = tool_executor(name, arguments)
+                except Exception as exc:
+                    result = {"ok": False, "error": f"{type(exc).__name__}: {str(exc)[:1200]}"}
+            messages.append({
+                "role": "tool",
+                "tool_name": name,
+                "tool_call_id": str(call.get("id") or f"planner-plan-{index}-{call_index}"),
+                "content": json.dumps(result, ensure_ascii=False, default=str),
+            })
+    raise ValueError("Planner exceeded the Serena tool-call limit while preparing the plan")
+
+
+def _create_plan_with_retries(user_message, max_attempts=3, reasoning=True, attachments=None, model="bonsai2.5-27b",
+                             tool_definitions=None, tool_executor=None, serena_instructions=""):
     """Ask for a valid plan, keeping validation retries in one Planner dialogue."""
     normalize_dependencies = (
         "Create a NEW plan only for the remaining work" in user_message
     )
+    planner_system_prompt = PLAN_SYSTEM_PROMPT
+    if serena_instructions.strip():
+        planner_system_prompt += (
+            "\\n\\nSerena Instructions Manual (follow its tool usage guidance):\\n"
+            + serena_instructions.strip()
+            + "\\n\\nLocalAgent role: you are the Planner. Inspect project architecture, symbols, references, implementations, and diagnostics to prepare a grounded plan. Do not edit source files while planning."
+        )
     planner_messages = [
-        {"role": "system", "content": PLAN_SYSTEM_PROMPT},
+        {"role": "system", "content": planner_system_prompt},
         {"role": "user", "content": user_message, **({"attachments": attachments} if attachments else {})},
     ]
     last_error = None
     for attempt in range(1, max_attempts + 1):
-        response = _planner_chat_with_reasoning_fallback(
-            planner_messages,
-            None,
-            reasoning=reasoning,
-            model=model,
+        response = _planner_chat_with_tool_loop(
+            planner_messages, tool_definitions, tool_executor,
+            reasoning=reasoning, model=model,
         )
         content = response.get("message", {}).get("content", "")
         planner_messages.append({"role": "assistant", "content": str(content or "")})
@@ -6122,10 +6167,25 @@ class Agent:
                         }])
                     else:
                         set_activity("Составляю план задачи")
+                        planner_serena_tools = None
+                        planner_serena_executor = None
+                        planner_serena_instructions = ""
+                        try:
+                            planner_project_root = Path(_task_knowledge_host_root(task_id))
+                            planner_project_root.mkdir(parents=True, exist_ok=True)
+                            planning_serena = serena_manager.get(task_id, planner_project_root)
+                            planner_serena_tools = planning_serena.list_tools("planner")
+                            planner_serena_executor = planning_serena.call_tool
+                            planner_serena_instructions = planning_serena.initial_instructions
+                        except Exception as serena_exc:
+                            logger.warning("Serena unavailable during initial planning for task %s: %s", task_id, serena_exc)
                         plan = _create_plan_with_retries(
                             task["user_message"], reasoning=reasoning,
                             attachments=task.get("attachments", []),
                             model=checkpoint.get("planner_model") or "bonsai2.5-27b",
+                            tool_definitions=planner_serena_tools,
+                            tool_executor=planner_serena_executor,
+                            serena_instructions=planner_serena_instructions,
                         )
                         # Only an explicitly selected Project owns a shared project root.
                         # Otherwise _task_project_root() creates the standalone /tasks root.
