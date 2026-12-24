@@ -3346,6 +3346,7 @@ _SERENA_SOURCE_SUFFIXES = {
 _SERENA_IGNORED_DIRS = {
     ".git", ".serena", ".venv", "venv", "node_modules", "__pycache__", "dist",
     "build", "target", ".next", ".cache", ".tox", ".mypy_cache", ".pytest_cache",
+    "vendor", "third_party", "Pods", ".gradle", ".idea", ".turbo", ".pnpm-store", "coverage",
 }
 
 
@@ -3354,13 +3355,22 @@ def _task_has_code_files(task_id: str) -> bool:
     root = Path(_task_knowledge_host_root(task_id))
     if not root.is_dir():
         return False
+    visited_files = 0
+    root_depth = len(root.parts)
     for current, directories, filenames in os.walk(root):
-        directories[:] = [
-            name for name in directories
-            if name not in _SERENA_IGNORED_DIRS and not (Path(current) / name).is_symlink()
-        ]
+        depth = len(Path(current).parts) - root_depth
+        if depth >= 6:
+            directories[:] = []
+        else:
+            directories[:] = [
+                name for name in directories
+                if name not in _SERENA_IGNORED_DIRS and not (Path(current) / name).is_symlink()
+            ]
+        visited_files += len(filenames)
         if any(Path(filename).suffix.lower() in _SERENA_SOURCE_SUFFIXES for filename in filenames):
             return True
+        if visited_files >= 5000:
+            return False
     return False
 
 
