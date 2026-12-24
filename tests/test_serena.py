@@ -1,3 +1,7 @@
+import json
+import os
+import subprocess
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -161,3 +165,71 @@ def test_context_builder_uses_read_only_serena_tools():
     assert package == "Relevant symbol: InputHandler."
     assert executed == [("find_symbol", {"name_path": "InputHandler"})]
     assert observed_tools == [tool_definitions, tool_definitions]
+
+
+
+def test_serena_client_performs_mcp_stdio_handshake_and_tool_call(tmp_path):
+    class FakeProcess:
+        def __init__(self):
+            client_read, client_write = os.pipe()
+            server_read, server_write = os.pipe()
+            self.stdin = os.fdopen(client_write, "wb", buffering=0)
+            self.stdout = os.fdopen(server_read, "rb", buffering=0)
+            self._exit_code = None
+
+            def serve():
+                with os.fdopen(client_read, "rb") as requests:
+                    for line in requests:
+                        request = json.loads(line.decode("utf-8"))
+                        method = request.get("method")
+                        if "id" not in request:
+                            continue
+                        if method == "initialize":
+                            result = {"protocolVersion": "2024-11-05", "capabilities": {}}
+                        elif method == "tools/list":
+                            result = {"tools": [
+                                {"name": "initial_instructions", "description": "Manual", "inputSchema": {"type": "object", "properties": {}}},
+                                {"name": "find_symbol", "description": "Find a symbol", "inputSchema": {"type": "object", "properties": {"name_path": {"type": "string"}}}},
+                                {"name": "get_diagnostics_for_symbol", "description": "Symbol diagnostics", "inputSchema": {"type": "object", "properties": {}}},
+                            ]}
+                        elif method == "tools/call":
+                            tool_name = request["params"]["name"]
+                            result = {"content": [{"type": "text", "text": "Serena manual" if tool_name == "initial_instructions" else "Symbol found"}]}
+                        else:
+                            result = {}
+                        response = {"jsonrpc": "2.0", "id": request["id"], "result": result}
+                        os.write(server_write, json.dumps(response).encode("utf-8") + b"\\n")
+                self._exit_code = 0
+                os.close(server_write)
+
+            self._thread = threading.Thread(target=serve, daemon=True)
+            self._thread.start()
+
+        def poll(self):
+            return self._exit_code
+
+        def wait(self, timeout=None):
+            self._thread.join(timeout)
+            if self._thread.is_alive():
+                raise subprocess.TimeoutExpired("fake-serena", timeout)
+            return self._exit_code
+
+        def terminate(self):
+            self.stdin.close()
+
+        def kill(self):
+            self.stdin.close()
+
+    project_root = tmp_path / "project"
+    project_root.mkdir()
+    client = SerenaClient(project_root, command="/bin/true", popen=lambda *args, **kwargs: FakeProcess())
+
+    definitions = client.list_tools("planner")
+    assert [item["function"]["name"] for item in definitions] == [
+        "find_symbol", "get_diagnostics_for_symbol",
+    ]
+    assert client.initial_instructions == "Serena manual"
+    result = client.call_tool("find_symbol", {"name_path": "InputHandler"})
+    assert result["content"][0]["text"] == "Symbol found"
+    client.close()
+    assert not client.running
