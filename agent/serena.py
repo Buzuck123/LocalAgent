@@ -313,6 +313,13 @@ class SerenaClient:
             return [self._map_result_paths(item, key) for item in value]
         if not isinstance(value, str):
             return value
+        if key == "text":
+            try:
+                parsed = json.loads(value)
+                if isinstance(parsed, (dict, list)):
+                    return json.dumps(self._map_result_paths(parsed), ensure_ascii=False, default=str)
+            except json.JSONDecodeError:
+                pass
         mapped = self._to_model_path(value)
         if mapped != value or key not in {"relative_path", "file_path", "path"}:
             return mapped
