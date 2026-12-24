@@ -5,6 +5,7 @@ from the live MCP server; this module only applies role-based advertisement.
 """
 from __future__ import annotations
 
+import atexit
 import json
 import logging
 import os
@@ -428,3 +429,4 @@ class SerenaManager:
 
 
 serena_manager = SerenaManager()
+atexit.register(serena_manager.close_all)
