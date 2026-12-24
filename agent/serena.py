@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import select
 import shutil
 import subprocess
@@ -78,6 +79,7 @@ class SerenaClient:
         self._lock = threading.RLock()
         self._next_id = 0
         self._read_buffer = b""
+        self._optional_restart_done = False
         self._tools: dict[str, dict] = {}
         self.initial_instructions = ""
 
@@ -122,6 +124,17 @@ class SerenaClient:
                 }
                 if not self._tools:
                     raise SerenaError("Serena MCP server returned no tools")
+                if (
+                    "get_diagnostics_for_symbol" not in self._tools
+                    and not self._optional_restart_done
+                    and self._enable_optional_diagnostic_tool()
+                ):
+                    # Serena auto-generates project.yml during startup. Enable
+                    # this one useful optional LSP diagnostic, then reload config.
+                    self._optional_restart_done = True
+                    self.close()
+                    self.start()
+                    return
                 if "initial_instructions" in self._tools:
                     result = self._rpc("tools/call", {
                         "name": "initial_instructions", "arguments": {},
@@ -130,6 +143,39 @@ class SerenaClient:
             except Exception:
                 self.close()
                 raise
+
+    def _enable_optional_diagnostic_tool(self) -> bool:
+        config_path = self.project_root / ".serena" / "project.yml"
+        if not config_path.is_file() or config_path.is_symlink():
+            return False
+        try:
+            content = config_path.read_text(encoding="utf-8")
+            if re.search(r"(?m)^fixed_tools:\\s*\\[\\s*[^]\\s]", content):
+                return False
+            if re.search(r"(?m)^included_optional_tools:\\s*\\[[^]]*get_diagnostics_for_symbol", content):
+                return False
+            empty = re.search(r"(?m)^included_optional_tools:\\s*\\[\\s*\\]\\s*$", content)
+            if empty:
+                updated = content[:empty.start()] + (
+                    "included_optional_tools:\\n  - get_diagnostics_for_symbol"
+                ) + content[empty.end():]
+            else:
+                key = re.search(r"(?m)^included_optional_tools:\\s*$", content)
+                if key:
+                    updated = content[:key.end()] + (
+                        "\\n  - get_diagnostics_for_symbol"
+                    ) + content[key.end():]
+                else:
+                    updated = content.rstrip() + (
+                        "\\n\\nincluded_optional_tools:\\n  - get_diagnostics_for_symbol\\n"
+                    )
+            if updated == content:
+                return False
+            config_path.write_text(updated, encoding="utf-8")
+            return True
+        except OSError:
+            logger.warning("Could not enable Serena's optional symbol diagnostics in %s", config_path, exc_info=True)
+            return False
 
     def _read_message(self) -> dict:
         process = self._process
