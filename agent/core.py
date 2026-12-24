@@ -4228,7 +4228,7 @@ def _review_step(
                 planner_messages[0]["content"] += (
                     "\n\nSerena Instructions Manual (follow its tool usage guidance):\n"
                     + planner_serena.initial_instructions
-                    + "\n\nLocalAgent role: inspect and review project code; do not implement changes during stage review."
+                    + "\n\nLocalAgent role: inspect project architecture, references, implementations, and diagnostics. Symbol-level edits are permitted when needed to correct a verified issue; otherwise leave implementation to Executor."
                 )
         except Exception as exc:
             logger.warning("Serena unavailable during Planner review for task %s: %s", task_id, exc)
