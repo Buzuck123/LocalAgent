@@ -3460,9 +3460,9 @@ def _build_executor_stage_messages(messages, step, task_id, attachments=None):
             serena = serena_manager.get(task_id, _task_knowledge_host_root(task_id))
             if serena.initial_instructions:
                 system += (
-                    "\\n\\nSerena Instructions Manual (follow its tool usage guidance):\\n"
+                    "\n\nSerena Instructions Manual (follow its tool usage guidance):\n"
                     + serena.initial_instructions
-                    + "\\n\\nLocalAgent role: you are the Executor. Use Serena for relevant semantic navigation, diagnostics, and symbol-level edits. Do not use Serena memory, shell, or basic file read/write tools; LocalAgent provides those separately."
+                    + "\n\nLocalAgent role: you are the Executor. Use Serena for relevant semantic navigation, diagnostics, and symbol-level edits. Do not use Serena memory, shell, or basic file read/write tools; LocalAgent provides those separately."
                 )
         except Exception as exc:
             logger.warning("Serena unavailable while preparing Executor stage %s: %s", task_id, exc)
