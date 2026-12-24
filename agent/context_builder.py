@@ -75,7 +75,7 @@ def build_context_package(llm_call, knowledge: str, stage: dict,
         )
     system_prompt = SYSTEM_PROMPT
     if serena_instructions.strip():
-        system_prompt += "\\n\\nSerena Instructions Manual (follow its tool usage guidance):\\n" + serena_instructions.strip()
+        system_prompt += "\n\nSerena Instructions Manual (follow its tool usage guidance):\n" + serena_instructions.strip()
     messages = [
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": payload},
