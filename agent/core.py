@@ -6568,8 +6568,22 @@ class Agent:
                             )
                             executor_model = str(state.get("executor_model") or "qwen3.5:9b")
                             executor_context_limit, _executor_predict = _model_context_budget(executor_model, checkpoint)
-                            context_serena = serena_manager.get(task_id, _task_knowledge_host_root(task_id))
-                            context_serena_tools = context_serena.list_tools("context_builder")
+                            context_serena = None
+                            context_serena_tools = []
+                            context_serena_instructions = ""
+                            try:
+                                context_serena = serena_manager.get(task_id, _task_knowledge_host_root(task_id))
+                                context_serena_tools = context_serena.list_tools("context_builder")
+                                context_serena_instructions = context_serena.initial_instructions
+                            except Exception as serena_exc:
+                                logger.warning("Serena unavailable to Context Builder for task %s: %s", task_id, serena_exc)
+
+                            def context_tool_executor(tool_name, tool_arguments):
+                                try:
+                                    return context_serena.call_tool(tool_name, tool_arguments)
+                                except Exception as tool_exc:
+                                    return {"ok": False, "error": f"{type(tool_exc).__name__}: {str(tool_exc)[:1200]}"}
+
                             active_stage_for_context["context_package"] = build_context_package(
                                 lambda prompt_messages, prompt_tools=None: _planner_chat_with_reasoning_fallback(
                                     prompt_messages, prompt_tools, reasoning=reasoning,
@@ -6580,8 +6594,8 @@ class Agent:
                                 token_budget=max(1, int(executor_context_limit * 0.20)),
                                 model=executor_model,
                                 tool_definitions=context_serena_tools,
-                                tool_executor=context_serena.call_tool,
-                                serena_instructions=context_serena.initial_instructions,
+                                tool_executor=context_tool_executor if context_serena else None,
+                                serena_instructions=context_serena_instructions,
                             )
                         except Exception as context_exc:
                             # A project stage must not silently proceed without its
