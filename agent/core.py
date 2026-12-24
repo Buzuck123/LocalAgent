@@ -4267,7 +4267,7 @@ def _review_step(
                 planner_messages[0]["content"] += (
                     "\n\nSerena Instructions Manual (follow its tool usage guidance):\n"
                     + planner_serena.initial_instructions
-                    + "\n\nLocalAgent role: inspect project architecture, references, implementations, and diagnostics. Symbol-level edits are permitted when needed to correct a verified issue; otherwise leave implementation to Executor."
+                    + "\n\nLocalAgent role: inspect project architecture, references, implementations, and diagnostics. Symbol-level edits are permitted when needed to correct a verified issue; otherwise leave implementation to Executor. Do not use Serena memory, shell, or basic file read/write tools; LocalAgent provides those separately."
                 )
         except Exception as exc:
             logger.warning("Serena unavailable during Planner review for task %s: %s", task_id, exc)
@@ -4441,7 +4441,7 @@ def _create_plan_with_retries(user_message, max_attempts=3, reasoning=True, atta
         planner_system_prompt += (
             "\n\nSerena Instructions Manual (follow its tool usage guidance):\n"
             + serena_instructions.strip()
-            + "\n\nLocalAgent role: you are the Planner. Inspect project architecture, symbols, references, implementations, and diagnostics to prepare a grounded plan. Prefer read-only navigation during planning; use symbol-level edits only when explicitly necessary and safe."
+            + "\n\nLocalAgent role: you are the Planner. Inspect project architecture, symbols, references, implementations, and diagnostics to prepare a grounded plan. Prefer read-only navigation during planning; use symbol-level edits only when explicitly necessary and safe. Do not use Serena memory, shell, or basic file read/write tools; LocalAgent provides those separately."
         )
     planner_messages = [
         {"role": "system", "content": planner_system_prompt},
