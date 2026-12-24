@@ -318,6 +318,11 @@ class SerenaClient:
                     return "/host-workspace"
                 if root in resolved.parents:
                     return "/host-workspace/" + resolved.relative_to(root).as_posix()
+            # Some Serena tools include absolute paths inside explanatory text.
+            # Translate those too, so host paths never leak into model-visible output.
+            host_prefix = str(root)
+            if host_prefix in value:
+                return value.replace(host_prefix, "/host-workspace")
         except (OSError, ValueError):
             pass
         return value
