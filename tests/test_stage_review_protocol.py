@@ -91,7 +91,7 @@ def test_executor_report_is_explicitly_labeled_as_data_not_user_instructions(mon
     assert "Do not edit the test, add an assertion library, install packages, or create a replacement test runner." in messages[0]["content"]
     assert "The Executor report is an account of work performed, not proof" in messages[0]["content"]
     assert "delegate the correction to the Executor" in messages[0]["content"]
-    assert "You may use the terminal freely for these diagnostic and verification activities." in messages[0]["content"]
+    assert "You may use the terminal freely for these diagnostic and verification activities, but keep the investigation proportionate to the current stage." in messages[0]["content"]
 
     payload = json.loads(messages[1]["content"])
     assert payload["executor_report"] == {
