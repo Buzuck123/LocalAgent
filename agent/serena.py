@@ -166,17 +166,17 @@ class SerenaClient:
             else:
                 key = re.search(r"(?m)^included_optional_tools:\s*$", content)
                 if key:
-                    block_end = re.search(r"(?m)^(?=\\S)", content[key.end():])
+                    block_end = re.search(r"(?m)^(?=\S)", content[key.end():])
                     insert_at = key.end() + (block_end.start() if block_end else len(content[key.end():]))
                     block = content[key.end():insert_at]
                     if "get_diagnostics_for_symbol" in block:
                         return False
-                    updated = content[:insert_at].rstrip("\\n") + (
-                        "\\n  - get_diagnostics_for_symbol\\n"
+                    updated = content[:insert_at].rstrip("\n") + (
+                        "\n  - get_diagnostics_for_symbol\n"
                     ) + content[insert_at:]
                 else:
                     updated = content.rstrip() + (
-                        "\\n\\nincluded_optional_tools:\\n  - get_diagnostics_for_symbol\\n"
+                        "\n\nincluded_optional_tools:\n  - get_diagnostics_for_symbol\n"
                     )
             if updated == content:
                 return False
