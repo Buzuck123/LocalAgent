@@ -109,7 +109,7 @@ class SerenaClient:
                 "--transport", "stdio",
                 "--agent-interface", "tools",
                 "--open-web-dashboard", "false",
-                "--log-level", "WARNING",
+                "--log-level", "INFO",
             ]
             try:
                 self._read_buffer = b""
