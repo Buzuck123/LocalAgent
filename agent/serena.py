@@ -77,6 +77,7 @@ class SerenaClient:
         self._process = None
         self._lock = threading.RLock()
         self._next_id = 0
+        self._read_buffer = b""
         self._tools: dict[str, dict] = {}
         self.initial_instructions = ""
 
@@ -105,8 +106,7 @@ class SerenaClient:
             try:
                 self._process = self._popen(
                     args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                    stderr=subprocess.DEVNULL, text=True, encoding="utf-8",
-                    bufsize=1, cwd=str(self.project_root),
+                    stderr=subprocess.DEVNULL, bufsize=0, cwd=str(self.project_root),
                 )
                 self._rpc("initialize", {
                     "protocolVersion": PROTOCOL_VERSION,
@@ -134,16 +134,23 @@ class SerenaClient:
         process = self._process
         if process is None or process.stdout is None:
             raise SerenaError("Serena process is not running")
-        ready, _, _ = select.select([process.stdout], [], [], self.timeout)
-        if not ready:
-            raise SerenaError(f"Timed out waiting for Serena (>{self.timeout:g}s)")
-        line = process.stdout.readline()
-        if not line:
-            code = process.poll()
-            raise SerenaError(f"Serena process closed its output (exit code: {code})")
+        deadline = time.monotonic() + self.timeout
+        while b"\n" not in self._read_buffer:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise SerenaError(f"Timed out waiting for Serena (>{self.timeout:g}s)")
+            ready, _, _ = select.select([process.stdout], [], [], remaining)
+            if not ready:
+                raise SerenaError(f"Timed out waiting for Serena (>{self.timeout:g}s)")
+            chunk = os.read(process.stdout.fileno(), 65536)
+            if not chunk:
+                code = process.poll()
+                raise SerenaError(f"Serena process closed its output (exit code: {code})")
+            self._read_buffer += chunk
+        line, self._read_buffer = self._read_buffer.split(b"\n", 1)
         try:
-            payload = json.loads(line)
-        except json.JSONDecodeError as exc:
+            payload = json.loads(line.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise SerenaError("Serena returned invalid MCP JSON-RPC data") from exc
         if not isinstance(payload, dict):
             raise SerenaError("Serena returned a non-object MCP response")
@@ -157,7 +164,7 @@ class SerenaClient:
         request = {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
         process = self._process
         try:
-            process.stdin.write(json.dumps(request, ensure_ascii=False) + "\n")
+            process.stdin.write(json.dumps(request, ensure_ascii=False).encode("utf-8") + b"\n")
             process.stdin.flush()
         except (BrokenPipeError, OSError) as exc:
             raise SerenaError("Could not write to Serena MCP process") from exc
@@ -186,7 +193,7 @@ class SerenaClient:
             raise SerenaError("Serena process is not running")
         self._process.stdin.write(json.dumps({
             "jsonrpc": "2.0", "method": method, "params": params,
-        }, ensure_ascii=False) + "\n")
+        }, ensure_ascii=False).encode("utf-8") + b"\n")
         self._process.stdin.flush()
 
     @staticmethod
