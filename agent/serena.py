@@ -81,6 +81,7 @@ class SerenaClient:
         self._next_id = 0
         self._read_buffer = b""
         self._optional_restart_done = False
+        self._startup_error: str | None = None
         self._tools: dict[str, dict] = {}
         self.initial_instructions = ""
 
@@ -92,11 +93,15 @@ class SerenaClient:
         with self._lock:
             if self.running:
                 return
+            if self._startup_error:
+                raise SerenaError(self._startup_error)
             executable = shutil.which(self.command) if os.path.sep not in self.command else self.command
             if not executable or not Path(executable).is_file():
-                raise SerenaError(f"Serena executable not found: {self.command}")
+                self._startup_error = f"Serena executable not found: {self.command}"
+                raise SerenaError(self._startup_error)
             if not self.project_root.is_dir():
-                raise SerenaError(f"Serena project directory does not exist: {self.project_root}")
+                self._startup_error = f"Serena project directory does not exist: {self.project_root}"
+                raise SerenaError(self._startup_error)
             args = [
                 executable, "start-mcp-server",
                 "--project", str(self.project_root),
@@ -141,8 +146,10 @@ class SerenaClient:
                         "name": "initial_instructions", "arguments": {},
                     })
                     self.initial_instructions = self._result_text(self._map_result_paths(result))
-            except Exception:
+                self._startup_error = None
+            except Exception as exc:
                 self.close()
+                self._startup_error = f"{type(exc).__name__}: {str(exc)[:1800]}"
                 raise
 
     def _enable_optional_diagnostic_tool(self) -> bool:
