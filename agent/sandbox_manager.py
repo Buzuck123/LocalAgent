@@ -1599,7 +1599,7 @@ print(json.dumps(result))
 
     def inspect_path(self, conversation_id: str, source_path: str) -> str:
         """Classify a container path without downloading its contents."""
-        if not isinstance(source_path, str) or not source_path.startswith("/") or "\\x00" in source_path:
+        if not isinstance(source_path, str) or not source_path.startswith("/") or "\x00" in source_path:
             raise ValueError("source_path must be an absolute container path")
         quoted = shlex.quote(source_path)
         command = (
