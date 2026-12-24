@@ -150,24 +150,33 @@ class SerenaClient:
             return False
         try:
             content = config_path.read_text(encoding="utf-8")
-            if re.search(r"(?m)^fixed_tools:\s*\[\s*[^]\s]", content):
+            fixed_inline = re.search(r"(?m)^fixed_tools:\s*\[([^]]*)\]", content)
+            fixed_block = re.search(r"(?m)^fixed_tools:\s*\n(?:[ \t]+-\s*\S[^\n]*\n?)+", content)
+            if (fixed_inline and fixed_inline.group(1).strip()) or fixed_block:
                 return False
-            if re.search(r"(?m)^included_optional_tools:\s*\[[^]]*get_diagnostics_for_symbol", content):
-                return False
-            empty = re.search(r"(?m)^included_optional_tools:\s*\[\s*\]\s*$", content)
-            if empty:
-                updated = content[:empty.start()] + (
-                    "included_optional_tools:\n  - get_diagnostics_for_symbol"
-                ) + content[empty.end():]
+
+            inline = re.search(r"(?m)^included_optional_tools:\s*\[([^]]*)\]\s*$", content)
+            if inline:
+                names = [item.strip().strip("\\\"'") for item in inline.group(1).split(",") if item.strip()]
+                if "get_diagnostics_for_symbol" in names:
+                    return False
+                names.append("get_diagnostics_for_symbol")
+                replacement = "included_optional_tools: [" + ", ".join(names) + "]"
+                updated = content[:inline.start()] + replacement + content[inline.end():]
             else:
                 key = re.search(r"(?m)^included_optional_tools:\s*$", content)
                 if key:
-                    updated = content[:key.end()] + (
-                        "\n  - get_diagnostics_for_symbol"
-                    ) + content[key.end():]
+                    block_end = re.search(r"(?m)^(?=\\S)", content[key.end():])
+                    insert_at = key.end() + (block_end.start() if block_end else len(content[key.end():]))
+                    block = content[key.end():insert_at]
+                    if "get_diagnostics_for_symbol" in block:
+                        return False
+                    updated = content[:insert_at].rstrip("\\n") + (
+                        "\\n  - get_diagnostics_for_symbol\\n"
+                    ) + content[insert_at:]
                 else:
                     updated = content.rstrip() + (
-                        "\n\nincluded_optional_tools:\n  - get_diagnostics_for_symbol\n"
+                        "\\n\\nincluded_optional_tools:\\n  - get_diagnostics_for_symbol\\n"
                     )
             if updated == content:
                 return False
