@@ -647,7 +647,7 @@ def tools_for_task(goal: str, step_description: str = "", *, project_context_ena
         ]
     if task_id and serena_enabled:
         try:
-            if db.get_task(task_id):
+            if db.get_task(task_id) and _task_has_code_files(task_id):
                 client = serena_manager.get(task_id, _task_knowledge_host_root(task_id))
                 definitions.extend(client.list_tools(None if include_all_serena else serena_role))
         except Exception as exc:
@@ -2399,7 +2399,7 @@ def _dispatch_tool_for_task(name, arguments, task_id, idempotency_key=None,
     }
     if name not in builtin_names and task_id:
         task = db.get_task(task_id) or {}
-        if task:
+        if task and _task_has_code_files(task_id):
             try:
                 serena = serena_manager.get(task_id, _task_knowledge_host_root(task_id))
                 if serena.supports(name):
@@ -3334,6 +3334,36 @@ def _task_knowledge_host_root(task_id: str) -> str:
     return str(_task_workspace_host_root(task, task_id))
 
 
+_SERENA_SOURCE_SUFFIXES = {
+    ".py", ".pyi", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts",
+    ".vue", ".svelte", ".astro", ".html", ".css", ".scss", ".less", ".java", ".kt",
+    ".kts", ".scala", ".groovy", ".go", ".rs", ".c", ".h", ".cc", ".cpp", ".cxx",
+    ".hpp", ".hh", ".cs", ".fs", ".fsx", ".vb", ".php", ".rb", ".swift", ".m",
+    ".mm", ".sh", ".bash", ".zsh", ".ps1", ".lua", ".pl", ".pm", ".r", ".R",
+    ".sql", ".ex", ".exs", ".erl", ".hrl", ".hs", ".lhs", ".elm", ".clj", ".cljs",
+    ".cljc", ".edn", ".dart", ".ipynb", ".gd", ".gds", ".v", ".sv", ".vhd", ".vhdl",
+}
+_SERENA_IGNORED_DIRS = {
+    ".git", ".serena", ".venv", "venv", "node_modules", "__pycache__", "dist",
+    "build", "target", ".next", ".cache", ".tox", ".mypy_cache", ".pytest_cache",
+}
+
+
+def _task_has_code_files(task_id: str) -> bool:
+    """Avoid starting/indexing Serena for tasks whose workspace has no source code."""
+    root = Path(_task_knowledge_host_root(task_id))
+    if not root.is_dir():
+        return False
+    for current, directories, filenames in os.walk(root):
+        directories[:] = [
+            name for name in directories
+            if name not in _SERENA_IGNORED_DIRS and not (Path(current) / name).is_symlink()
+        ]
+        if any(Path(filename).suffix.lower() in _SERENA_SOURCE_SUFFIXES for filename in filenames):
+            return True
+    return False
+
+
 def _update_project_knowledge_after_stage(
     task_id, stage, executor_report, plan, reasoning=True, planner_model="bonsai2.5-27b"
 ):
@@ -3454,7 +3484,7 @@ def _build_executor_stage_messages(messages, step, task_id, attachments=None):
         f"cd {root} &&. Never use Git outside this exact directory. Do not create commits, switch branches, reset, clean, rebase, or rewrite Git history; LocalAgent manages stage checkpoints."
     )
     task_record = db.get_task(task_id) or {}
-    if task_record:
+    if task_record and _task_has_code_files(task_id):
         try:
             serena = serena_manager.get(task_id, _task_knowledge_host_root(task_id))
             if serena.initial_instructions:
@@ -4219,7 +4249,7 @@ def _review_step(
     ]
     planner_serena = None
     planner_task = db.get_task(task_id) if task_id else None
-    if planner_task:
+    if planner_task and _task_has_code_files(task_id):
         try:
             planner_serena = serena_manager.get(task_id, _task_knowledge_host_root(task_id))
             planner_tools.extend(planner_serena.list_tools("planner"))
@@ -6171,12 +6201,11 @@ class Agent:
                         planner_serena_executor = None
                         planner_serena_instructions = ""
                         try:
-                            planner_project_root = Path(_task_knowledge_host_root(task_id))
-                            planner_project_root.mkdir(parents=True, exist_ok=True)
-                            planning_serena = serena_manager.get(task_id, planner_project_root)
-                            planner_serena_tools = planning_serena.list_tools("planner")
-                            planner_serena_executor = planning_serena.call_tool
-                            planner_serena_instructions = planning_serena.initial_instructions
+                            if task.get("project_id") and _task_has_code_files(task_id):
+                                planning_serena = serena_manager.get(task_id, _task_knowledge_host_root(task_id))
+                                planner_serena_tools = planning_serena.list_tools("planner")
+                                planner_serena_executor = planning_serena.call_tool
+                                planner_serena_instructions = planning_serena.initial_instructions
                         except Exception as serena_exc:
                             logger.warning("Serena unavailable during initial planning for task %s: %s", task_id, serena_exc)
                         plan = _create_plan_with_retries(
@@ -6631,7 +6660,8 @@ class Agent:
                             context_serena_tools = []
                             context_serena_instructions = ""
                             try:
-                                context_serena = serena_manager.get(task_id, _task_knowledge_host_root(task_id))
+                                if _task_has_code_files(task_id):
+                                    context_serena = serena_manager.get(task_id, _task_knowledge_host_root(task_id))
                                 context_serena_tools = context_serena.list_tools("context_builder")
                                 context_serena_instructions = context_serena.initial_instructions
                             except Exception as serena_exc:
