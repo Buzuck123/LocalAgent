@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 from agent import config, tools
 from agent.serena import ROLE_TOOLS, SerenaClient, SerenaManager
+from agent.context_builder import build_context_package
 
 
 def test_serena_role_tool_filtering_preserves_original_schemas():
@@ -104,3 +105,50 @@ def test_optional_symbol_diagnostics_do_not_override_fixed_tools(tmp_path):
     client = SerenaClient(project_root)
     assert client._enable_optional_diagnostic_tool() is False
     assert config_path.read_text(encoding="utf-8") == original
+
+
+
+def test_context_builder_uses_read_only_serena_tools():
+    tool_definitions = [{
+        "type": "function",
+        "function": {
+            "name": "find_symbol",
+            "description": "Find a symbol",
+            "parameters": {"type": "object", "properties": {"name_path": {"type": "string"}}},
+        },
+    }]
+    calls = []
+    observed_tools = []
+
+    def llm_call(messages, tools_arg):
+        observed_tools.append(tools_arg)
+        if not calls:
+            calls.append("requested")
+            return {
+                "message": {
+                    "tool_calls": [{
+                        "id": "call-1",
+                        "function": {
+                            "name": "find_symbol",
+                            "arguments": {"name_path": "InputHandler"},
+                        },
+                    }],
+                },
+            }
+        assert "Serena Instructions Manual" in messages[0]["content"]
+        assert any(message.get("role") == "tool" for message in messages)
+        return {"message": {"content": "Relevant symbol: InputHandler."}}
+
+    executed = []
+    package = build_context_package(
+        llm_call,
+        "Architecture: input is handled by a controller.",
+        {"description": "Inspect input handling", "task_prompt": "Find the input handler."},
+        tool_definitions=tool_definitions,
+        tool_executor=lambda name, args: executed.append((name, args)) or {"symbol": "InputHandler"},
+        serena_instructions="Use semantic navigation.",
+    )
+
+    assert package == "Relevant symbol: InputHandler."
+    assert executed == [("find_symbol", {"name_path": "InputHandler"})]
+    assert observed_tools == [tool_definitions, tool_definitions]
