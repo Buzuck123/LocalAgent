@@ -19,7 +19,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 PROTOCOL_VERSION = "2024-11-05"
-DEFAULT_TIMEOUT = 30.0
+DEFAULT_TIMEOUT = 240.0
 
 # Keep Serena's public tool names and schemas intact. Optional tools are
 # advertised only when the running Serena configuration actually exposes them.
@@ -104,6 +104,7 @@ class SerenaClient:
                 "--log-level", "WARNING",
             ]
             try:
+                self._read_buffer = b""
                 self._process = self._popen(
                     args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL, bufsize=0, cwd=str(self.project_root),
