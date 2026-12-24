@@ -53,6 +53,14 @@ def test_serena_path_mapping_uses_existing_workspace_resolver(tmp_path, monkeypa
     restored = SerenaClient._to_model_path(str(source.resolve()))
     assert restored == "/host-workspace/projects/sample/src/main.py"
 
+    client = SerenaClient(project_root)
+    mapped_result = client._map_result_paths({
+        "relative_path": "src/main.py",
+        "content": [{"type": "text", "text": '{"relative_path": "src/main.py"}'}],
+    })
+    assert mapped_result["relative_path"] == "/host-workspace/projects/sample/src/main.py"
+    assert '"relative_path": "/host-workspace/projects/sample/src/main.py"' in mapped_result["content"][0]["text"]
+
 
 def test_serena_manager_reuses_and_closes_task_client():
     class FakeClient:
