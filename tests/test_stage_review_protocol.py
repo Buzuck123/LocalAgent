@@ -33,6 +33,33 @@ def test_planner_prompt_uses_semantic_review_not_machine_acceptance():
 
 
 
+def test_planner_prompt_limits_review_to_the_current_stage():
+    prompt = STEP_REVIEW_SYSTEM_PROMPT
+    assert "The current stage's description and expected result define the review boundary." in prompt
+    assert "Missing functionality assigned to later stages is not a reason to reject the current stage." in prompt
+    assert "Do not audit unrelated modules" in prompt
+    assert "The original project goal provides overall context" in prompt
+
+
+def test_planner_evidence_guidance_does_not_create_an_acceptance_gate():
+    prompt = STEP_REVIEW_SYSTEM_PROMPT
+    assert "Commands that merely print manually supplied labels" in prompt
+    assert "Treat their output only as evidence that text was printed" in prompt
+    assert "Do not require a separate test or runtime demonstration for every requirement." in prompt
+    assert "The absence of tests is not by itself a reason to reject a stage" in prompt
+    assert "not a new checklist or machine acceptance gate" in prompt
+    assert "These checks guide your decision; they are not a rigid controller quality gate." in prompt
+    assert "You may accept a useful partial result even if it is not perfect" in prompt
+
+
+def test_planner_decision_guidance_keeps_accept_and_continue_distinct():
+    prompt = STEP_REVIEW_SYSTEM_PROMPT
+    assert "If the current stage is complete, choose `accept`." in prompt
+    assert "Never use `continue` to move to another stage" in prompt
+    assert "The controller owns stage advancement." in prompt
+    assert "`continue` means additional work within the same current stage" in prompt
+
+
 def test_executor_report_is_explicitly_labeled_as_data_not_user_instructions(monkeypatch):
     captured = {}
 
