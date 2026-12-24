@@ -150,24 +150,24 @@ class SerenaClient:
             return False
         try:
             content = config_path.read_text(encoding="utf-8")
-            if re.search(r"(?m)^fixed_tools:\\s*\\[\\s*[^]\\s]", content):
+            if re.search(r"(?m)^fixed_tools:\s*\[\s*[^]\s]", content):
                 return False
-            if re.search(r"(?m)^included_optional_tools:\\s*\\[[^]]*get_diagnostics_for_symbol", content):
+            if re.search(r"(?m)^included_optional_tools:\s*\[[^]]*get_diagnostics_for_symbol", content):
                 return False
-            empty = re.search(r"(?m)^included_optional_tools:\\s*\\[\\s*\\]\\s*$", content)
+            empty = re.search(r"(?m)^included_optional_tools:\s*\[\s*\]\s*$", content)
             if empty:
                 updated = content[:empty.start()] + (
-                    "included_optional_tools:\\n  - get_diagnostics_for_symbol"
+                    "included_optional_tools:\n  - get_diagnostics_for_symbol"
                 ) + content[empty.end():]
             else:
-                key = re.search(r"(?m)^included_optional_tools:\\s*$", content)
+                key = re.search(r"(?m)^included_optional_tools:\s*$", content)
                 if key:
                     updated = content[:key.end()] + (
-                        "\\n  - get_diagnostics_for_symbol"
+                        "\n  - get_diagnostics_for_symbol"
                     ) + content[key.end():]
                 else:
                     updated = content.rstrip() + (
-                        "\\n\\nincluded_optional_tools:\\n  - get_diagnostics_for_symbol\\n"
+                        "\n\nincluded_optional_tools:\n  - get_diagnostics_for_symbol\n"
                     )
             if updated == content:
                 return False
