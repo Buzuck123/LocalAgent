@@ -2892,6 +2892,18 @@ def _ask_model_tool(arguments, *, conversation_id, context_messages, main_model,
         if not isinstance(file_path, str) or not file_path.strip() or "\x00" in file_path:
             raise ValueError("file должен быть непустым абсолютным путём внутри контейнера")
         from pathlib import Path as _Path
+        from .sandbox_manager import sandbox_manager
+        path_kind = sandbox_manager.inspect_path(conversation_id, file_path)
+        if path_kind == "directory":
+            raise ValueError(
+                "Указан каталог, а не файл. ask_model принимает путь к одному конкретному файлу, "
+                "а не к каталогу. Укажи полный путь к нужному файлу."
+            )
+        if path_kind == "missing":
+            raise FileNotFoundError(f"Файл не найден в контейнере: {file_path}")
+        if path_kind != "file":
+            raise ValueError(f"Путь не указывает на обычный читаемый файл: {file_path}")
+
         from .attachments import TEXT_EXTENSIONS, VIDEO_EXTENSIONS, AUDIO_EXTENSIONS
         supported = set(TEXT_EXTENSIONS) | set(VIDEO_EXTENSIONS) | set(AUDIO_EXTENSIONS) | {
             ".pdf", ".docx", ".xlsx", ".png", ".jpg", ".jpeg", ".webp", ".gif",
