@@ -4399,9 +4399,9 @@ def _create_plan_with_retries(user_message, max_attempts=3, reasoning=True, atta
     planner_system_prompt = PLAN_SYSTEM_PROMPT
     if serena_instructions.strip():
         planner_system_prompt += (
-            "\\n\\nSerena Instructions Manual (follow its tool usage guidance):\\n"
+            "\n\nSerena Instructions Manual (follow its tool usage guidance):\n"
             + serena_instructions.strip()
-            + "\\n\\nLocalAgent role: you are the Planner. Inspect project architecture, symbols, references, implementations, and diagnostics to prepare a grounded plan. Do not edit source files while planning."
+            + "\n\nLocalAgent role: you are the Planner. Inspect project architecture, symbols, references, implementations, and diagnostics to prepare a grounded plan. Do not edit source files while planning."
         )
     planner_messages = [
         {"role": "system", "content": planner_system_prompt},
