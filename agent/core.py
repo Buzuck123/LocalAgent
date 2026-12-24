@@ -2397,6 +2397,10 @@ def _dispatch_tool_for_task(name, arguments, task_id, idempotency_key=None,
         for item in TOOL_DEFINITIONS
         if isinstance(item, dict) and isinstance(item.get("function"), dict)
     }
+    builtin_names.update({
+        "terminal", "terminal_start", "terminal_poll", "terminal_input",
+        "terminal_resize", "publish_file",
+    })
     if name not in builtin_names and task_id:
         task = db.get_task(task_id) or {}
         if task and _task_has_code_files(task_id):
