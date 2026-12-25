@@ -55,7 +55,8 @@ def test_stage_reviewer_prompt_only_returns_a_decision():
     prompt = STAGE_REVIEWER_SYSTEM_PROMPT
     assert "Return exactly one JSON object with exactly two fields: decision and reason." in prompt
     assert "Do not write task_prompt, plan_update, question" in prompt
-    assert "The Planner handles any branch-specific follow-up" in prompt
+    assert "The Planner handles follow-ups for revise_stage, revise_plan, and blocked." in prompt
+    assert "After a continue decision is validated" in prompt
     assert "non-null, non-empty instruction" in prompt
 
 
@@ -106,7 +107,7 @@ def test_stage_reviewer_decides_and_writes_continue_instruction_without_planner(
     calls = []
 
     def fake_chat(messages, tools=None, **kwargs):
-        calls.append((messages, tools, kwargs))
+        calls.append((list(messages), tools, kwargs))
         if len(calls) == 1:
             return {"message": {"content": json.dumps({
                 "decision": "continue",
