@@ -811,57 +811,61 @@ def _remaining_context_char_budget(messages, context_limit, model=None, *, respo
 
 
 def _finalize_pending_ask_model_result(state, messages, selected_model, checkpoint, tool_budget_message):
-    """Deliver a saved ask_model answer after one controller-owned compaction attempt."""
-    pending = state.get("pending_ask_model_result")
-    if not isinstance(pending, dict) or not pending.get("result_id"):
+    """Deliver saved ask_model answers after one controller-owned compaction attempt."""
+    pending_items = state.get("pending_ask_model_results")
+    if not isinstance(pending_items, list) or not pending_items:
         return None
 
-    compaction_completed = (
-        int(state.get("context_compactions", 0) or 0)
-        > int(pending.get("before_compactions", 0) or 0)
-    )
     refreshed_limit, refreshed_predict = _model_context_budget(selected_model, checkpoint)
-    available_chars = _remaining_context_char_budget(
-        messages, refreshed_limit, selected_model,
-        response_reserve_tokens=refreshed_predict,
-    ) if compaction_completed else 0
-    saved_result = pending.get("result")
-    saved_result = saved_result if isinstance(saved_result, dict) else {}
-    saved_answer = str(saved_result.get("answer") or "")
-    if saved_answer and len(saved_answer) <= available_chars:
-        delivered_result = saved_result
-    else:
-        delivered_result = {
-            "ok": False,
-            "error": "ask_model could not be executed because the available context capacity is insufficient.",
-        }
+    for pending in pending_items:
+        if not isinstance(pending, dict) or not pending.get("result_id"):
+            raise RuntimeError("Pending ask_model result is missing its durable receipt")
+        compaction_completed = (
+            int(state.get("context_compactions", 0) or 0)
+            > int(pending.get("before_compactions", 0) or 0)
+        )
+        available_chars = _remaining_context_char_budget(
+            messages, refreshed_limit, selected_model,
+            response_reserve_tokens=refreshed_predict,
+        ) if compaction_completed else 0
+        saved_result = pending.get("result")
+        saved_result = saved_result if isinstance(saved_result, dict) else {}
+        saved_answer = str(saved_result.get("answer") or "")
+        if saved_answer and len(saved_answer) <= available_chars:
+            delivered_result = saved_result
+        else:
+            delivered_result = {
+                "ok": False,
+                "error": "ask_model could not be executed because the available context capacity is insufficient.",
+            }
 
-    result_id = str(pending["result_id"])
-    delivered_content = json.dumps({
-        "ok": delivered_result.get("ok") is not False,
-        "result": delivered_result,
-        "result_id": result_id,
-    }, ensure_ascii=False, default=str)
-    operation_event_id = f"tool-operation:{pending.get('operation_id')}"
-    for tool_message in messages:
-        if (
-            isinstance(tool_message, dict)
-            and tool_message.get("_event_id") == operation_event_id
-            and tool_message.get("role") == "tool"
-            and tool_message.get("tool_name") == "ask_model"
-        ):
-            tool_message["content"] = delivered_content
-            break
-    else:
-        raise RuntimeError("Could not locate the pending ask_model tool receipt after compaction")
+        result_id = str(pending["result_id"])
+        delivered_content = json.dumps({
+            "ok": delivered_result.get("ok") is not False,
+            "result": delivered_result,
+            "result_id": result_id,
+        }, ensure_ascii=False, default=str)
+        operation_event_id = f"tool-operation:{pending.get('operation_id')}"
+        for tool_message in messages:
+            if (
+                isinstance(tool_message, dict)
+                and tool_message.get("_event_id") == operation_event_id
+                and tool_message.get("role") == "tool"
+                and tool_message.get("tool_name") == "ask_model"
+            ):
+                tool_message["content"] = delivered_content
+                break
+        else:
+            raise RuntimeError("Could not locate the pending ask_model tool receipt after compaction")
 
-    state.setdefault("raw_tool_result_archive", {})[result_id] = delivered_content
-    state.setdefault("tool_result_archive", {})[result_id] = json.dumps({
-        "tool_name": "ask_model",
-        "arguments": pending.get("arguments") or {},
-        "content": _model_visible_tool_content("ask_model", delivered_content),
-    }, ensure_ascii=False, default=str)
-    state.pop("pending_ask_model_result", None)
+        state.setdefault("raw_tool_result_archive", {})[result_id] = delivered_content
+        state.setdefault("tool_result_archive", {})[result_id] = json.dumps({
+            "tool_name": "ask_model",
+            "arguments": pending.get("arguments") or {},
+            "content": _model_visible_tool_content("ask_model", delivered_content),
+        }, ensure_ascii=False, default=str)
+
+    state.pop("pending_ask_model_results", None)
     state["messages"] = messages
     return context_growth_forecast(
         [*messages, tool_budget_message], refreshed_limit,
@@ -6959,7 +6963,7 @@ class Agent:
                                             answer_text = str(result.get("answer") or "")
                                             visible_limit = max(0, int(result.get("_model_visible_limit_chars", 0) or 0))
                                             if answer_text and len(answer_text) > visible_limit:
-                                                state["pending_ask_model_result"] = {
+                                                state.setdefault("pending_ask_model_results", []).append({
                                                     "operation_id": operation_id,
                                                     "result": {
                                                         key: value for key, value in result.items()
@@ -6967,7 +6971,7 @@ class Agent:
                                                     },
                                                     "before_compactions": int(state.get("context_compactions", 0) or 0),
                                                     "arguments": dict(args),
-                                                }
+                                                })
                                                 state["force_context_compaction"] = True
                                                 result = {
                                                     "ok": True,
@@ -7187,12 +7191,12 @@ class Agent:
                             state.setdefault("tool_result_archive", {}),
                             {"tool_name": name, "arguments": args, "content": visible_content},
                         )
-                        pending_ask = state.get("pending_ask_model_result")
-                        if (
-                            name == "ask_model" and isinstance(pending_ask, dict)
-                            and pending_ask.get("operation_id") == operation_id
-                        ):
-                            pending_ask["result_id"] = result_id
+                        pending_asks = state.get("pending_ask_model_results")
+                        if name == "ask_model" and isinstance(pending_asks, list):
+                            for pending_ask in pending_asks:
+                                if isinstance(pending_ask, dict) and pending_ask.get("operation_id") == operation_id:
+                                    pending_ask["result_id"] = result_id
+                                    break
                         # Preserve the complete original receipt internally while
                         # get_tool_result exposes only the model-safe representation.
                         raw_archive[result_id] = content
@@ -7526,7 +7530,7 @@ class Agent:
                         model=selected_model,
                     )
                     post_compaction_stats = state["context_stats_after_compaction"]
-                    if isinstance(state.get("pending_ask_model_result"), dict):
+                    if isinstance(state.get("pending_ask_model_results"), list):
                         # Gemma has already run; compaction must not trigger a second auxiliary call.
                         post_compaction_stats = _finalize_pending_ask_model_result(
                             state, messages, selected_model, checkpoint,
