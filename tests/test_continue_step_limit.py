@@ -59,9 +59,9 @@ def test_repeated_continue_step_requests_replan_then_pauses_if_reviewer_refuses(
                 }, ensure_ascii=False)}}
             # Follow-up calls retain the review system prompt, so identify the
             # branch-specific request before treating the call as a new review.
-            if messages and "task_prompt: a concrete instruction" in str(messages[-1].get("content", "")):
+            if messages and '"followup_task"' in str(messages[-1].get("content", "")):
                 return {"message": {"content": json.dumps(continue_followup, ensure_ascii=False)}}
-            if core.STEP_REVIEW_SYSTEM_PROMPT in system:
+            if core.STAGE_REVIEWER_SYSTEM_PROMPT in system:
                 self.review_calls += 1
                 return {"message": {"content": json.dumps(continue_response, ensure_ascii=False)}}
             return {"message": {"role": "assistant", "content": "Продолжаю."}}
