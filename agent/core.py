@@ -660,7 +660,7 @@ def _run_internal_tool(name, args, result_archive, tool_definitions=None,
     # may still fit while usage is above 80%; reserve generation capacity and a
     # small allowance for the tool-message envelope against the physical limit.
     available_tokens = _remaining_context_token_budget(
-        context_messages or [], context_limit, model, target_ratio=1.0,
+        context_messages or [], context_limit,
         response_reserve_tokens=response_reserve_tokens,
     )
     if available_tokens <= 0:
