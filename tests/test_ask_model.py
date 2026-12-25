@@ -89,7 +89,7 @@ def test_ask_model_rejects_unsupported_file_type_before_download(monkeypatch):
     from agent import sandbox_manager as sandbox_manager_module
     monkeypatch.setattr(sandbox_manager_module.sandbox_manager, "inspect_path", lambda *args: "file")
     monkeypatch.setattr(tools, "load_file_for_model", should_not_load)
-    with pytest.raises(ValueError, match="Формат файла"):
+    with pytest.raises(ValueError, match="Unsupported file format"):
         core._ask_model_tool(
             {"prompt": "Review", "file": "/tmp/archive.bin"},
             conversation_id="conversation-3",
@@ -115,8 +115,8 @@ def test_ask_model_reports_gemma_context_overflow(monkeypatch):
 
     assert result["ok"] is True
     assert result["context_overflow"] is True
-    assert "переполнил контекст" in result["warning"]
-    assert "Ответ модели не получен" in result["answer"]
+    assert "exceeded the context window" in result["warning"]
+    assert "No model response was received" in result["answer"]
 
 
 def test_ask_model_refuses_when_main_context_has_no_safe_output_budget():
@@ -128,7 +128,7 @@ def test_ask_model_refuses_when_main_context_has_no_safe_output_budget():
         context_limit=2048,
     )
     assert result["ok"] is False
-    assert "Недостаточно свободного контекста" in result["error"]
+    assert "cannot fit safely in the Executor" in result["error"]
 
 
 def test_ask_model_is_advertised_with_only_prompt_and_optional_file():
@@ -209,7 +209,7 @@ def test_ask_model_explains_that_directory_is_not_a_file(monkeypatch):
     monkeypatch.setattr(sandbox_manager_module.sandbox_manager, "inspect_path", lambda *args: "directory")
     monkeypatch.setattr(tools, "load_file_for_model", should_not_load)
 
-    with pytest.raises(ValueError, match="каталог, а не файл") as exc:
+    with pytest.raises(ValueError, match="A directory was provided instead of a file") as exc:
         core._ask_model_tool(
             {"prompt": "Review this folder", "file": "/workspace/game_logic"},
             conversation_id="conversation-directory",
@@ -218,14 +218,14 @@ def test_ask_model_explains_that_directory_is_not_a_file(monkeypatch):
             context_limit=32768,
         )
 
-    assert "путь к нужному файлу" in str(exc.value)
+    assert "full path to the required file" in str(exc.value)
 
 
 def test_ask_model_reports_missing_path_separately(monkeypatch):
     from agent import sandbox_manager as sandbox_manager_module
     monkeypatch.setattr(sandbox_manager_module.sandbox_manager, "inspect_path", lambda *args: "missing")
 
-    with pytest.raises(FileNotFoundError, match="Файл не найден в контейнере"):
+    with pytest.raises(FileNotFoundError, match="File not found in the container"):
         core._ask_model_tool(
             {"prompt": "Review", "file": "/workspace/missing.js"},
             conversation_id="conversation-missing",
