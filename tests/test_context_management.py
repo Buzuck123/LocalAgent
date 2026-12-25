@@ -397,8 +397,7 @@ def test_direct_file_load_can_use_capacity_above_compaction_threshold(monkeypatc
 
 
 def test_direct_file_load_is_trimmed_to_remaining_context_budget(monkeypatch):
-    from agent import core
-    from agent.core import _guard_loaded_file_context
+    from agent import core    from agent.core import _guard_loaded_file_context
 
     class FakeClient:
         def model_profile(self, model):
@@ -732,11 +731,24 @@ def test_tool_generated_media_is_compacted_with_its_tool_interaction():
 
 def test_file_context_guard_drops_optional_visuals_only_when_physical_capacity_requires_it(monkeypatch):
     from agent import core
+
     monkeypatch.setattr(core, "_model_context_budget", lambda model, checkpoint: (32768, 4096))
+
+    def fake_estimate(messages, model=None):
+        content = " ".join(str(message.get("content") or "") for message in messages)
+        # Keep the existing history below the physical limit after optional
+        # visuals are removed, while making history + visuals exceed it.
+        if "short extracted text" in content:
+            return 22000 if any(message.get("role") == "system" for message in messages) else 5
+        return 5
+
+    monkeypatch.setattr(core, "estimate_tokens", fake_estimate)
+    monkeypatch.setattr(core, "_estimate_context_media_tokens", lambda messages: 0)
+
     result = core._guard_loaded_file_context(
         {"ok": True, "kind": "text", "name": "report.pdf", "extracted_text": "short extracted text",
          "_model_attachments": [{"kind": "image", "path": f"/tmp/page-{i}.png"} for i in range(12)]},
-        [{"role": "user", "content": "x" * 75000}],
+        [{"role": "user", "content": "existing history"}],
         {"model_num_ctx": 32768, "model_num_predict": 4096},
         "qwen3.5:9b",
     )
@@ -797,8 +809,7 @@ def test_terminal_output_fit_respects_remaining_context_tokens():
     payload = {"exit_code": 1, "_terminal_command": "cat build.log", "state": "exited"}
     full_output = "normal build output line\n" * 10000 + "ERROR: final failure detail\n"
     available = core._remaining_context_token_budget(messages, context_limit, None, response_reserve_tokens=reserve)
-    clipped, truncated = core._fit_terminal_output_to_context(
-        full_output, 100000, "file", payload, "result-123", messages,
+    clipped, truncated = core._fit_terminal_output_to_context(        full_output, 100000, "file", payload, "result-123", messages,
         context_limit, None, reserve,
     )
     receipt_state = dict(payload, _terminal_text=clipped, output_truncated=truncated)
@@ -1197,8 +1208,7 @@ def test_tool_result_archives_reject_malformed_or_partial_receipts():
 
 
 
-def test_tool_result_archives_reject_dangling_receipt_references():
-    import json
+def test_tool_result_archives_reject_dangling_receipt_references():    import json
     import pytest
     from agent.core import _validate_tool_result_archives
 
