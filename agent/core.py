@@ -2944,7 +2944,7 @@ def _ask_model_tool(arguments, *, conversation_id, context_messages, main_model,
         raise ValueError("ask_model arguments must be an object")
     prompt = arguments.get("prompt")
     if not isinstance(prompt, str) or not prompt.strip():
-        raise ValueError("prompt обязателен и должен быть непустой строкой")
+        raise ValueError("prompt is required and must be a non-empty string")
 
     auxiliary_model = ASK_MODEL_NAME
     auxiliary_label = "Gemma 4"
@@ -2954,19 +2954,19 @@ def _ask_model_tool(arguments, *, conversation_id, context_messages, main_model,
     file_info = None
     if file_path is not None:
         if not isinstance(file_path, str) or not file_path.strip() or "\x00" in file_path:
-            raise ValueError("file должен быть непустым абсолютным путём внутри контейнера")
+            raise ValueError("file must be a non-empty absolute path inside the container")
         from pathlib import Path as _Path
         from .sandbox_manager import sandbox_manager
         path_kind = sandbox_manager.inspect_path(conversation_id, file_path)
         if path_kind == "directory":
             raise ValueError(
-                "Указан каталог, а не файл. ask_model принимает путь к одному конкретному файлу, "
-                "а не к каталогу. Укажи полный путь к нужному файлу."
+                "A directory was provided instead of a file. ask_model accepts one specific file path, "
+                "not a directory. Provide the full path to the required file."
             )
         if path_kind == "missing":
-            raise FileNotFoundError(f"Файл не найден в контейнере: {file_path}")
+            raise FileNotFoundError(f"File not found in the container: {file_path}")
         if path_kind != "file":
-            raise ValueError(f"Путь не указывает на обычный читаемый файл: {file_path}")
+            raise ValueError(f"Path does not point to a regular readable file: {file_path}")
 
         from .attachments import TEXT_EXTENSIONS, VIDEO_EXTENSIONS, AUDIO_EXTENSIONS
         supported = set(TEXT_EXTENSIONS) | set(VIDEO_EXTENSIONS) | set(AUDIO_EXTENSIONS) | {
@@ -2975,13 +2975,13 @@ def _ask_model_tool(arguments, *, conversation_id, context_messages, main_model,
         suffix = _Path(file_path).suffix.lower()
         if suffix not in supported:
             raise ValueError(
-                "Формат файла не поддерживается ask_model. Поддерживаются текстовые/кодовые файлы, "
-                "PDF, DOCX, XLSX, PNG/JPEG/WebP/GIF, аудио и видео поддерживаемых форматов."
+                "Unsupported file format for ask_model. Supported formats include text/code files, "
+                "PDF, DOCX, XLSX, PNG/JPEG/WebP/GIF, and supported audio/video formats."
             )
         from .tools import load_file_for_model
         loaded = load_file_for_model(file_path, conversation_id=conversation_id)
         if loaded.get("ok") is not True:
-            raise ValueError(str(loaded.get("error") or "Не удалось подготовить файл"))
+            raise ValueError(str(loaded.get("error") or "Could not prepare the file"))
         file_info = {
             "path": file_path,
             "kind": loaded.get("kind"),
@@ -3001,7 +3001,7 @@ def _ask_model_tool(arguments, *, conversation_id, context_messages, main_model,
             user_content += "\n\n--- Содержимое файла: " + str(loaded.get("name") or file_path) + " ---\n"
             user_content += str(loaded.get("extracted_text") or "")
         elif not attachments:
-            raise ValueError("Не удалось подготовить содержимое файла для вспомогательной модели")
+            raise ValueError("Could not prepare file content for the auxiliary model")
 
     # Keep ask_model input bounded independently of the parent agent's context.
     # Text tokenization is model-specific; estimate_tokens uses the selected
@@ -3030,9 +3030,9 @@ def _ask_model_tool(arguments, *, conversation_id, context_messages, main_model,
             return {
                 "ok": False,
                 "error": (
-                    f"Вложения и запрос требуют примерно {input_tokens:,} токенов, "
-                    "что превышает бюджет входа ask_model в 32 000 токенов. "
-                    "Файл не был передан частично; сократи запрос/вложения или раздели материал."
+                    f"The prompt and attachments require approximately {input_tokens:,} токенов, "
+                    "which exceeds the 32,000-token ask_model input budget. "
+                    "The file was not partially submitted. Reduce the prompt/attachments or split the material."
                 ),
                 "file": file_info,
                 "estimated_input_tokens": input_tokens,
@@ -3044,9 +3044,9 @@ def _ask_model_tool(arguments, *, conversation_id, context_messages, main_model,
             return {
                 "ok": False,
                 "error": (
-                    f"Оценка объёма запроса составляет около {input_tokens:,} токенов "
-                    "и превышает бюджет входа ask_model в 32 000 токенов. "
-                    "Содержимое не было передано частично."
+                    f"The estimated request size is approximately {input_tokens:,} токенов "
+                    "and exceeds the 32,000-token ask_model input budget. "
+                    "The content was not partially submitted."
                 ),
                 "file": file_info,
                 "estimated_input_tokens": input_tokens,
@@ -3182,13 +3182,13 @@ def _ask_model_tool(arguments, *, conversation_id, context_messages, main_model,
             return {
                 "ok": True,
                 "answer": (
-                    f"{auxiliary_label} не смогла обработать запрос: входные данные превысили доступное контекстное окно. "
-                    "Ответ модели не получен."
+                    f"{auxiliary_label} could not process the request because the input exceeded its available context window. "
+                    "No model response was received."
                 ),
                 "context_overflow": True,
                 "warning": (
-                    f"Вызов ask_model переполнил контекст {auxiliary_label}. Полноценный ответ не получен; "
-                    "качество возможного частичного результата могло быть снижено."
+                    f"The ask_model call exceeded the context window of {auxiliary_label}. A complete answer was not received; "
+                    "the quality of any partial result may be degraded."
                 ),
                 "file": file_info,
                 "_model_visible_limit_chars": max_visible_chars,
@@ -3213,7 +3213,7 @@ def _ask_model_tool(arguments, *, conversation_id, context_messages, main_model,
     }
     if overflow:
         result["warning"] = (
-            f"Вызов ask_model переполнил контекст {auxiliary_label}. "
+            f"The ask_model call exceeded the context window of {auxiliary_label}. "
             "Ответ может быть частичным, его качество может быть снижено."
         )
     return result
