@@ -119,7 +119,16 @@ def test_ask_model_reports_gemma_context_overflow(monkeypatch):
     assert "No model response was received" in result["answer"]
 
 
-def test_ask_model_refuses_when_main_context_has_no_safe_output_budget():
+def test_ask_model_still_runs_when_initial_executor_result_budget_is_zero(monkeypatch):
+    called = []
+    monkeypatch.setattr(core, "_task_client", lambda: object())
+    monkeypatch.setattr(core, "llama_cpp_aux_client", object())
+
+    def fake_chat(messages, tools=None, reasoning=True, model=None, target_client=None):
+        called.append(True)
+        return {"message": {"content": "Auxiliary answer"}}
+
+    monkeypatch.setattr(core, "_client_chat", fake_chat)
     result = core._ask_model_tool(
         {"prompt": "Analyze"},
         conversation_id="conversation-5",
@@ -127,8 +136,10 @@ def test_ask_model_refuses_when_main_context_has_no_safe_output_budget():
         main_model="gemma4:12b",
         context_limit=2048,
     )
-    assert result["ok"] is False
-    assert "cannot fit safely in the Executor" in result["error"]
+    assert called == [True]
+    assert result["ok"] is True
+    assert result["answer"] == "Auxiliary answer"
+    assert result["_model_visible_limit_chars"] == 0
 
 
 def test_ask_model_is_advertised_with_only_prompt_and_optional_file():
