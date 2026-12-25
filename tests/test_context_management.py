@@ -36,13 +36,13 @@ def test_pending_ask_model_answer_is_delivered_after_compaction_when_it_fits(mon
     }]
     state = {
         "context_compactions": 1,
-        "pending_ask_model_result": {
+        "pending_ask_model_results": [{
             "operation_id": operation_id,
             "before_compactions": 0,
             "result_id": result_id,
             "arguments": {"prompt": "Explain"},
             "result": {"ok": True, "answer": "A complete auxiliary answer."},
-        },
+        }],
         "raw_tool_result_archive": {result_id: placeholder},
         "tool_result_archive": {result_id: placeholder},
     }
@@ -56,7 +56,7 @@ def test_pending_ask_model_answer_is_delivered_after_compaction_when_it_fits(mon
     assert delivered["result"]["answer"] == "A complete auxiliary answer."
     assert state["raw_tool_result_archive"][result_id] == messages[0]["content"]
     assert json.loads(state["tool_result_archive"][result_id])["content"] == messages[0]["content"]
-    assert "pending_ask_model_result" not in state
+    assert "pending_ask_model_results" not in state
     assert stats["projected_ratio"] == 0.5
 
 
@@ -78,13 +78,13 @@ def test_pending_ask_model_returns_short_error_when_answer_still_does_not_fit(mo
     }]
     state = {
         "context_compactions": 1,
-        "pending_ask_model_result": {
+        "pending_ask_model_results": [{
             "operation_id": operation_id,
             "before_compactions": 0,
             "result_id": result_id,
             "arguments": {"prompt": "Explain"},
             "result": {"ok": True, "answer": "This answer is too long to fit."},
-        },
+        }],
         "raw_tool_result_archive": {},
         "tool_result_archive": {},
     }
