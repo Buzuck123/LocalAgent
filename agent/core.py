@@ -1154,7 +1154,7 @@ def _guard_loaded_file_context(result: dict[str, Any], messages: list[dict[str, 
         limit, num_predict = _model_context_budget(model, checkpoint)
         reserve = max(1024, min(int(num_predict or 2048), max(1024, int(limit * 0.20))))
         safety_margin = max(512, int(limit * 0.02))
-        target_limit = int(limit * 0.80)
+        target_limit = limit
         tool_schema = {"role": "system", "content": json.dumps(TOOL_DEFINITIONS, ensure_ascii=False, default=str)}
         base_tokens = estimate_tokens([*messages, tool_schema], model=model) + _estimate_context_media_tokens(messages)
         kind = result.get("kind")
@@ -1189,12 +1189,12 @@ def _guard_loaded_file_context(result: dict[str, Any], messages: list[dict[str, 
 
         # Check the global context budget before passing extracted text or media.
         projected = base_tokens + loaded_tokens + reserve
-        # If a document's visual pages would break the 80% budget, preserve its text
-        # and omit the optional images rather than rejecting the entire file.
+        # If optional visuals would exceed physical capacity, preserve extracted text
+        # and omit those images rather than rejecting the entire file.
         if kind == "text" and visual_tokens and projected > target_limit - safety_margin:
             result["_model_attachments"] = []
             result["note"] = (str(result.get("note") or "").strip() +
-                              " Visual pages/images were omitted to keep context within the 80% budget; extracted text was preserved.").strip()
+                              " Visual pages/images were omitted to preserve physical context capacity; extracted text was preserved.").strip()
             loaded_tokens -= visual_tokens
             projected = base_tokens + loaded_tokens + reserve
         # If metadata/estimation overhead still exceeds the target, shrink the text
@@ -1222,7 +1222,7 @@ def _guard_loaded_file_context(result: dict[str, Any], messages: list[dict[str, 
                                       " The chunk was automatically shortened to fit the remaining context; continue from next_start.").strip()
                     loaded_tokens = estimate_tokens([{"role": "user", "content": result["extracted_text"]}], model=model)
                     projected = base_tokens + loaded_tokens + reserve
-        # Keep file payloads below the same 80% target as ordinary Executor context.
+        # Keep file payloads within physical capacity after response and safety reserves.
         if projected > target_limit - safety_margin:
             return {
                 "ok": False,
@@ -1231,7 +1231,7 @@ def _guard_loaded_file_context(result: dict[str, Any], messages: list[dict[str, 
                     "Could not load the file directly into the model.\n"
                     "Reason: the conservative estimate exceeds the available context window "
                     f"(current history and tools: about {base_tokens} tokens; "
-                    f"file: about {loaded_tokens}; response reserve: {reserve}; 80% target limit: {target_limit}).\n"
+                    f"file: about {loaded_tokens}; response reserve: {reserve}; physical context limit: {target_limit}).\n"
                     + (
                         "The file was not provided for analysis. Retry with a smaller length; use start=next_start to continue."
                         if kind == "text" else
