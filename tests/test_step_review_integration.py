@@ -55,7 +55,7 @@ def test_model_reviews_step_result_before_task_completes(tmp_path, monkeypatch):
             if len(self.calls) == 1:
                 assert tools is None
                 return {"message": {"content": json.dumps(plan_response, ensure_ascii=False)}}
-            if messages and messages[0].get("content") == core.STEP_REVIEW_SYSTEM_PROMPT:
+            if messages and messages[0].get("content") == core.STAGE_REVIEWER_SYSTEM_PROMPT:
                 return {"message": {"content": json.dumps(review_response, ensure_ascii=False)}}
             return {"message": {"role": "assistant", "content": "Вывод: задача решается таким способом."}}
 
@@ -76,7 +76,7 @@ def test_model_reviews_step_result_before_task_completes(tmp_path, monkeypatch):
         index for index, (messages, _tools) in enumerate(fake_client.calls)
         if any(
             message.get("role") == "system"
-            and core.STEP_REVIEW_SYSTEM_PROMPT in str(message.get("content", ""))
+            and core.STAGE_REVIEWER_SYSTEM_PROMPT in str(message.get("content", ""))
             for message in messages
         )
     ]
@@ -133,15 +133,14 @@ def test_plan_revision_preserves_completed_progress(tmp_path, monkeypatch):
                 return {"message": {"content": json.dumps({
                     "task_prompt": "Выполни текущий этап и оцени результат."
                 }, ensure_ascii=False)}}
-            if core.STEP_REVIEW_SYSTEM_PROMPT in system:
-                last_user = str(messages[-1].get("content", "")) if messages else ""
-                if self.review_index == 2 and "plan_update" in last_user:
-                    return {"message": {"content": json.dumps({"plan_update": {"steps": [{
-                        "id": "step_3",
-                        "description": "Применить альтернативный подход",
-                        "expected_result": "Получен результат альтернативным способом",
-                        "dependencies": ["step_1"],
-                    }]}}, ensure_ascii=False)}}
+            if "You are LocalAgent's Planner. Produce a revised route" in system:
+                return {"message": {"content": json.dumps({"plan_update": {"steps": [{
+                    "id": "step_3",
+                    "description": "Применить альтернативный подход",
+                    "expected_result": "Получен результат альтернативным способом",
+                    "dependencies": ["step_1"],
+                }]}}, ensure_ascii=False)}}
+            if core.STAGE_REVIEWER_SYSTEM_PROMPT in system:
                 self.review_index += 1
                 if self.review_index == 1:
                     decision = {"decision": "accept", "reason": "Исходные выводы получены"}
@@ -226,7 +225,7 @@ def test_resume_retries_pending_stage_review_without_rerunning_executor(tmp_path
                 return {"message": {"content": json.dumps({
                     "task_prompt": "Выполни только текущий этап."
                 }, ensure_ascii=False)}}
-            if core.STEP_REVIEW_SYSTEM_PROMPT in system:
+            if core.STAGE_REVIEWER_SYSTEM_PROMPT in system:
                 self.review_calls += 1
                 if self.review_calls == 1:
                     raise RuntimeError("temporary Planner provider failure")
@@ -312,10 +311,12 @@ def test_stage_review_payload_contains_only_goal_plan_expectation_and_executor_r
         "Краткий отчёт Executor",
     )
 
-    payload_text = captured[0][1]["content"]
-    payload = json.loads(payload_text)
+    reference_payload_text = captured[0][1]["content"]
+    payload_text = captured[0][2]["content"]
+    payload = json.loads(reference_payload_text)
+    stage_payload = json.loads(payload_text)
     assert decision["decision"] == "complete_step"
-    assert payload_text.count(goal) == 1
+    assert reference_payload_text.count(goal) == 1
     assert payload == {
         "original_user_task": goal,
         "plan": {
@@ -336,10 +337,6 @@ def test_stage_review_payload_contains_only_goal_plan_expectation_and_executor_r
                 },
             ]
         },
-        "current_stage": {
-            "description": "Подготовить архитектуру",
-            "expected_result": "Архитектура подготовлена",
-        },
         "executor_report": {
             "source": "Executor LLM",
             "type": "stage_completion_report",
@@ -348,11 +345,17 @@ def test_stage_review_payload_contains_only_goal_plan_expectation_and_executor_r
         "task_project_root": None,
         "revision_required": None,
     }
-    assert "context_package" not in payload_text
-    assert "task_prompt" not in payload_text
-    assert "review_reason" not in payload_text
-    assert "completed_stage_results" not in payload_text
-    assert "planning_context" not in payload_text
-    assert "Большой контекст проекта." not in payload_text
-    assert "Инструкция Executor." not in payload_text
-    assert len(payload_text) < 30000
+    assert stage_payload["current_stage"] == {
+        "id": "step_1",
+        "description": "Подготовить архитектуру",
+        "expected_result": "Архитектура подготовлена",
+    }
+    combined_payload_text = reference_payload_text + payload_text
+    assert "context_package" not in combined_payload_text
+    assert "task_prompt" not in combined_payload_text
+    assert "review_reason" not in combined_payload_text
+    assert "completed_stage_results" not in combined_payload_text
+    assert "planning_context" not in combined_payload_text
+    assert "Большой контекст проекта." not in combined_payload_text
+    assert "Инструкция Executor." not in combined_payload_text
+    assert len(reference_payload_text) < 30000
