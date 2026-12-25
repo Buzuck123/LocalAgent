@@ -397,7 +397,8 @@ def test_direct_file_load_can_use_capacity_above_compaction_threshold(monkeypatc
 
 
 def test_direct_file_load_is_trimmed_to_remaining_context_budget(monkeypatch):
-    from agent import core    from agent.core import _guard_loaded_file_context
+    from agent import core
+    from agent.core import _guard_loaded_file_context
 
     class FakeClient:
         def model_profile(self, model):
