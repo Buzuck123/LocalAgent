@@ -7670,9 +7670,9 @@ class Agent:
                                     plan, active_step, model_result,
                                     reasoning=reasoning,
                                     revision_required=(
-                                        f"Этап {active_step['id']} уже получил три продолжения без принятого результата. "
-                                        "Теперь выбери revise_step с действительно новой постановкой или revise_plan, "
-                                        "если локальная переработка этапа не поможет."
+                                        f"Stage {active_step['id']} has already received three continuations without an accepted result. "
+                                        "Choose revise_stage with a genuinely new task prompt, or revise_plan "
+                                        "if a local stage revision is unlikely to help."
                                     ),
                                     task_id=task_id,
                                     planner_model=state.get("planner_model") or "bonsai2.5-27b",
@@ -7700,8 +7700,8 @@ class Agent:
                                         plan, active_step, model_result,
                                         reasoning=reasoning,
                                         revision_required=(
-                                            f"Для этапа {active_step['id']} уже использованы три пересмотра. "
-                                            "Нужен новый маршрут: revise_plan. Не повторяй ни одну из прежних постановок."
+                                            f"Stage {active_step['id']} has already used three revisions. A new route is required: choose revise_plan. "
+                                            "Do not repeat any previous task prompt."
                                         ),
                                         task_id=task_id,
                                         planner_model=state.get("planner_model") or "bonsai2.5-27b",
@@ -7830,9 +7830,9 @@ class Agent:
                                         plan, active_step, model_result,
                                         reasoning=reasoning,
                                         revision_required=(
-                                            f"Этап {active_step['id']} не выполнен за 3 попытки. "
-                                            f"Последняя ошибка: {decision['reason']}. "
-                                            "Пересмотри весь оставшийся план и предложи другой путь к исходной цели."
+                                            f"Stage {active_step['id']} was not completed after three attempts. "
+                                            f"Last error: {decision['reason']}. "
+                                            "Reconsider the entire remaining plan and propose a different route to the original goal."
                                         ),
                                         task_id=task_id,
                                         planner_model=state.get("planner_model") or "bonsai2.5-27b",
