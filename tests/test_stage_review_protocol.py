@@ -56,6 +56,7 @@ def test_stage_reviewer_prompt_only_returns_a_decision():
     assert "Return exactly one JSON object with exactly two fields: decision and reason." in prompt
     assert "Do not write task_prompt, plan_update, question" in prompt
     assert "The Planner handles any branch-specific follow-up" in prompt
+    assert "non-null, non-empty instruction" in prompt
 
 
 def test_executor_report_is_explicitly_labeled_as_data_not_user_instructions(monkeypatch):
