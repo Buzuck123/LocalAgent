@@ -786,7 +786,7 @@ def _model_context_budget(model: str | None, checkpoint: dict | None = None) -> 
     return context_limit, predict or 2048
 
 
-def _remaining_context_token_budget(messages, context_limit, model=None, *, target_ratio=1.0, response_reserve_tokens=None):
+def _remaining_context_token_budget(messages, context_limit, model=None, *, response_reserve_tokens=None):
     """Return estimated token room under the physical context limit, less generation reserves."""
     try:
         limit = max(1, int(context_limit or settings.ollama_context_fallback))
@@ -799,13 +799,13 @@ def _remaining_context_token_budget(messages, context_limit, model=None, *, targ
     except (TypeError, ValueError):
         response_reserve = 512
     # Leave a small additional allowance for the tool-result envelope itself.
-    return max(0, int(limit * target_ratio) - used - response_reserve - 128)
+    return max(0, limit - used - response_reserve - 128)
 
 
-def _remaining_context_char_budget(messages, context_limit, model=None, *, target_ratio=1.0, response_reserve_tokens=None):
-    """Conservative character estimate derived from the exact remaining token budget."""
+def _remaining_context_char_budget(messages, context_limit, model=None, *, response_reserve_tokens=None):
+    """Conservative character estimate derived from physical remaining token capacity."""
     return int(_remaining_context_token_budget(
-        messages, context_limit, model, target_ratio=target_ratio,
+        messages, context_limit, model,
         response_reserve_tokens=response_reserve_tokens,
     ) * 2.5)
 
@@ -6907,6 +6907,7 @@ class Agent:
                                                         if not key.startswith("_")
                                                     },
                                                     "before_compactions": int(state.get("context_compactions", 0) or 0),
+                                                    "arguments": dict(args),
                                                 }
                                                 state["force_context_compaction"] = True
                                                 result = {
@@ -7507,7 +7508,11 @@ class Agent:
                         if not receipt_found:
                             raise RuntimeError("Could not locate the pending ask_model tool receipt after compaction")
                         state.setdefault("raw_tool_result_archive", {})[result_id] = delivered_content
-                        state.setdefault("tool_result_archive", {})[result_id] = delivered_content
+                        state.setdefault("tool_result_archive", {})[result_id] = json.dumps({
+                            "tool_name": "ask_model",
+                            "arguments": pending_ask.get("arguments") or {},
+                            "content": _model_visible_tool_content("ask_model", delivered_content),
+                        }, ensure_ascii=False, default=str)
                         state.pop("pending_ask_model_result", None)
                         state["messages"] = messages
                         post_compaction_stats = context_growth_forecast(
