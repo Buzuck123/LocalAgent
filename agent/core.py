@@ -3223,7 +3223,7 @@ Return exactly one JSON object with exactly two fields: decision and reason. Kee
 - continue: more work is needed within this same stage and the same Executor context can reasonably continue.
 - revise_stage: the current approach should be replaced. The controller restores the checkpoint from before this stage and starts a fresh Executor context. Use this when a materially different approach is needed; do not repeat a failed approach.
 - revise_plan: the remaining route is unsuitable and needs restructuring. The Planner will be asked separately to produce only the remaining stages; do not produce or describe the new plan yourself.
-- blocked: a necessary user decision or missing information prevents progress. The Planner will be asked separately to formulate one concise question in the language of the original user request.
+- blocked: reasonable alternatives and a meaningfully revised route have been exhausted, or a necessary user decision/missing information genuinely prevents progress. Do not choose blocked prematurely when the Executor can still make progress. The Planner will be asked separately to formulate one concise question in the language of the original user request.
 
 If revision_required contains a non-null, non-empty instruction in the review context, choose revise_stage or revise_plan as required by that instruction; do not accept, continue, or block the stage.
 
