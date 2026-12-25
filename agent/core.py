@@ -3216,8 +3216,8 @@ Do not require a separate test or runtime demonstration for every requirement. T
 
 DECISIONS
 
-Return exactly one JSON object with exactly two fields: decision and reason.
-{"decision":"accept | continue | revise_stage | revise_plan | blocked","reason":"brief explanation"}
+Return exactly one JSON object with exactly two fields: decision and reason. Keep the reason concise, but include the concrete finding and its impact when the decision is based on a diagnostic result; do not dump raw logs.
+{"decision":"accept | continue | revise_stage | revise_plan | blocked","reason":"brief explanation and key finding when relevant"}
 
 - accept: the current stage is complete or has produced a useful result that should be retained. The controller advances to the next stage. Never use accept to claim the whole project is complete unless this is the final stage.
 - continue: more work is needed within this same stage and the same Executor context can reasonably continue.
@@ -4384,8 +4384,6 @@ def _review_step(
             if not isinstance(first_phase_data, dict) or set(first_phase_data) != {"decision", "reason"}:
                 raise ValueError("Stage Reviewer must return exactly decision and reason")
             decision = _parse_step_decision(content)
-            if set(first_phase_data) != {"decision", "reason"}:
-                raise ValueError("Stage Reviewer must not return Planner follow-up fields")
             if revision_required and decision.get("decision") not in {"revise_step", "revise_plan"}:
                 raise ValueError(
                     "After exhausting the allowed attempts, revise_stage or revise_plan is required; "
