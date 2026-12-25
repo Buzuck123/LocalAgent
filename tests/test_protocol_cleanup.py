@@ -252,7 +252,7 @@ def test_stage_reviewer_ignores_successful_plain_terminal_transcript_and_keeps_f
     captured = {}
     def fake_chat(messages, tools=None, reasoning=True, model=None):
         captured["payload"] = json.loads(messages[1]["content"])
-        if "task_prompt: a concrete instruction" in str(messages[-1].get("content", "")):
+        if '"followup_task"' in str(messages[-1].get("content", "")):
             return {"message": {"content": json.dumps({"task_prompt": "Run the next check."})}}
         return {"message": {"content": json.dumps({
             "decision": "continue",
