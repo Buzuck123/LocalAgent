@@ -736,7 +736,7 @@ def test_file_context_guard_drops_optional_visuals_only_when_physical_capacity_r
     result = core._guard_loaded_file_context(
         {"ok": True, "kind": "text", "name": "report.pdf", "extracted_text": "short extracted text",
          "_model_attachments": [{"kind": "image", "path": f"/tmp/page-{i}.png"} for i in range(12)]},
-        [{"role": "user", "content": "x" * 95000}],
+        [{"role": "user", "content": "x" * 75000}],
         {"model_num_ctx": 32768, "model_num_predict": 4096},
         "qwen3.5:9b",
     )
