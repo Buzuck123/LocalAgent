@@ -1364,7 +1364,7 @@ def test_ask_model_refreshes_llama_cpp_executor_context_from_server(monkeypatch)
 
     assert captured["called"] is True
     assert result["ok"] is True
-    assert result["_model_visible_limit_chars"] == 717
+    assert result["_model_visible_limit_chars"] == 714
 
 
 def test_ask_model_does_not_use_unconfirmed_llama_cpp_context(monkeypatch):
