@@ -186,3 +186,33 @@ def test_stage_reviewer_revise_plan_delegates_plan_generation(monkeypatch):
     assert len(calls) == 2
     assert "remaining work only" in calls[1][0][0]["content"]
     assert calls[1][1] is None
+
+
+def test_stage_reviewer_terminal_diagnostics_are_kept_in_reviewer_conversation(monkeypatch):
+    calls = []
+
+    def fake_chat(messages, tools=None, **kwargs):
+        calls.append((list(messages), tools))
+        if len(calls) == 1:
+            return {"message": {"content": "", "tool_calls": [{
+                "id": "terminal-call-1",
+                "function": {"name": "terminal", "arguments": {"command": "pwd"}},
+            }]}}
+        return {"message": {"content": '{"decision":"accept","reason":"The stage result is complete."}'}}
+
+    monkeypatch.setattr("agent.core._client_chat", fake_chat)
+    monkeypatch.setattr("agent.core._dispatch_tool_for_task", lambda *args, **kwargs: {"_terminal_text": "/workspace/project"})
+    monkeypatch.setattr("agent.core._task_project_root", lambda _task_id: "/workspace/project")
+    plan = {"goal": "Build an application", "steps": [{
+        "id": "step_1", "description": "Create project structure",
+        "expected_result": "The project structure exists", "status": "in_progress",
+    }]}
+
+    from agent.core import _review_step
+    result = _review_step(plan, plan["steps"][0], "Created the project structure.", task_id="task-1")
+
+    assert result["decision"] == "complete_step"
+    assert len(calls) == 2
+    assert calls[0][1]  # terminal remains available to the Reviewer
+    assert any(message.get("role") == "tool" for message in calls[1][0])
+    assert calls[1][0][-1]["content"] == "/workspace/project"
