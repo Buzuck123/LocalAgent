@@ -7832,7 +7832,7 @@ class Agent:
                                         revision_required=(
                                             f"Stage {active_step['id']} was not completed after three attempts. "
                                             f"Last error: {decision['reason']}. "
-                                            "Reconsider the entire remaining plan and propose a different route to the original goal."
+                                            "Choose revise_plan, reconsider the entire remaining plan, and propose a different route to the original goal."
                                         ),
                                         task_id=task_id,
                                         planner_model=state.get("planner_model") or "bonsai2.5-27b",
