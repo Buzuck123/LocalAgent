@@ -2981,7 +2981,7 @@ def _ask_model_tool(arguments, *, conversation_id, context_messages, main_model,
         from .tools import load_file_for_model
         loaded = load_file_for_model(file_path, conversation_id=conversation_id)
         if loaded.get("ok") is not True:
-            raise ValueError(str(loaded.get("error") or "Could not prepare the file"))
+            raise ValueError("Could not prepare the file for ask_model. Check its path, permissions, and supported format.")
         file_info = {
             "path": file_path,
             "kind": loaded.get("kind"),
