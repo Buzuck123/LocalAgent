@@ -1294,3 +1294,35 @@ def test_context_compaction_can_be_forced_after_physical_capacity_error():
     stats = {"usage_ratio": 0.72, "projected_ratio": 0.91}
     assert _context_compaction_required(stats, 0.95) is False
     assert _context_compaction_required(stats, 0.95, force=True) is True
+
+
+
+def test_ask_model_uses_physical_context_capacity_above_compaction_threshold(monkeypatch):
+    from agent import core
+
+    captured = {}
+    monkeypatch.setattr(core, "estimate_tokens", lambda messages, model=None: (
+        10 if len(messages) == 1 and messages[0].get("role") == "user" else 8500
+    ))
+    monkeypatch.setattr(core, "_task_client", lambda: object())
+    monkeypatch.setattr(core, "llama_cpp_aux_client", object())
+
+    def fake_chat(messages, tools=None, reasoning=True, model=None, target_client=None):
+        captured["called"] = True
+        return {"message": {"content": "A valid auxiliary answer."}}
+
+    monkeypatch.setattr(core, "_client_chat", fake_chat)
+
+    result = core._ask_model_tool(
+        {"prompt": "Explain this short question."},
+        conversation_id="conversation-1",
+        context_messages=[{"role": "user", "content": "existing history"}],
+        main_model="main-model",
+        context_limit=10000,
+        response_reserve_tokens=512,
+    )
+
+    assert captured["called"] is True
+    assert result["ok"] is True
+    assert result["answer"] == "A valid auxiliary answer."
+    assert result["_model_visible_limit_chars"] >= 256
