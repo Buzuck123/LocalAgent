@@ -291,6 +291,28 @@ def test_llm_context_compaction_falls_back_when_model_returns_empty(monkeypatch)
     assert core._compact_context_summary_with_llm("goal", "facts") is None
 
 
+def test_direct_file_load_can_use_capacity_above_compaction_threshold(monkeypatch):
+    from agent import core
+    from agent.core import _guard_loaded_file_context
+
+    monkeypatch.setattr(core, "_model_context_budget", lambda model, checkpoint: (10000, 2048))
+    def fake_estimate(messages, model=None):
+        if any(message.get("role") == "system" and "function" in str(message.get("content", "")) for message in messages):
+            return 7000
+        return 100
+    monkeypatch.setattr(core, "estimate_tokens", fake_estimate)
+    monkeypatch.setattr(core, "_estimate_context_media_tokens", lambda messages: 0)
+
+    result = _guard_loaded_file_context(
+        {"ok": True, "kind": "text", "name": "fits.txt", "extracted_text": "x" * 500},
+        [{"role": "user", "content": "existing history"}],
+        {},
+        "test-model",
+    )
+    assert result["ok"] is True
+    assert result["extracted_text"] == "x" * 500
+
+
 def test_direct_file_load_is_trimmed_to_remaining_context_budget(monkeypatch):
     from agent import core
     from agent.core import _guard_loaded_file_context
@@ -625,13 +647,13 @@ def test_tool_generated_media_is_compacted_with_its_tool_interaction():
     assert not any(m.get("attachments") for m in compacted)
 
 
-def test_file_context_guard_drops_optional_visuals_before_rejecting_text(monkeypatch):
+def test_file_context_guard_drops_optional_visuals_only_when_physical_capacity_requires_it(monkeypatch):
     from agent import core
     monkeypatch.setattr(core, "_model_context_budget", lambda model, checkpoint: (32768, 4096))
     result = core._guard_loaded_file_context(
         {"ok": True, "kind": "text", "name": "report.pdf", "extracted_text": "short extracted text",
          "_model_attachments": [{"kind": "image", "path": f"/tmp/page-{i}.png"} for i in range(12)]},
-        [{"role": "user", "content": "x" * 35000}],
+        [{"role": "user", "content": "x" * 95000}],
         {"model_num_ctx": 32768, "model_num_predict": 4096},
         "qwen3.5:9b",
     )
