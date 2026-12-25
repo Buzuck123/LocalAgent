@@ -810,7 +810,8 @@ def test_terminal_output_fit_respects_remaining_context_tokens():
     payload = {"exit_code": 1, "_terminal_command": "cat build.log", "state": "exited"}
     full_output = "normal build output line\n" * 10000 + "ERROR: final failure detail\n"
     available = core._remaining_context_token_budget(messages, context_limit, None, response_reserve_tokens=reserve)
-    clipped, truncated = core._fit_terminal_output_to_context(        full_output, 100000, "file", payload, "result-123", messages,
+    clipped, truncated = core._fit_terminal_output_to_context(
+        full_output, 100000, "file", payload, "result-123", messages,
         context_limit, None, reserve,
     )
     receipt_state = dict(payload, _terminal_text=clipped, output_truncated=truncated)
@@ -1209,7 +1210,8 @@ def test_tool_result_archives_reject_malformed_or_partial_receipts():
 
 
 
-def test_tool_result_archives_reject_dangling_receipt_references():    import json
+def test_tool_result_archives_reject_dangling_receipt_references():
+    import json
     import pytest
     from agent.core import _validate_tool_result_archives
 
