@@ -4152,9 +4152,9 @@ def _planning_context_snapshot(plan, state=None, messages=None):
 
 def _build_stage_review_followup(
     decision, plan, step, executor_report, *, reasoning=True, task_id=None,
-    planner_model="bonsai2.5-27b",
+    planner_model="bonsai2.5-27b", reviewer_messages=None,
 ):
-    """Ask the Planner for branch-specific work only after the Reviewer chooses it."""
+    """Generate follow-up content from the role responsible for the selected branch."""
     choice = decision.get("decision")
     payload = {
         "original_user_task": plan.get("goal"),
@@ -4177,7 +4177,42 @@ def _build_stage_review_followup(
         "task_project_root": _task_project_root(task_id) if task_id else None,
     }
 
-    if choice in {"continue_step", "revise_step"}:
+    if choice == "continue_step":
+        # Continue is a local review outcome: the Reviewer itself writes the
+        # incremental instruction for the existing Executor context.
+        if reviewer_messages is None:
+            raise ValueError("Reviewer conversation is required to generate a continue task prompt")
+        reviewer_messages.append({
+            "role": "user",
+            "content": json.dumps({
+                "followup_task": (
+                    "You selected continue for the current stage. In the same Stage Reviewer role, "
+                    "write a concise, concrete task_prompt for the Executor to complete only the "
+                    "remaining work in this same stage and existing Executor context. Do not restart "
+                    "completed work, do not broaden the stage, and do not produce implementation yourself. "
+                    'Return only JSON with exactly one field: {"task_prompt":"..."}'
+                ),
+                "stage_review": payload["stage_review"],
+                "current_stage": payload["current_stage"],
+                "executor_report": payload["executor_report"],
+            }, ensure_ascii=False),
+        })
+        response = _planner_chat_with_reasoning_fallback(
+            reviewer_messages, None, reasoning=reasoning, model=planner_model,
+        )
+        content = (response.get("message") or {}).get("content", "")
+        followup = _parse_json_object(content)
+        if not isinstance(followup, dict) or set(followup) != {"task_prompt"}:
+            raise ValueError("Stage Reviewer follow-up must contain exactly task_prompt")
+        parsed = _parse_step_decision(json.dumps({
+            "decision": "continue",
+            "reason": decision["reason"],
+            "task_prompt": followup["task_prompt"],
+        }, ensure_ascii=False))
+        _validate_revision_size_for_plan(plan, parsed)
+        return parsed
+
+    if choice == "revise_step":
         mode = (
             "Continue the same current stage in the existing Executor context. "
             "Give only the additional work still needed; do not restart completed work."
@@ -4407,6 +4442,7 @@ def _review_step(
                 reasoning=reasoning,
                 task_id=task_id,
                 planner_model=planner_model,
+                reviewer_messages=reviewer_messages,
             )
         except (ValueError, TypeError, json.JSONDecodeError, KeyError) as exc:
             last_error = exc
