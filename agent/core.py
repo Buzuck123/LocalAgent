@@ -3030,7 +3030,7 @@ def _ask_model_tool(arguments, *, conversation_id, context_messages, main_model,
             return {
                 "ok": False,
                 "error": (
-                    f"The prompt and attachments require approximately {input_tokens:,} токенов, "
+                    f"The prompt and attachments require approximately {input_tokens:,} tokens, "
                     "which exceeds the 32,000-token ask_model input budget. "
                     "The file was not partially submitted. Reduce the prompt/attachments or split the material."
                 ),
