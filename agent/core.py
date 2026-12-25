@@ -3225,6 +3225,8 @@ Return exactly one JSON object with exactly two fields: decision and reason.
 - revise_plan: the remaining route is unsuitable and needs restructuring. The Planner will be asked separately to produce only the remaining stages; do not produce or describe the new plan yourself.
 - blocked: a necessary user decision or missing information prevents progress. The Planner will be asked separately to formulate one concise question in the language of the original user request.
 
+If revision_required is present in the review context, choose revise_stage or revise_plan; do not accept, continue, or block the stage.
+
 Do not write task_prompt, plan_update, question, implementation steps, or a revised plan. The Planner handles any branch-specific follow-up after your decision is validated.
 """
 
@@ -4150,7 +4152,7 @@ def _planning_context_snapshot(plan, state=None, messages=None):
 
 def _build_stage_review_followup(
     decision, plan, step, executor_report, *, reasoning=True, task_id=None,
-    planner_model="bonsai2.5-27b", original_user_language="",
+    planner_model="bonsai2.5-27b",
 ):
     """Ask the Planner for branch-specific work only after the Reviewer chooses it."""
     choice = decision.get("decision")
@@ -4402,7 +4404,7 @@ def _review_step(
             )
         except (ValueError, TypeError, json.JSONDecodeError, KeyError) as exc:
             last_error = exc
-            planner_messages[-1]["content"] = json.dumps({
+            planner_messages[2]["content"] = json.dumps({
                 "current_stage": {
                     "id": step.get("id"),
                     "description": step.get("description"),
