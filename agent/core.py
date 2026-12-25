@@ -3066,6 +3066,35 @@ def _ask_model_tool(arguments, *, conversation_id, context_messages, main_model,
         {"role": "user", "content": user_content, **({"attachments": attachments} if attachments else {})},
     ]
 
+    # For llama.cpp, refresh the Executor's context allocation directly from
+    # the active server immediately before budgeting this result. A task/checkpoint
+    # snapshot or a local config fallback is not authoritative runtime capacity.
+    main_client = _task_client()
+    if main_client.__class__.__name__ == "LlamaCppClient":
+        try:
+            live_profile = main_client.model_profile(main_model)
+        except Exception as exc:
+            live_profile = {}
+            logger.warning("Could not read live llama.cpp context for ask_model (%s)", type(exc).__name__)
+        live_limit = live_profile.get("runtime_context_limit") if isinstance(live_profile, dict) else None
+        try:
+            live_limit = int(live_limit)
+        except (TypeError, ValueError):
+            live_limit = 0
+        if live_limit <= 0 or live_profile.get("runtime_context_confirmed") is not True:
+            return {
+                "ok": False,
+                "error": (
+                    "ask_model was not run because the llama.cpp server did not provide a confirmed "
+                    "runtime context limit for the active Executor model. Do not shorten the conversation "
+                    "based on this error: the available capacity is unknown. Retry after the server "
+                    "reports the active model context, or continue without ask_model."
+                ),
+                "file": file_info,
+                "context_limit_source": str(live_profile.get("source") or "unavailable"),
+            }
+        context_limit = live_limit
+
     # Reserve room for the main model's next response and tool schemas. Token
     # estimates are approximate, so leave an additional safety margin.
     try:
@@ -3119,10 +3148,20 @@ def _ask_model_tool(arguments, *, conversation_id, context_messages, main_model,
         return {
             "ok": False,
             "error": (
-                "Недостаточно физически свободного контекста основного исполнителя, чтобы безопасно принять ответ ask_model. "
-                "Сначала сократи историю/контекст, чтобы освободить место для ответа."
+                "ask_model was not run because its answer cannot fit safely in the Executor's remaining "
+                f"context. Current Executor context limit: {limit:,} tokens; estimated context already "
+                f"used (including tool schemas and media): {used:,}; reserved for the Executor's next "
+                f"response: {reserve:,}; additional safety margin: {safety_margin:,}; estimated capacity "
+                f"left for the ask_model result: {output_budget:,} tokens. Do not repeat the same call. "
+                "Either make the auxiliary request/result substantially smaller, continue the task "
+                "without ask_model, or compact the conversation if the history itself needs reducing. "
+                "The 80% compaction threshold is not the context limit."
             ),
             "file": file_info,
+            "context_budget": {
+                "limit": limit, "used": used, "response_reserve": reserve,
+                "safety_margin": safety_margin, "available_for_result": output_budget,
+            },
         }
 
     # Gemma 4 is served by the dedicated llama.cpp Router, independent of the
