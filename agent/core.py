@@ -816,11 +816,15 @@ def _finalize_pending_ask_model_result(state, messages, selected_model, checkpoi
     if not isinstance(pending, dict) or not pending.get("result_id"):
         return None
 
+    compaction_completed = (
+        int(state.get("context_compactions", 0) or 0)
+        > int(pending.get("before_compactions", 0) or 0)
+    )
     refreshed_limit, refreshed_predict = _model_context_budget(selected_model, checkpoint)
     available_chars = _remaining_context_char_budget(
         messages, refreshed_limit, selected_model,
         response_reserve_tokens=refreshed_predict,
-    )
+    ) if compaction_completed else 0
     saved_result = pending.get("result")
     saved_result = saved_result if isinstance(saved_result, dict) else {}
     saved_answer = str(saved_result.get("answer") or "")
