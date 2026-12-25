@@ -3206,7 +3206,7 @@ The Executor report is an account from another LLM of work performed for this st
 
 DIAGNOSIS AND TERMINAL
 
-You may use the terminal to inspect relevant files, run existing tests/builds/linters/application commands, and examine logs or runtime output when proportionate to the current stage. Terminal access is for diagnosis only. Discovering a problem does not authorize you to fix it. If a check cannot run or exposes a problem, identify the concrete cause and choose a decision that sends the correction to the Executor. Do not repair the test runner, dependencies, scripts, configuration, or application yourself.
+You may use the terminal to inspect relevant files, run existing tests/builds/linters/application commands, and examine logs or runtime output when proportionate to the current stage. If the stage is expected to create files, check that the expected files exist and are non-empty. For code, run syntax/build checks and tests when they are part of the stage result or the Executor reports that tests were created or run. For tables or databases, inspect their structure and basic integrity. Use the exact task_project_root supplied in the review context; do not inspect or alter parent/shared workspace paths. Never claim that a check ran unless you actually ran it or its result was supplied. Terminal access is for diagnosis only. Discovering a problem does not authorize you to fix it. If a check cannot run or exposes a problem, investigate enough to identify the concrete cause and impact, then choose a decision that sends the correction to the Executor. Do not repair the test runner, dependencies, scripts, configuration, or application yourself. Do not create commits, switch branches, reset, clean, rebase, or rewrite Git history; LocalAgent manages stage checkpoints.
 
 EVIDENCE AND ACCEPTANCE
 
@@ -4304,7 +4304,7 @@ def _review_step(
     }
     # Keep reference material separate from the active review request. The current
     # stage and the exact decision task are the final user message in the prompt.
-    planner_messages = [
+    reviewer_messages = [
         {"role": "system", "content": STAGE_REVIEWER_SYSTEM_PROMPT},
         {"role": "user", "content": json.dumps(review_context, ensure_ascii=False)},
         {
@@ -4334,7 +4334,7 @@ def _review_step(
         try:
             while True:
                 response = _planner_chat_with_reasoning_fallback(
-                    planner_messages,
+                    reviewer_messages,
                     reviewer_tools,
                     reasoning=reasoning,
                     model=planner_model,
@@ -4361,12 +4361,12 @@ def _review_step(
                                 arguments,
                                 task_id,
                                 idempotency_key="stage-review-" + uuid.uuid4().hex,
-                                context_messages=planner_messages,
+                                context_messages=reviewer_messages,
                                 main_model=planner_model,
                             )
                         except Exception as tool_exc:
                             tool_result = {"ok": False, "error": f"{type(tool_exc).__name__}: {str(tool_exc)[:1600]}"}
-                    planner_messages.append({
+                    reviewer_messages.append({
                         "role": "assistant",
                         "content": assistant_message.get("content", ""),
                         "tool_calls": [call],
@@ -4402,7 +4402,7 @@ def _review_step(
             )
         except (ValueError, TypeError, json.JSONDecodeError, KeyError) as exc:
             last_error = exc
-            planner_messages[2]["content"] = json.dumps({
+            reviewer_messages[2]["content"] = json.dumps({
                 "current_stage": {
                     "id": step.get("id"),
                     "description": step.get("description"),
