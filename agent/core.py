@@ -4374,7 +4374,7 @@ def _review_step(
                     visible_result = _model_visible_tool_result(tool_name, tool_result)
                     if not isinstance(visible_result, str):
                         visible_result = json.dumps(visible_result, ensure_ascii=False, default=str)
-                    planner_messages.append({
+                    reviewer_messages.append({
                         "role": "tool",
                         "tool_call_id": call.get("id", "stage-review-terminal"),
                         "tool_name": tool_name or "terminal",
@@ -4419,6 +4419,7 @@ def _review_step(
                 ),
             }, ensure_ascii=False)
     raise ValueError(f"Could not obtain a valid stage decision after {max_attempts} attempts: {last_error}")
+
 
 def _create_plan_with_retries(user_message, max_attempts=3, reasoning=True, attachments=None, model="bonsai2.5-27b"):
     """Ask for a valid plan, keeping validation retries in one Planner dialogue."""
