@@ -52,7 +52,7 @@ logger = logging.getLogger(__name__)
 # The user controls when compaction starts. After compaction, keep a separate
 # hard safety ceiling so a relaxed trigger setting can never authorize an
 # oversized request.
-POST_COMPACTION_MAX_CONTEXT_RATIO = 0.80
+POST_COMPACTION_MAX_CONTEXT_RATIO = 1.0
 
 
 def _context_compaction_required(context_stats: dict, threshold: float, *, force: bool = False) -> bool:
@@ -60,14 +60,14 @@ def _context_compaction_required(context_stats: dict, threshold: float, *, force
     return bool(force) or float(context_stats.get("usage_ratio", 0.0)) >= float(threshold)
 
 
-def _post_compaction_safety_ratio(threshold: float) -> float:
-    """Return the stricter of the user threshold and internal safety ceiling."""
-    return min(float(threshold), POST_COMPACTION_MAX_CONTEXT_RATIO)
+def _post_compaction_safety_ratio(threshold: float | None = None) -> float:
+    """Return the physical context ceiling; the configured threshold only triggers compaction."""
+    return POST_COMPACTION_MAX_CONTEXT_RATIO
 
 
-def _post_compaction_context_unsafe(context_stats: dict, threshold: float) -> bool:
-    """Enforce the stricter of the configured threshold and internal safety ceiling."""
-    return float(context_stats.get("projected_ratio", 1.0)) > _post_compaction_safety_ratio(threshold)
+def _post_compaction_context_unsafe(context_stats: dict, threshold: float | None = None) -> bool:
+    """Check physical capacity after compaction, independently of its trigger threshold."""
+    return float(context_stats.get("projected_ratio", 1.0)) > POST_COMPACTION_MAX_CONTEXT_RATIO
 
 _CURRENT_MODEL_TASK_ID = contextvars.ContextVar("localagent_model_task_id", default=None)
 _CURRENT_MODEL_OVERRIDE = contextvars.ContextVar("localagent_model_override", default=None)
@@ -786,8 +786,8 @@ def _model_context_budget(model: str | None, checkpoint: dict | None = None) -> 
     return context_limit, predict or 2048
 
 
-def _remaining_context_token_budget(messages, context_limit, model=None, *, target_ratio=0.80, response_reserve_tokens=None):
-    """Return exact estimated token room for one more tool result under a target ratio."""
+def _remaining_context_token_budget(messages, context_limit, model=None, *, target_ratio=1.0, response_reserve_tokens=None):
+    """Return estimated token room under the physical context limit, less generation reserves."""
     try:
         limit = max(1, int(context_limit or settings.ollama_context_fallback))
     except (TypeError, ValueError):
@@ -802,7 +802,7 @@ def _remaining_context_token_budget(messages, context_limit, model=None, *, targ
     return max(0, int(limit * target_ratio) - used - response_reserve - 128)
 
 
-def _remaining_context_char_budget(messages, context_limit, model=None, *, target_ratio=0.80, response_reserve_tokens=None):
+def _remaining_context_char_budget(messages, context_limit, model=None, *, target_ratio=1.0, response_reserve_tokens=None):
     """Conservative character estimate derived from the exact remaining token budget."""
     return int(_remaining_context_token_budget(
         messages, context_limit, model, target_ratio=target_ratio,
@@ -830,7 +830,7 @@ def _terminal_output_mode(command):
 def _fit_terminal_output_to_context(full_output, max_chars, mode, payload, result_id, messages, context_limit, model, response_reserve_tokens=None):
     """Keep the richest operation-aware terminal excerpt that fits the Executor token budget."""
     budget_tokens = _remaining_context_token_budget(
-        messages, context_limit, model, target_ratio=0.80,
+        messages, context_limit, model,
         response_reserve_tokens=response_reserve_tokens,
     )
     original_truncated = bool(payload.get("output_truncated"))
@@ -3141,28 +3141,8 @@ def _ask_model_tool(arguments, *, conversation_id, context_messages, main_model,
         # Use a conservative character ratio for mixed Russian prose and source code.
         max_visible_chars = int(output_budget * 1.5)
     except Exception:
-        output_budget = 512
-        max_visible_chars = 768
-
-    if max_visible_chars < 256:
-        return {
-            "ok": False,
-            "error": (
-                "ask_model was not run because its answer cannot fit safely in the Executor's remaining "
-                f"context. Current Executor context limit: {limit:,} tokens; estimated context already "
-                f"used (including tool schemas and media): {used:,}; reserved for the Executor's next "
-                f"response: {reserve:,}; additional safety margin: {safety_margin:,}; estimated capacity "
-                f"left for the ask_model result: {output_budget:,} tokens. Do not repeat the same call. "
-                "Either make the auxiliary request/result substantially smaller, continue the task "
-                "without ask_model, or compact the conversation if the history itself needs reducing. "
-                "The 80% compaction threshold is not the context limit."
-            ),
-            "file": file_info,
-            "context_budget": {
-                "limit": limit, "used": used, "response_reserve": reserve,
-                "safety_margin": safety_margin, "available_for_result": output_budget,
-            },
-        }
+        output_budget = 0
+        max_visible_chars = 0
 
     # Gemma 4 is served by the dedicated llama.cpp Router, independent of the
     # primary provider. Ollama must release its loaded model first: both
@@ -6887,13 +6867,13 @@ class Agent:
                                         discovery_limit, discovery_predict = _model_context_budget(budget_model, checkpoint)
                                         args["_context_budget_tokens"] = _remaining_context_token_budget(
                                             messages, discovery_limit, budget_model,
-                                            target_ratio=0.80, response_reserve_tokens=discovery_predict,
+                                            response_reserve_tokens=discovery_predict,
                                         )
                                     elif name == "load_file_for_model":
                                         args = dict(args)
                                         file_chars = _remaining_context_char_budget(
                                             messages, budget_context_limit, budget_model,
-                                            target_ratio=0.80, response_reserve_tokens=budget_predict,
+                                            response_reserve_tokens=budget_predict,
                                         )
                                         if file_chars <= 0:
                                             result = {"ok": False, "error": "Недостаточно свободного контекста для чтения файла; сначала сократи историю."}
@@ -6911,6 +6891,28 @@ class Agent:
                                             context_limit=budget_context_limit,
                                             response_reserve_tokens=budget_predict,
                                         )
+                                        if (
+                                            name == "ask_model"
+                                            and isinstance(result, dict)
+                                            and result.get("ok") is True
+                                            and result.get("context_overflow") is not True
+                                        ):
+                                            answer_text = str(result.get("answer") or "")
+                                            visible_limit = max(0, int(result.get("_model_visible_limit_chars", 0) or 0))
+                                            if answer_text and len(answer_text) > visible_limit:
+                                                state["pending_ask_model_result"] = {
+                                                    "operation_id": operation_id,
+                                                    "result": {
+                                                        key: value for key, value in result.items()
+                                                        if not key.startswith("_")
+                                                    },
+                                                    "before_compactions": int(state.get("context_compactions", 0) or 0),
+                                                }
+                                                state["force_context_compaction"] = True
+                                                result = {
+                                                    "ok": True,
+                                                    "answer": "The controller is compacting context before delivering the ask_model result.",
+                                                }
                         except (TerminalDiagnosticLLMUnavailable, TerminalRecoveryPending):
                             raise
                         except ToolReceiptError:
@@ -7125,6 +7127,12 @@ class Agent:
                             state.setdefault("tool_result_archive", {}),
                             {"tool_name": name, "arguments": args, "content": visible_content},
                         )
+                        pending_ask = state.get("pending_ask_model_result")
+                        if (
+                            name == "ask_model" and isinstance(pending_ask, dict)
+                            and pending_ask.get("operation_id") == operation_id
+                        ):
+                            pending_ask["result_id"] = result_id
                         # Preserve the complete original receipt internally while
                         # get_tool_result exposes only the model-safe representation.
                         raw_archive[result_id] = content
@@ -7140,7 +7148,7 @@ class Agent:
                                     context_limit, terminal_predict = _model_context_budget(str(state.get("executor_model") or checkpoint.get("model") or ""), checkpoint)
                                     executor_model = str(state.get("executor_model") or checkpoint.get("model") or "")
                                     available_tokens = _remaining_context_token_budget(
-                                        messages, context_limit, executor_model, target_ratio=0.80,
+                                        messages, context_limit, executor_model,
                                         response_reserve_tokens=terminal_predict,
                                     )
                                     available_chars = int(available_tokens * 2.5)
@@ -7458,6 +7466,56 @@ class Agent:
                         model=selected_model,
                     )
                     post_compaction_stats = state["context_stats_after_compaction"]
+                    pending_ask = state.get("pending_ask_model_result")
+                    if isinstance(pending_ask, dict) and pending_ask.get("result_id"):
+                        # The auxiliary request has already run. After the one permitted
+                        # compaction, decide whether its saved answer now fits; never call
+                        # Gemma again merely because the parent context needed compaction.
+                        refreshed_limit, refreshed_predict = _model_context_budget(selected_model, checkpoint)
+                        available_chars = _remaining_context_char_budget(
+                            messages, refreshed_limit, selected_model,
+                            response_reserve_tokens=refreshed_predict,
+                        )
+                        saved_result = pending_ask.get("result")
+                        saved_result = saved_result if isinstance(saved_result, dict) else {}
+                        saved_answer = str(saved_result.get("answer") or "")
+                        if saved_answer and len(saved_answer) <= available_chars:
+                            delivered_result = saved_result
+                        else:
+                            delivered_result = {
+                                "ok": False,
+                                "error": "ask_model could not be executed because the available context capacity is insufficient.",
+                            }
+                        result_id = str(pending_ask["result_id"])
+                        delivered_content = json.dumps({
+                            "ok": delivered_result.get("ok") is not False,
+                            "result": delivered_result,
+                            "result_id": result_id,
+                        }, ensure_ascii=False, default=str)
+                        operation_event_id = f"tool-operation:{pending_ask.get('operation_id')}"
+                        receipt_found = False
+                        for tool_message in messages:
+                            if (
+                                isinstance(tool_message, dict)
+                                and tool_message.get("_event_id") == operation_event_id
+                                and tool_message.get("role") == "tool"
+                                and tool_message.get("tool_name") == "ask_model"
+                            ):
+                                tool_message["content"] = delivered_content
+                                receipt_found = True
+                                break
+                        if not receipt_found:
+                            raise RuntimeError("Could not locate the pending ask_model tool receipt after compaction")
+                        state.setdefault("raw_tool_result_archive", {})[result_id] = delivered_content
+                        state.setdefault("tool_result_archive", {})[result_id] = delivered_content
+                        state.pop("pending_ask_model_result", None)
+                        state["messages"] = messages
+                        post_compaction_stats = context_growth_forecast(
+                            [*messages, tool_budget_message], num_ctx,
+                            expected_output_tokens=model_predict,
+                            model=selected_model,
+                        )
+                        state["context_stats_after_compaction"] = post_compaction_stats
                     post_compaction_safety_ratio = _post_compaction_safety_ratio(compaction_threshold)
                     if _post_compaction_context_unsafe(post_compaction_stats, compaction_threshold):
                         report = (
