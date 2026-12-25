@@ -9,14 +9,110 @@ def test_compaction_trigger_uses_actual_usage_not_projected_growth():
     assert _context_compaction_required(stats, 0.73) is True
 
 
-def test_post_compaction_guard_separates_user_threshold_from_internal_ceiling():
+def test_post_compaction_guard_checks_physical_capacity_not_compaction_threshold():
     from agent.core import _post_compaction_context_unsafe
 
-    # A user-selected threshold below the safety ceiling remains stricter.
-    assert _post_compaction_context_unsafe({"projected_ratio": 0.75}, 0.70) is True
-    # A relaxed user trigger cannot raise the internal post-compaction ceiling.
-    assert _post_compaction_context_unsafe({"projected_ratio": 0.81}, 0.90) is True
-    assert _post_compaction_context_unsafe({"projected_ratio": 0.79}, 0.90) is False
+    assert _post_compaction_context_unsafe({"projected_ratio": 0.75}, 0.70) is False
+    assert _post_compaction_context_unsafe({"projected_ratio": 0.99}, 0.95) is False
+    assert _post_compaction_context_unsafe({"projected_ratio": 1.01}, 0.70) is True
+
+
+def test_pending_ask_model_answer_is_delivered_after_compaction_when_it_fits(monkeypatch):
+    import json
+    from agent import core
+
+    monkeypatch.setattr(core, "_model_context_budget", lambda model, checkpoint: (10000, 512))
+    monkeypatch.setattr(core, "_remaining_context_char_budget", lambda *args, **kwargs: 500)
+    monkeypatch.setattr(
+        core, "context_growth_forecast",
+        lambda messages, limit, expected_output_tokens=None, model=None: {"projected_ratio": 0.5},
+    )
+    operation_id = "operation-123"
+    result_id = "tr_1234567890abcdef"
+    placeholder = json.dumps({"ok": True, "result": {"answer": "pending"}})
+    messages = [{
+        "role": "tool", "tool_name": "ask_model", "content": placeholder,
+        "_event_id": f"tool-operation:{operation_id}",
+    }]
+    state = {
+        "context_compactions": 1,
+        "pending_ask_model_results": [{
+            "operation_id": operation_id,
+            "before_compactions": 0,
+            "result_id": result_id,
+            "arguments": {"prompt": "Explain"},
+            "result": {"ok": True, "answer": "A complete auxiliary answer."},
+        }],
+        "raw_tool_result_archive": {result_id: placeholder},
+        "tool_result_archive": {result_id: placeholder},
+    }
+
+    stats = core._finalize_pending_ask_model_result(
+        state, messages, "executor-model", {}, {"role": "system", "content": "tools"},
+    )
+
+    delivered = json.loads(messages[0]["content"])
+    assert delivered["ok"] is True
+    assert delivered["result"]["answer"] == "A complete auxiliary answer."
+    assert state["raw_tool_result_archive"][result_id] == messages[0]["content"]
+    assert json.loads(state["tool_result_archive"][result_id])["content"] == messages[0]["content"]
+    assert "pending_ask_model_results" not in state
+    assert stats["projected_ratio"] == 0.5
+
+
+def test_pending_ask_model_returns_short_error_when_answer_still_does_not_fit(monkeypatch):
+    import json
+    from agent import core
+
+    monkeypatch.setattr(core, "_model_context_budget", lambda model, checkpoint: (10000, 512))
+    monkeypatch.setattr(core, "_remaining_context_char_budget", lambda *args, **kwargs: 10)
+    monkeypatch.setattr(
+        core, "context_growth_forecast",
+        lambda messages, limit, expected_output_tokens=None, model=None: {"projected_ratio": 0.5},
+    )
+    operation_id = "operation-456"
+    result_id = "tr_abcdef0123456789"
+    messages = [{
+        "role": "tool", "tool_name": "ask_model", "content": "placeholder",
+        "_event_id": f"tool-operation:{operation_id}",
+    }]
+    state = {
+        "context_compactions": 1,
+        "pending_ask_model_results": [{
+            "operation_id": operation_id,
+            "before_compactions": 0,
+            "result_id": result_id,
+            "arguments": {"prompt": "Explain"},
+            "result": {"ok": True, "answer": "This answer is too long to fit."},
+        }],
+        "raw_tool_result_archive": {},
+        "tool_result_archive": {},
+    }
+
+    core._finalize_pending_ask_model_result(
+        state, messages, "executor-model", {}, {"role": "system", "content": "tools"},
+    )
+
+    delivered = json.loads(messages[0]["content"])
+    assert delivered["ok"] is False
+    assert delivered["result"]["error"] == (
+        "ask_model could not be executed because the available context capacity is insufficient."
+    )
+
+
+def test_tool_result_budget_uses_physical_capacity_above_compaction_threshold(monkeypatch):
+    from agent import core
+
+    monkeypatch.setattr(core, "estimate_tokens", lambda messages, model=None: 8500)
+    monkeypatch.setattr(core, "_estimate_context_media_tokens", lambda messages: 0)
+
+    available = core._remaining_context_token_budget(
+        [{"role": "user", "content": "history"}],
+        10000,
+        "test-model",
+        response_reserve_tokens=512,
+    )
+    assert available == 860
 
 
 from agent.context import (compact_messages, estimate_tokens, retrieve_tool_result_fragment,
@@ -276,6 +372,28 @@ def test_llm_context_compaction_falls_back_when_model_returns_empty(monkeypatch)
     from agent import core
     monkeypatch.setattr(core, "_client_chat", lambda *a, **k: {"message": {"content": ""}})
     assert core._compact_context_summary_with_llm("goal", "facts") is None
+
+
+def test_direct_file_load_can_use_capacity_above_compaction_threshold(monkeypatch):
+    from agent import core
+    from agent.core import _guard_loaded_file_context
+
+    monkeypatch.setattr(core, "_model_context_budget", lambda model, checkpoint: (10000, 2048))
+    def fake_estimate(messages, model=None):
+        if any(message.get("role") == "system" and "function" in str(message.get("content", "")) for message in messages):
+            return 7000
+        return 100
+    monkeypatch.setattr(core, "estimate_tokens", fake_estimate)
+    monkeypatch.setattr(core, "_estimate_context_media_tokens", lambda messages: 0)
+
+    result = _guard_loaded_file_context(
+        {"ok": True, "kind": "text", "name": "fits.txt", "extracted_text": "x" * 500},
+        [{"role": "user", "content": "existing history"}],
+        {},
+        "test-model",
+    )
+    assert result["ok"] is True
+    assert result["extracted_text"] == "x" * 500
 
 
 def test_direct_file_load_is_trimmed_to_remaining_context_budget(monkeypatch):
@@ -612,13 +730,26 @@ def test_tool_generated_media_is_compacted_with_its_tool_interaction():
     assert not any(m.get("attachments") for m in compacted)
 
 
-def test_file_context_guard_drops_optional_visuals_before_rejecting_text(monkeypatch):
+def test_file_context_guard_drops_optional_visuals_only_when_physical_capacity_requires_it(monkeypatch):
     from agent import core
-    monkeypatch.setattr(core, "_model_context_budget", lambda model, checkpoint: (32768, 4096))
+
+    monkeypatch.setattr(core, "_model_context_budget", lambda model, checkpoint: (10000, 2048))
+
+    def fake_estimate(messages, model=None):
+        content = " ".join(str(message.get("content") or "") for message in messages)
+        # Keep the existing history below the physical limit after optional
+        # visuals are removed, while making history + visuals exceed it.
+        if "short extracted text" in content:
+            return 22000 if any(message.get("role") == "system" for message in messages) else 5
+        return 5
+
+    monkeypatch.setattr(core, "estimate_tokens", fake_estimate)
+    monkeypatch.setattr(core, "_estimate_context_media_tokens", lambda messages: 0)
+
     result = core._guard_loaded_file_context(
         {"ok": True, "kind": "text", "name": "report.pdf", "extracted_text": "short extracted text",
          "_model_attachments": [{"kind": "image", "path": f"/tmp/page-{i}.png"} for i in range(12)]},
-        [{"role": "user", "content": "x" * 35000}],
+        [{"role": "user", "content": "existing history"}],
         {"model_num_ctx": 32768, "model_num_predict": 4096},
         "qwen3.5:9b",
     )
@@ -664,7 +795,7 @@ def test_get_tool_result_uses_remaining_token_budget():
     assert result["has_more"] is True
     assert len(result["content"]) < len(archive["large-result"])
     available = core._remaining_context_token_budget(
-        messages, context_limit, None, target_ratio=1.0,
+        messages, context_limit, None,
         response_reserve_tokens=reserve,
     )
     returned_tokens = core.estimate_tokens([{"role": "tool", "content": json.dumps(result, ensure_ascii=False)}])
@@ -1294,3 +1425,106 @@ def test_context_compaction_can_be_forced_after_physical_capacity_error():
     stats = {"usage_ratio": 0.72, "projected_ratio": 0.91}
     assert _context_compaction_required(stats, 0.95) is False
     assert _context_compaction_required(stats, 0.95, force=True) is True
+
+
+
+def test_ask_model_uses_physical_context_capacity_above_compaction_threshold(monkeypatch):
+    from agent import core
+
+    captured = {}
+    monkeypatch.setattr(core, "estimate_tokens", lambda messages, model=None: (
+        10 if len(messages) == 1 and messages[0].get("role") == "user" else 8500
+    ))
+    monkeypatch.setattr(core, "_task_client", lambda: object())
+    monkeypatch.setattr(core, "llama_cpp_aux_client", object())
+
+    def fake_chat(messages, tools=None, reasoning=True, model=None, target_client=None):
+        captured["called"] = True
+        return {"message": {"content": "A valid auxiliary answer."}}
+
+    monkeypatch.setattr(core, "_client_chat", fake_chat)
+
+    result = core._ask_model_tool(
+        {"prompt": "Explain this short question."},
+        conversation_id="conversation-1",
+        context_messages=[{"role": "user", "content": "existing history"}],
+        main_model="main-model",
+        context_limit=10000,
+        response_reserve_tokens=512,
+    )
+
+    assert captured["called"] is True
+    assert result["ok"] is True
+    assert result["answer"] == "A valid auxiliary answer."
+    assert result["_model_visible_limit_chars"] >= 256
+
+
+
+def test_ask_model_refreshes_llama_cpp_executor_context_from_server(monkeypatch):
+    from agent import core
+    from agent.llama_cpp import LlamaCppClient
+
+    captured = {}
+    monkeypatch.setattr(core, "estimate_tokens", lambda messages, model=None: (
+        10 if len(messages) == 1 and messages[0].get("role") == "user" else 8500
+    ))
+    main_client = object.__new__(LlamaCppClient)
+    monkeypatch.setattr(main_client, "model_profile", lambda model=None: {
+        "model": model,
+        "runtime_context_limit": 10000,
+        "runtime_context_confirmed": True,
+        "source": "llama_cpp_runtime_props",
+    })
+    monkeypatch.setattr(core, "_task_client", lambda: main_client)
+    monkeypatch.setattr(core, "llama_cpp_aux_client", object())
+
+    def fake_chat(messages, tools=None, reasoning=True, model=None, target_client=None):
+        captured["called"] = True
+        return {"message": {"content": "Answer based on the isolated request."}}
+
+    monkeypatch.setattr(core, "_client_chat", fake_chat)
+
+    result = core._ask_model_tool(
+        {"prompt": "Answer this short question."},
+        conversation_id="conversation-live-context",
+        context_messages=[{"role": "user", "content": "existing history"}],
+        main_model="executor-model",
+        context_limit=4096,  # Deliberately stale caller snapshot.
+        response_reserve_tokens=512,
+    )
+
+    assert captured["called"] is True
+    assert result["ok"] is True
+    assert result["_model_visible_limit_chars"] == 714
+
+
+def test_ask_model_does_not_use_unconfirmed_llama_cpp_context(monkeypatch):
+    from agent import core
+    from agent.llama_cpp import LlamaCppClient
+
+    main_client = object.__new__(LlamaCppClient)
+    monkeypatch.setattr(main_client, "model_profile", lambda model=None: {
+        "model": model,
+        "runtime_context_limit": 65536,
+        "runtime_context_confirmed": False,
+        "source": "llama_cpp_config_fallback_unconfirmed",
+    })
+    monkeypatch.setattr(core, "_task_client", lambda: main_client)
+    monkeypatch.setattr(core, "llama_cpp_aux_client", object())
+    monkeypatch.setattr(
+        core, "_client_chat",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("auxiliary model must not be called")),
+    )
+
+    result = core._ask_model_tool(
+        {"prompt": "Answer this short question."},
+        conversation_id="conversation-unconfirmed-context",
+        context_messages=[],
+        main_model="executor-model",
+        context_limit=65536,
+        response_reserve_tokens=2048,
+    )
+
+    assert result["ok"] is False
+    assert "llama.cpp server did not provide a confirmed runtime context limit" in result["error"]
+    assert "Do not shorten the conversation" in result["error"]

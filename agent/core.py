@@ -52,7 +52,7 @@ logger = logging.getLogger(__name__)
 # The user controls when compaction starts. After compaction, keep a separate
 # hard safety ceiling so a relaxed trigger setting can never authorize an
 # oversized request.
-POST_COMPACTION_MAX_CONTEXT_RATIO = 0.80
+POST_COMPACTION_MAX_CONTEXT_RATIO = 1.0
 
 
 def _context_compaction_required(context_stats: dict, threshold: float, *, force: bool = False) -> bool:
@@ -60,14 +60,14 @@ def _context_compaction_required(context_stats: dict, threshold: float, *, force
     return bool(force) or float(context_stats.get("usage_ratio", 0.0)) >= float(threshold)
 
 
-def _post_compaction_safety_ratio(threshold: float) -> float:
-    """Return the stricter of the user threshold and internal safety ceiling."""
-    return min(float(threshold), POST_COMPACTION_MAX_CONTEXT_RATIO)
+def _post_compaction_safety_ratio(threshold: float | None = None) -> float:
+    """Return the physical context ceiling; the configured threshold only triggers compaction."""
+    return POST_COMPACTION_MAX_CONTEXT_RATIO
 
 
-def _post_compaction_context_unsafe(context_stats: dict, threshold: float) -> bool:
-    """Enforce the stricter of the configured threshold and internal safety ceiling."""
-    return float(context_stats.get("projected_ratio", 1.0)) > _post_compaction_safety_ratio(threshold)
+def _post_compaction_context_unsafe(context_stats: dict, threshold: float | None = None) -> bool:
+    """Check physical capacity after compaction, independently of its trigger threshold."""
+    return float(context_stats.get("projected_ratio", 1.0)) > POST_COMPACTION_MAX_CONTEXT_RATIO
 
 _CURRENT_MODEL_TASK_ID = contextvars.ContextVar("localagent_model_task_id", default=None)
 _CURRENT_MODEL_OVERRIDE = contextvars.ContextVar("localagent_model_override", default=None)
@@ -634,6 +634,11 @@ def _messages_with_tool_scope(messages: list[dict], tool_definitions: list[dict]
     return result
 
 
+def _project_context_enabled_for_task(task: dict | None, execution_mode: str | None) -> bool:
+    """Keep Project Discovery availability consistent across tool exposure and validation."""
+    return execution_mode != "simple" and bool((task or {}).get("project_id"))
+
+
 def tools_for_task(goal: str, step_description: str = "", *, project_context_enabled: bool = False) -> list[dict]:
     """Expose the normal tool catalog and only enable Project Discovery for linked plan tasks."""
     definitions = list(TOOL_DEFINITIONS)
@@ -655,7 +660,7 @@ def _run_internal_tool(name, args, result_archive, tool_definitions=None,
     # may still fit while usage is above 80%; reserve generation capacity and a
     # small allowance for the tool-message envelope against the physical limit.
     available_tokens = _remaining_context_token_budget(
-        context_messages or [], context_limit, model, target_ratio=1.0,
+        context_messages or [], context_limit,
         response_reserve_tokens=response_reserve_tokens,
     )
     if available_tokens <= 0:
@@ -781,8 +786,8 @@ def _model_context_budget(model: str | None, checkpoint: dict | None = None) -> 
     return context_limit, predict or 2048
 
 
-def _remaining_context_token_budget(messages, context_limit, model=None, *, target_ratio=0.80, response_reserve_tokens=None):
-    """Return exact estimated token room for one more tool result under a target ratio."""
+def _remaining_context_token_budget(messages, context_limit, model=None, *, response_reserve_tokens=None):
+    """Return estimated token room under the physical context limit, less generation reserves."""
     try:
         limit = max(1, int(context_limit or settings.ollama_context_fallback))
     except (TypeError, ValueError):
@@ -794,15 +799,79 @@ def _remaining_context_token_budget(messages, context_limit, model=None, *, targ
     except (TypeError, ValueError):
         response_reserve = 512
     # Leave a small additional allowance for the tool-result envelope itself.
-    return max(0, int(limit * target_ratio) - used - response_reserve - 128)
+    return max(0, limit - used - response_reserve - 128)
 
 
-def _remaining_context_char_budget(messages, context_limit, model=None, *, target_ratio=0.80, response_reserve_tokens=None):
-    """Conservative character estimate derived from the exact remaining token budget."""
+def _remaining_context_char_budget(messages, context_limit, model=None, *, response_reserve_tokens=None):
+    """Conservative character estimate derived from physical remaining token capacity."""
     return int(_remaining_context_token_budget(
-        messages, context_limit, model, target_ratio=target_ratio,
+        messages, context_limit, model,
         response_reserve_tokens=response_reserve_tokens,
     ) * 2.5)
+
+
+def _finalize_pending_ask_model_result(state, messages, selected_model, checkpoint, tool_budget_message):
+    """Deliver saved ask_model answers after one controller-owned compaction attempt."""
+    pending_items = state.get("pending_ask_model_results")
+    if not isinstance(pending_items, list) or not pending_items:
+        return None
+
+    refreshed_limit, refreshed_predict = _model_context_budget(selected_model, checkpoint)
+    for pending in pending_items:
+        if not isinstance(pending, dict) or not pending.get("result_id"):
+            raise RuntimeError("Pending ask_model result is missing its durable receipt")
+        compaction_completed = (
+            int(state.get("context_compactions", 0) or 0)
+            > int(pending.get("before_compactions", 0) or 0)
+        )
+        available_chars = _remaining_context_char_budget(
+            messages, refreshed_limit, selected_model,
+            response_reserve_tokens=refreshed_predict,
+        ) if compaction_completed else 0
+        saved_result = pending.get("result")
+        saved_result = saved_result if isinstance(saved_result, dict) else {}
+        saved_answer = str(saved_result.get("answer") or "")
+        if saved_answer and len(saved_answer) <= available_chars:
+            delivered_result = saved_result
+        else:
+            delivered_result = {
+                "ok": False,
+                "error": "ask_model could not be executed because the available context capacity is insufficient.",
+            }
+
+        result_id = str(pending["result_id"])
+        delivered_content = json.dumps({
+            "ok": delivered_result.get("ok") is not False,
+            "result": delivered_result,
+            "result_id": result_id,
+        }, ensure_ascii=False, default=str)
+        operation_event_id = f"tool-operation:{pending.get('operation_id')}"
+        for tool_message in messages:
+            if (
+                isinstance(tool_message, dict)
+                and tool_message.get("_event_id") == operation_event_id
+                and tool_message.get("role") == "tool"
+                and tool_message.get("tool_name") == "ask_model"
+            ):
+                tool_message["content"] = delivered_content
+                break
+        else:
+            raise RuntimeError("Could not locate the pending ask_model tool receipt after compaction")
+
+        state.setdefault("raw_tool_result_archive", {})[result_id] = delivered_content
+        state.setdefault("tool_result_archive", {})[result_id] = json.dumps({
+            "tool_name": "ask_model",
+            "arguments": pending.get("arguments") or {},
+            "content": _model_visible_tool_content("ask_model", delivered_content),
+        }, ensure_ascii=False, default=str)
+
+    state.pop("pending_ask_model_results", None)
+    state["messages"] = messages
+    return context_growth_forecast(
+        [*messages, tool_budget_message], refreshed_limit,
+        expected_output_tokens=refreshed_predict,
+        model=selected_model,
+    )
 
 
 def _terminal_output_mode(command):
@@ -825,7 +894,7 @@ def _terminal_output_mode(command):
 def _fit_terminal_output_to_context(full_output, max_chars, mode, payload, result_id, messages, context_limit, model, response_reserve_tokens=None):
     """Keep the richest operation-aware terminal excerpt that fits the Executor token budget."""
     budget_tokens = _remaining_context_token_budget(
-        messages, context_limit, model, target_ratio=0.80,
+        messages, context_limit, model,
         response_reserve_tokens=response_reserve_tokens,
     )
     original_truncated = bool(payload.get("output_truncated"))
@@ -1147,9 +1216,9 @@ def _guard_loaded_file_context(result: dict[str, Any], messages: list[dict[str, 
         return result
     try:
         limit, num_predict = _model_context_budget(model, checkpoint)
-        reserve = max(1024, min(int(num_predict or 2048), max(1024, int(limit * 0.20))))
+        reserve = max(1024, int(num_predict or 2048))
         safety_margin = max(512, int(limit * 0.02))
-        target_limit = int(limit * 0.80)
+        target_limit = limit
         tool_schema = {"role": "system", "content": json.dumps(TOOL_DEFINITIONS, ensure_ascii=False, default=str)}
         base_tokens = estimate_tokens([*messages, tool_schema], model=model) + _estimate_context_media_tokens(messages)
         kind = result.get("kind")
@@ -1184,12 +1253,12 @@ def _guard_loaded_file_context(result: dict[str, Any], messages: list[dict[str, 
 
         # Check the global context budget before passing extracted text or media.
         projected = base_tokens + loaded_tokens + reserve
-        # If a document's visual pages would break the 80% budget, preserve its text
-        # and omit the optional images rather than rejecting the entire file.
+        # If optional visuals would exceed physical capacity, preserve extracted text
+        # and omit those images rather than rejecting the entire file.
         if kind == "text" and visual_tokens and projected > target_limit - safety_margin:
             result["_model_attachments"] = []
             result["note"] = (str(result.get("note") or "").strip() +
-                              " Visual pages/images were omitted to keep context within the 80% budget; extracted text was preserved.").strip()
+                              " Visual pages/images were omitted to preserve physical context capacity; extracted text was preserved.").strip()
             loaded_tokens -= visual_tokens
             projected = base_tokens + loaded_tokens + reserve
         # If metadata/estimation overhead still exceeds the target, shrink the text
@@ -1217,7 +1286,7 @@ def _guard_loaded_file_context(result: dict[str, Any], messages: list[dict[str, 
                                       " The chunk was automatically shortened to fit the remaining context; continue from next_start.").strip()
                     loaded_tokens = estimate_tokens([{"role": "user", "content": result["extracted_text"]}], model=model)
                     projected = base_tokens + loaded_tokens + reserve
-        # Keep file payloads below the same 80% target as ordinary Executor context.
+        # Keep file payloads within physical capacity after response and safety reserves.
         if projected > target_limit - safety_margin:
             return {
                 "ok": False,
@@ -1226,7 +1295,7 @@ def _guard_loaded_file_context(result: dict[str, Any], messages: list[dict[str, 
                     "Could not load the file directly into the model.\n"
                     "Reason: the conservative estimate exceeds the available context window "
                     f"(current history and tools: about {base_tokens} tokens; "
-                    f"file: about {loaded_tokens}; response reserve: {reserve}; 80% target limit: {target_limit}).\n"
+                    f"file: about {loaded_tokens}; response reserve: {reserve}; physical context limit: {target_limit}).\n"
                     + (
                         "The file was not provided for analysis. Retry with a smaller length; use start=next_start to continue."
                         if kind == "text" else
@@ -2939,7 +3008,7 @@ def _ask_model_tool(arguments, *, conversation_id, context_messages, main_model,
         raise ValueError("ask_model arguments must be an object")
     prompt = arguments.get("prompt")
     if not isinstance(prompt, str) or not prompt.strip():
-        raise ValueError("prompt обязателен и должен быть непустой строкой")
+        raise ValueError("prompt is required and must be a non-empty string")
 
     auxiliary_model = ASK_MODEL_NAME
     auxiliary_label = "Gemma 4"
@@ -2949,19 +3018,19 @@ def _ask_model_tool(arguments, *, conversation_id, context_messages, main_model,
     file_info = None
     if file_path is not None:
         if not isinstance(file_path, str) or not file_path.strip() or "\x00" in file_path:
-            raise ValueError("file должен быть непустым абсолютным путём внутри контейнера")
+            raise ValueError("file must be a non-empty absolute path inside the container")
         from pathlib import Path as _Path
         from .sandbox_manager import sandbox_manager
         path_kind = sandbox_manager.inspect_path(conversation_id, file_path)
         if path_kind == "directory":
             raise ValueError(
-                "Указан каталог, а не файл. ask_model принимает путь к одному конкретному файлу, "
-                "а не к каталогу. Укажи полный путь к нужному файлу."
+                "A directory was provided instead of a file. ask_model accepts one specific file path, "
+                "not a directory. Provide the full path to the required file."
             )
         if path_kind == "missing":
-            raise FileNotFoundError(f"Файл не найден в контейнере: {file_path}")
+            raise FileNotFoundError(f"File not found in the container: {file_path}")
         if path_kind != "file":
-            raise ValueError(f"Путь не указывает на обычный читаемый файл: {file_path}")
+            raise ValueError(f"Path does not point to a regular readable file: {file_path}")
 
         from .attachments import TEXT_EXTENSIONS, VIDEO_EXTENSIONS, AUDIO_EXTENSIONS
         supported = set(TEXT_EXTENSIONS) | set(VIDEO_EXTENSIONS) | set(AUDIO_EXTENSIONS) | {
@@ -2970,13 +3039,13 @@ def _ask_model_tool(arguments, *, conversation_id, context_messages, main_model,
         suffix = _Path(file_path).suffix.lower()
         if suffix not in supported:
             raise ValueError(
-                "Формат файла не поддерживается ask_model. Поддерживаются текстовые/кодовые файлы, "
-                "PDF, DOCX, XLSX, PNG/JPEG/WebP/GIF, аудио и видео поддерживаемых форматов."
+                "Unsupported file format for ask_model. Supported formats include text/code files, "
+                "PDF, DOCX, XLSX, PNG/JPEG/WebP/GIF, and supported audio/video formats."
             )
         from .tools import load_file_for_model
         loaded = load_file_for_model(file_path, conversation_id=conversation_id)
         if loaded.get("ok") is not True:
-            raise ValueError(str(loaded.get("error") or "Не удалось подготовить файл"))
+            raise ValueError("Could not prepare the file for ask_model. Check its path, permissions, and supported format.")
         file_info = {
             "path": file_path,
             "kind": loaded.get("kind"),
@@ -2996,7 +3065,7 @@ def _ask_model_tool(arguments, *, conversation_id, context_messages, main_model,
             user_content += "\n\n--- Содержимое файла: " + str(loaded.get("name") or file_path) + " ---\n"
             user_content += str(loaded.get("extracted_text") or "")
         elif not attachments:
-            raise ValueError("Не удалось подготовить содержимое файла для вспомогательной модели")
+            raise ValueError("Could not prepare file content for the auxiliary model")
 
     # Keep ask_model input bounded independently of the parent agent's context.
     # Text tokenization is model-specific; estimate_tokens uses the selected
@@ -3025,9 +3094,9 @@ def _ask_model_tool(arguments, *, conversation_id, context_messages, main_model,
             return {
                 "ok": False,
                 "error": (
-                    f"Вложения и запрос требуют примерно {input_tokens:,} токенов, "
-                    "что превышает бюджет входа ask_model в 32 000 токенов. "
-                    "Файл не был передан частично; сократи запрос/вложения или раздели материал."
+                    f"The prompt and attachments require approximately {input_tokens:,} tokens, "
+                    "which exceeds the 32,000-token ask_model input budget. "
+                    "The file was not partially submitted. Reduce the prompt/attachments or split the material."
                 ),
                 "file": file_info,
                 "estimated_input_tokens": input_tokens,
@@ -3039,9 +3108,9 @@ def _ask_model_tool(arguments, *, conversation_id, context_messages, main_model,
             return {
                 "ok": False,
                 "error": (
-                    f"Оценка объёма запроса составляет около {input_tokens:,} токенов "
-                    "и превышает бюджет входа ask_model в 32 000 токенов. "
-                    "Содержимое не было передано частично."
+                    f"The estimated request size is approximately {input_tokens:,} токенов "
+                    "and exceeds the 32,000-token ask_model input budget. "
+                    "The content was not partially submitted."
                 ),
                 "file": file_info,
                 "estimated_input_tokens": input_tokens,
@@ -3060,6 +3129,35 @@ def _ask_model_tool(arguments, *, conversation_id, context_messages, main_model,
         },
         {"role": "user", "content": user_content, **({"attachments": attachments} if attachments else {})},
     ]
+
+    # For llama.cpp, refresh the Executor's context allocation directly from
+    # the active server immediately before budgeting this result. A task/checkpoint
+    # snapshot or a local config fallback is not authoritative runtime capacity.
+    main_client = _task_client()
+    if main_client.__class__.__name__ == "LlamaCppClient":
+        try:
+            live_profile = main_client.model_profile(main_model)
+        except Exception as exc:
+            live_profile = {}
+            logger.warning("Could not read live llama.cpp context for ask_model (%s)", type(exc).__name__)
+        live_limit = live_profile.get("runtime_context_limit") if isinstance(live_profile, dict) else None
+        try:
+            live_limit = int(live_limit)
+        except (TypeError, ValueError):
+            live_limit = 0
+        if live_limit <= 0 or live_profile.get("runtime_context_confirmed") is not True:
+            return {
+                "ok": False,
+                "error": (
+                    "ask_model was not run because the llama.cpp server did not provide a confirmed "
+                    "runtime context limit for the active Executor model. Do not shorten the conversation "
+                    "based on this error: the available capacity is unknown. Retry after the server "
+                    "reports the active model context, or continue without ask_model."
+                ),
+                "file": file_info,
+                "context_limit_source": str(live_profile.get("source") or "unavailable"),
+            }
+        context_limit = live_limit
 
     # Reserve room for the main model's next response and tool schemas. Token
     # estimates are approximate, so leave an additional safety margin.
@@ -3100,22 +3198,15 @@ def _ask_model_tool(arguments, *, conversation_id, context_messages, main_model,
         used += media_tokens
         reserve = max(512, int(response_reserve_tokens or 2048))
         safety_margin = max(512, int(limit * 0.02))
-        output_budget = max(0, int(limit * 0.80) - used - reserve - safety_margin)
+        # The 80% value is the compaction trigger, not the physical context
+        # ceiling. Keep ask_model available above that threshold while reserving
+        # space for the main model's response, tool envelope, and safety margin.
+        output_budget = max(0, limit - used - reserve - safety_margin)
         # Use a conservative character ratio for mixed Russian prose and source code.
         max_visible_chars = int(output_budget * 1.5)
     except Exception:
-        output_budget = 512
-        max_visible_chars = 768
-
-    if max_visible_chars < 256:
-        return {
-            "ok": False,
-            "error": (
-                "Недостаточно свободного контекста основного исполнителя, чтобы безопасно принять ответ ask_model. "
-                "Сначала сократи историю/контекст или заверши часть работы."
-            ),
-            "file": file_info,
-        }
+        output_budget = 0
+        max_visible_chars = 0
 
     # Gemma 4 is served by the dedicated llama.cpp Router, independent of the
     # primary provider. Ollama must release its loaded model first: both
@@ -3135,13 +3226,13 @@ def _ask_model_tool(arguments, *, conversation_id, context_messages, main_model,
             return {
                 "ok": True,
                 "answer": (
-                    f"{auxiliary_label} не смогла обработать запрос: входные данные превысили доступное контекстное окно. "
-                    "Ответ модели не получен."
+                    f"{auxiliary_label} could not process the request because the input exceeded its available context window. "
+                    "No model response was received."
                 ),
                 "context_overflow": True,
                 "warning": (
-                    f"Вызов ask_model переполнил контекст {auxiliary_label}. Полноценный ответ не получен; "
-                    "качество возможного частичного результата могло быть снижено."
+                    f"The ask_model call exceeded the context window of {auxiliary_label}. A complete answer was not received; "
+                    "the quality of any partial result may be degraded."
                 ),
                 "file": file_info,
                 "_model_visible_limit_chars": max_visible_chars,
@@ -3166,7 +3257,7 @@ def _ask_model_tool(arguments, *, conversation_id, context_messages, main_model,
     }
     if overflow:
         result["warning"] = (
-            f"Вызов ask_model переполнил контекст {auxiliary_label}. "
+            f"The ask_model call exceeded the context window of {auxiliary_label}. "
             "Ответ может быть частичным, его качество может быть снижено."
         )
     return result
@@ -6790,6 +6881,9 @@ class Agent:
                             available_for_validation = tools_for_task(
                                 task.get("user_message", ""),
                                 active_step_for_validation.get("description", "") if active_step_for_validation else "",
+                                project_context_enabled=_project_context_enabled_for_task(
+                                    task, state.get("execution_mode")
+                                ),
                             )
                             # A live terminal operation owns the conversation's single
                             # persistent Bash session. Only terminal control calls may
@@ -6837,13 +6931,13 @@ class Agent:
                                         discovery_limit, discovery_predict = _model_context_budget(budget_model, checkpoint)
                                         args["_context_budget_tokens"] = _remaining_context_token_budget(
                                             messages, discovery_limit, budget_model,
-                                            target_ratio=0.80, response_reserve_tokens=discovery_predict,
+                                            response_reserve_tokens=discovery_predict,
                                         )
                                     elif name == "load_file_for_model":
                                         args = dict(args)
                                         file_chars = _remaining_context_char_budget(
                                             messages, budget_context_limit, budget_model,
-                                            target_ratio=0.80, response_reserve_tokens=budget_predict,
+                                            response_reserve_tokens=budget_predict,
                                         )
                                         if file_chars <= 0:
                                             result = {"ok": False, "error": "Недостаточно свободного контекста для чтения файла; сначала сократи историю."}
@@ -6861,6 +6955,28 @@ class Agent:
                                             context_limit=budget_context_limit,
                                             response_reserve_tokens=budget_predict,
                                         )
+                                        if (
+                                            name == "ask_model"
+                                            and isinstance(result, dict)
+                                            and result.get("ok") is True
+                                        ):
+                                            answer_text = str(result.get("answer") or "")
+                                            visible_limit = max(0, int(result.get("_model_visible_limit_chars", 0) or 0))
+                                            if answer_text and len(answer_text) > visible_limit:
+                                                state.setdefault("pending_ask_model_results", []).append({
+                                                    "operation_id": operation_id,
+                                                    "result": {
+                                                        key: value for key, value in result.items()
+                                                        if not key.startswith("_")
+                                                    },
+                                                    "before_compactions": int(state.get("context_compactions", 0) or 0),
+                                                    "arguments": dict(args),
+                                                })
+                                                state["force_context_compaction"] = True
+                                                result = {
+                                                    "ok": True,
+                                                    "answer": "The controller is compacting context before delivering the ask_model result.",
+                                                }
                         except (TerminalDiagnosticLLMUnavailable, TerminalRecoveryPending):
                             raise
                         except ToolReceiptError:
@@ -7075,6 +7191,12 @@ class Agent:
                             state.setdefault("tool_result_archive", {}),
                             {"tool_name": name, "arguments": args, "content": visible_content},
                         )
+                        pending_asks = state.get("pending_ask_model_results")
+                        if name == "ask_model" and isinstance(pending_asks, list):
+                            for pending_ask in pending_asks:
+                                if isinstance(pending_ask, dict) and pending_ask.get("operation_id") == operation_id:
+                                    pending_ask["result_id"] = result_id
+                                    break
                         # Preserve the complete original receipt internally while
                         # get_tool_result exposes only the model-safe representation.
                         raw_archive[result_id] = content
@@ -7090,7 +7212,7 @@ class Agent:
                                     context_limit, terminal_predict = _model_context_budget(str(state.get("executor_model") or checkpoint.get("model") or ""), checkpoint)
                                     executor_model = str(state.get("executor_model") or checkpoint.get("model") or "")
                                     available_tokens = _remaining_context_token_budget(
-                                        messages, context_limit, executor_model, target_ratio=0.80,
+                                        messages, context_limit, executor_model,
                                         response_reserve_tokens=terminal_predict,
                                     )
                                     available_chars = int(available_tokens * 2.5)
@@ -7408,6 +7530,15 @@ class Agent:
                         model=selected_model,
                     )
                     post_compaction_stats = state["context_stats_after_compaction"]
+                    if isinstance(state.get("pending_ask_model_results"), list):
+                        # Gemma has already run; compaction must not trigger a second auxiliary call.
+                        post_compaction_stats = _finalize_pending_ask_model_result(
+                            state, messages, selected_model, checkpoint,
+                            tool_budget_message,
+                        )
+                        if post_compaction_stats is None:
+                            raise RuntimeError("Pending ask_model result could not be finalized")
+                        state["context_stats_after_compaction"] = post_compaction_stats
                     post_compaction_safety_ratio = _post_compaction_safety_ratio(compaction_threshold)
                     if _post_compaction_context_unsafe(post_compaction_stats, compaction_threshold):
                         report = (
@@ -7449,8 +7580,8 @@ class Agent:
                 current_tools = tools_for_task(
                     task.get("user_message", ""),
                     active_step_for_tools.get("description", "") if active_step_for_tools else "",
-                    project_context_enabled=(
-                        state.get("execution_mode") != "simple" and bool(task.get("project_id"))
+                    project_context_enabled=_project_context_enabled_for_task(
+                        task, state.get("execution_mode")
                     ),
                 )
                 state["available_tool_names"] = [item["function"]["name"] for item in current_tools]

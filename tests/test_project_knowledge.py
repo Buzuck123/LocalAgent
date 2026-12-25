@@ -153,3 +153,18 @@ def test_context_discovery_uses_the_task_pinned_planner_model(monkeypatch):
 
     assert result["answer"] == "Relevant project context."
     assert captured["model"] == "selected-planner"
+
+
+
+def test_project_context_tool_availability_uses_shared_task_predicate():
+    from agent import core
+
+    linked_task = {"project_id": "project-1"}
+    assert core._project_context_enabled_for_task(linked_task, "plan") is True
+    assert core._project_context_enabled_for_task(linked_task, "simple") is False
+    assert core._project_context_enabled_for_task({"project_id": None}, "plan") is False
+
+    enabled = core.tools_for_task("", project_context_enabled=core._project_context_enabled_for_task(linked_task, "plan"))
+    disabled = core.tools_for_task("", project_context_enabled=core._project_context_enabled_for_task(linked_task, "simple"))
+    assert any(item["function"]["name"] == "discover_project_context" for item in enabled)
+    assert all(item["function"]["name"] != "discover_project_context" for item in disabled)
