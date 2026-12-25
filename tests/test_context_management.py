@@ -1326,3 +1326,74 @@ def test_ask_model_uses_physical_context_capacity_above_compaction_threshold(mon
     assert result["ok"] is True
     assert result["answer"] == "A valid auxiliary answer."
     assert result["_model_visible_limit_chars"] >= 256
+
+
+
+def test_ask_model_refreshes_llama_cpp_executor_context_from_server(monkeypatch):
+    from agent import core
+    from agent.llama_cpp import LlamaCppClient
+
+    captured = {}
+    monkeypatch.setattr(core, "estimate_tokens", lambda messages, model=None: (
+        10 if len(messages) == 1 and messages[0].get("role") == "user" else 8500
+    ))
+    main_client = object.__new__(LlamaCppClient)
+    monkeypatch.setattr(main_client, "model_profile", lambda model=None: {
+        "model": model,
+        "runtime_context_limit": 10000,
+        "runtime_context_confirmed": True,
+        "source": "llama_cpp_runtime_props",
+    })
+    monkeypatch.setattr(core, "_task_client", lambda: main_client)
+    monkeypatch.setattr(core, "llama_cpp_aux_client", object())
+
+    def fake_chat(messages, tools=None, reasoning=True, model=None, target_client=None):
+        captured["called"] = True
+        return {"message": {"content": "Answer based on the isolated request."}}
+
+    monkeypatch.setattr(core, "_client_chat", fake_chat)
+
+    result = core._ask_model_tool(
+        {"prompt": "Answer this short question."},
+        conversation_id="conversation-live-context",
+        context_messages=[{"role": "user", "content": "existing history"}],
+        main_model="executor-model",
+        context_limit=4096,  # Deliberately stale caller snapshot.
+        response_reserve_tokens=512,
+    )
+
+    assert captured["called"] is True
+    assert result["ok"] is True
+    assert result["_model_visible_limit_chars"] == 717
+
+
+def test_ask_model_does_not_use_unconfirmed_llama_cpp_context(monkeypatch):
+    from agent import core
+    from agent.llama_cpp import LlamaCppClient
+
+    main_client = object.__new__(LlamaCppClient)
+    monkeypatch.setattr(main_client, "model_profile", lambda model=None: {
+        "model": model,
+        "runtime_context_limit": 65536,
+        "runtime_context_confirmed": False,
+        "source": "llama_cpp_config_fallback_unconfirmed",
+    })
+    monkeypatch.setattr(core, "_task_client", lambda: main_client)
+    monkeypatch.setattr(core, "llama_cpp_aux_client", object())
+    monkeypatch.setattr(
+        core, "_client_chat",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("auxiliary model must not be called")),
+    )
+
+    result = core._ask_model_tool(
+        {"prompt": "Answer this short question."},
+        conversation_id="conversation-unconfirmed-context",
+        context_messages=[],
+        main_model="executor-model",
+        context_limit=65536,
+        response_reserve_tokens=2048,
+    )
+
+    assert result["ok"] is False
+    assert "llama.cpp server did not provide a confirmed runtime context limit" in result["error"]
+    assert "Do not shorten the conversation" in result["error"]
