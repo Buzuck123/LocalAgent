@@ -9,14 +9,27 @@ def test_compaction_trigger_uses_actual_usage_not_projected_growth():
     assert _context_compaction_required(stats, 0.73) is True
 
 
-def test_post_compaction_guard_separates_user_threshold_from_internal_ceiling():
+def test_post_compaction_guard_checks_physical_capacity_not_compaction_threshold():
     from agent.core import _post_compaction_context_unsafe
 
-    # A user-selected threshold below the safety ceiling remains stricter.
-    assert _post_compaction_context_unsafe({"projected_ratio": 0.75}, 0.70) is True
-    # A relaxed user trigger cannot raise the internal post-compaction ceiling.
-    assert _post_compaction_context_unsafe({"projected_ratio": 0.81}, 0.90) is True
-    assert _post_compaction_context_unsafe({"projected_ratio": 0.79}, 0.90) is False
+    assert _post_compaction_context_unsafe({"projected_ratio": 0.75}, 0.70) is False
+    assert _post_compaction_context_unsafe({"projected_ratio": 0.99}, 0.95) is False
+    assert _post_compaction_context_unsafe({"projected_ratio": 1.01}, 0.70) is True
+
+
+def test_tool_result_budget_uses_physical_capacity_above_compaction_threshold(monkeypatch):
+    from agent import core
+
+    monkeypatch.setattr(core, "estimate_tokens", lambda messages, model=None: 8500)
+    monkeypatch.setattr(core, "_estimate_context_media_tokens", lambda messages: 0)
+
+    available = core._remaining_context_token_budget(
+        [{"role": "user", "content": "history"}],
+        10000,
+        "test-model",
+        response_reserve_tokens=512,
+    )
+    assert available == 860
 
 
 from agent.context import (compact_messages, estimate_tokens, retrieve_tool_result_fragment,
@@ -664,7 +677,7 @@ def test_get_tool_result_uses_remaining_token_budget():
     assert result["has_more"] is True
     assert len(result["content"]) < len(archive["large-result"])
     available = core._remaining_context_token_budget(
-        messages, context_limit, None, target_ratio=1.0,
+        messages, context_limit, None,
         response_reserve_tokens=reserve,
     )
     returned_tokens = core.estimate_tokens([{"role": "tool", "content": json.dumps(result, ensure_ascii=False)}])
