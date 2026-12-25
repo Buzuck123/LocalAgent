@@ -1208,7 +1208,7 @@ def _guard_loaded_file_context(result: dict[str, Any], messages: list[dict[str, 
         return result
     try:
         limit, num_predict = _model_context_budget(model, checkpoint)
-        reserve = max(1024, min(int(num_predict or 2048), max(1024, int(limit * 0.20))))
+        reserve = max(1024, int(num_predict or 2048))
         safety_margin = max(512, int(limit * 0.02))
         target_limit = limit
         tool_schema = {"role": "system", "content": json.dumps(TOOL_DEFINITIONS, ensure_ascii=False, default=str)}
