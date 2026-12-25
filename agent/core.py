@@ -810,6 +810,62 @@ def _remaining_context_char_budget(messages, context_limit, model=None, *, respo
     ) * 2.5)
 
 
+def _finalize_pending_ask_model_result(state, messages, selected_model, checkpoint, tool_budget_message, context_limit, response_reserve_tokens):
+    """Deliver a saved ask_model answer after one controller-owned compaction attempt."""
+    pending = state.get("pending_ask_model_result")
+    if not isinstance(pending, dict) or not pending.get("result_id"):
+        return None
+
+    refreshed_limit, refreshed_predict = _model_context_budget(selected_model, checkpoint)
+    available_chars = _remaining_context_char_budget(
+        messages, refreshed_limit, selected_model,
+        response_reserve_tokens=refreshed_predict,
+    )
+    saved_result = pending.get("result")
+    saved_result = saved_result if isinstance(saved_result, dict) else {}
+    saved_answer = str(saved_result.get("answer") or "")
+    if saved_answer and len(saved_answer) <= available_chars:
+        delivered_result = saved_result
+    else:
+        delivered_result = {
+            "ok": False,
+            "error": "ask_model could not be executed because the available context capacity is insufficient.",
+        }
+
+    result_id = str(pending["result_id"])
+    delivered_content = json.dumps({
+        "ok": delivered_result.get("ok") is not False,
+        "result": delivered_result,
+        "result_id": result_id,
+    }, ensure_ascii=False, default=str)
+    operation_event_id = f"tool-operation:{pending.get('operation_id')}"
+    for tool_message in messages:
+        if (
+            isinstance(tool_message, dict)
+            and tool_message.get("_event_id") == operation_event_id
+            and tool_message.get("role") == "tool"
+            and tool_message.get("tool_name") == "ask_model"
+        ):
+            tool_message["content"] = delivered_content
+            break
+    else:
+        raise RuntimeError("Could not locate the pending ask_model tool receipt after compaction")
+
+    state.setdefault("raw_tool_result_archive", {})[result_id] = delivered_content
+    state.setdefault("tool_result_archive", {})[result_id] = json.dumps({
+        "tool_name": "ask_model",
+        "arguments": pending.get("arguments") or {},
+        "content": _model_visible_tool_content("ask_model", delivered_content),
+    }, ensure_ascii=False, default=str)
+    state.pop("pending_ask_model_result", None)
+    state["messages"] = messages
+    return context_growth_forecast(
+        [*messages, tool_budget_message], context_limit,
+        expected_output_tokens=response_reserve_tokens,
+        model=selected_model,
+    )
+
+
 def _terminal_output_mode(command):
     text = str(command or "").lower()
     segments = [part.strip() for part in re.split(r"\s*(?:&&|\|\||;|\|)\s*", text) if part.strip()] or [text]
@@ -7467,59 +7523,14 @@ class Agent:
                         model=selected_model,
                     )
                     post_compaction_stats = state["context_stats_after_compaction"]
-                    pending_ask = state.get("pending_ask_model_result")
-                    if isinstance(pending_ask, dict) and pending_ask.get("result_id"):
-                        # The auxiliary request has already run. After the one permitted
-                        # compaction, decide whether its saved answer now fits; never call
-                        # Gemma again merely because the parent context needed compaction.
-                        refreshed_limit, refreshed_predict = _model_context_budget(selected_model, checkpoint)
-                        available_chars = _remaining_context_char_budget(
-                            messages, refreshed_limit, selected_model,
-                            response_reserve_tokens=refreshed_predict,
+                    if isinstance(state.get("pending_ask_model_result"), dict):
+                        # Gemma has already run; compaction must not trigger a second auxiliary call.
+                        post_compaction_stats = _finalize_pending_ask_model_result(
+                            state, messages, selected_model, checkpoint,
+                            tool_budget_message, num_ctx, model_predict,
                         )
-                        saved_result = pending_ask.get("result")
-                        saved_result = saved_result if isinstance(saved_result, dict) else {}
-                        saved_answer = str(saved_result.get("answer") or "")
-                        if saved_answer and len(saved_answer) <= available_chars:
-                            delivered_result = saved_result
-                        else:
-                            delivered_result = {
-                                "ok": False,
-                                "error": "ask_model could not be executed because the available context capacity is insufficient.",
-                            }
-                        result_id = str(pending_ask["result_id"])
-                        delivered_content = json.dumps({
-                            "ok": delivered_result.get("ok") is not False,
-                            "result": delivered_result,
-                            "result_id": result_id,
-                        }, ensure_ascii=False, default=str)
-                        operation_event_id = f"tool-operation:{pending_ask.get('operation_id')}"
-                        receipt_found = False
-                        for tool_message in messages:
-                            if (
-                                isinstance(tool_message, dict)
-                                and tool_message.get("_event_id") == operation_event_id
-                                and tool_message.get("role") == "tool"
-                                and tool_message.get("tool_name") == "ask_model"
-                            ):
-                                tool_message["content"] = delivered_content
-                                receipt_found = True
-                                break
-                        if not receipt_found:
-                            raise RuntimeError("Could not locate the pending ask_model tool receipt after compaction")
-                        state.setdefault("raw_tool_result_archive", {})[result_id] = delivered_content
-                        state.setdefault("tool_result_archive", {})[result_id] = json.dumps({
-                            "tool_name": "ask_model",
-                            "arguments": pending_ask.get("arguments") or {},
-                            "content": _model_visible_tool_content("ask_model", delivered_content),
-                        }, ensure_ascii=False, default=str)
-                        state.pop("pending_ask_model_result", None)
-                        state["messages"] = messages
-                        post_compaction_stats = context_growth_forecast(
-                            [*messages, tool_budget_message], num_ctx,
-                            expected_output_tokens=model_predict,
-                            model=selected_model,
-                        )
+                        if post_compaction_stats is None:
+                            raise RuntimeError("Pending ask_model result could not be finalized")
                         state["context_stats_after_compaction"] = post_compaction_stats
                     post_compaction_safety_ratio = _post_compaction_safety_ratio(compaction_threshold)
                     if _post_compaction_context_unsafe(post_compaction_stats, compaction_threshold):
