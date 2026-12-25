@@ -507,7 +507,7 @@ TOOL_DEFINITIONS = [
     {"type": "function", "function": {
         "name": "get_tool_result",
         "description": ("Retrieve the complete model-visible form of a previous tool result using the exact result_id returned with that result. "
-                        "Internal runtime/controller metadata is excluded. The requested range is automatically capped to the remaining Executor context budget (80% target). If start=0 and the complete result fits, it replaces the compact receipt in the working history; otherwise use start and length for sequential character ranges. The response reports total_chars, has_more, and next_start."),
+                        "Internal runtime/controller metadata is excluded. The requested range is automatically capped to the physical remaining Executor context capacity after reserving space for the next generation. If start=0 and the complete result fits, it replaces the compact receipt in the working history; otherwise use start and length for sequential character ranges. The response reports total_chars, has_more, and next_start."),
         "parameters": {"type": "object", "properties": {
             "result_id": {"type": "string"},
             "start": {"type": "integer", "minimum": 0, "default": 0},
