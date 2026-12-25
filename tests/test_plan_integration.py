@@ -100,7 +100,7 @@ def test_planner_review_accepts_and_checkpoints_stages(tmp_path, monkeypatch):
                     "task_prompt": "Создай требуемый файл и выполни указанную проверку."
                 }, ensure_ascii=False))
 
-            if core.STEP_REVIEW_SYSTEM_PROMPT in system_text:
+            if core.STAGE_REVIEWER_SYSTEM_PROMPT in system_text:
                 self.review_requests += 1
                 decision = {
                     "decision": "accept",
