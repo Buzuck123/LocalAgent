@@ -35,8 +35,10 @@ def test_pending_ask_model_answer_is_delivered_after_compaction_when_it_fits(mon
         "_event_id": f"tool-operation:{operation_id}",
     }]
     state = {
+        "context_compactions": 1,
         "pending_ask_model_result": {
             "operation_id": operation_id,
+            "before_compactions": 0,
             "result_id": result_id,
             "arguments": {"prompt": "Explain"},
             "result": {"ok": True, "answer": "A complete auxiliary answer."},
@@ -75,8 +77,10 @@ def test_pending_ask_model_returns_short_error_when_answer_still_does_not_fit(mo
         "_event_id": f"tool-operation:{operation_id}",
     }]
     state = {
+        "context_compactions": 1,
         "pending_ask_model_result": {
             "operation_id": operation_id,
+            "before_compactions": 0,
             "result_id": result_id,
             "arguments": {"prompt": "Explain"},
             "result": {"ok": True, "answer": "This answer is too long to fit."},
