@@ -102,7 +102,7 @@ def test_executor_report_is_explicitly_labeled_as_data_not_user_instructions(mon
     assert "Return only decision and reason" in current_stage_payload["review_task"]
 
 
-def test_stage_reviewer_only_decides_and_planner_builds_continue_instruction(monkeypatch):
+def test_stage_reviewer_decides_and_writes_continue_instruction_without_planner(monkeypatch):
     calls = []
 
     def fake_chat(messages, tools=None, **kwargs):
@@ -122,7 +122,7 @@ def test_stage_reviewer_only_decides_and_planner_builds_continue_instruction(mon
         "expected_result": "Integration works", "status": "in_progress",
     }]}
 
-    from agent.core import _review_step, STEP_TASK_PROMPT_SYSTEM
+    from agent.core import _review_step, STAGE_REVIEWER_SYSTEM_PROMPT
     result = _review_step(plan, plan["steps"][0], "Basic integration implemented.")
 
     assert result["decision"] == "continue_step"
@@ -130,17 +130,17 @@ def test_stage_reviewer_only_decides_and_planner_builds_continue_instruction(mon
     assert len(calls) == 2
     assert "Stage Reviewer" in calls[0][0][0]["content"]
     assert calls[0][1]  # Reviewer retains terminal diagnostics.
-    assert "Planner" in calls[1][0][0]["content"]
-    assert calls[1][0][0]["content"] == STEP_TASK_PROMPT_SYSTEM
+    assert calls[1][0][0]["content"] == STAGE_REVIEWER_SYSTEM_PROMPT
     assert calls[1][1] is None
-    followup_payload = json.loads(calls[1][0][1]["content"])
+    followup_payload = json.loads(calls[1][0][-1]["content"])
     assert followup_payload["stage_review"] == {
         "source": "Stage Reviewer LLM",
         "type": "stage_review_decision",
         "decision": "continue_step",
         "reason": "The stage needs one remaining integration detail.",
     }
-    assert "same current stage" in followup_payload["planner_instruction"]
+    assert "same current stage" in followup_payload["followup_task"]
+    assert len(calls[1][0]) == len(calls[0][0]) + 1
 
 
 def test_stage_reviewer_accept_does_not_invoke_planner(monkeypatch):
