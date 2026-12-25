@@ -76,7 +76,7 @@ def test_model_reviews_step_result_before_task_completes(tmp_path, monkeypatch):
         index for index, (messages, _tools) in enumerate(fake_client.calls)
         if any(
             message.get("role") == "system"
-            and core.STEP_REVIEW_SYSTEM_PROMPT in str(message.get("content", ""))
+            and core.STAGE_REVIEWER_SYSTEM_PROMPT in str(message.get("content", ""))
             for message in messages
         )
     ]
@@ -225,7 +225,7 @@ def test_resume_retries_pending_stage_review_without_rerunning_executor(tmp_path
                 return {"message": {"content": json.dumps({
                     "task_prompt": "Выполни только текущий этап."
                 }, ensure_ascii=False)}}
-            if core.STEP_REVIEW_SYSTEM_PROMPT in system:
+            if core.STAGE_REVIEWER_SYSTEM_PROMPT in system:
                 self.review_calls += 1
                 if self.review_calls == 1:
                     raise RuntimeError("temporary Planner provider failure")
