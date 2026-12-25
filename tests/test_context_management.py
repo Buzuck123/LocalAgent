@@ -17,6 +17,87 @@ def test_post_compaction_guard_checks_physical_capacity_not_compaction_threshold
     assert _post_compaction_context_unsafe({"projected_ratio": 1.01}, 0.70) is True
 
 
+def test_pending_ask_model_answer_is_delivered_after_compaction_when_it_fits(monkeypatch):
+    import json
+    from agent import core
+
+    monkeypatch.setattr(core, "_model_context_budget", lambda model, checkpoint: (10000, 512))
+    monkeypatch.setattr(core, "_remaining_context_char_budget", lambda *args, **kwargs: 500)
+    monkeypatch.setattr(
+        core, "context_growth_forecast",
+        lambda messages, limit, expected_output_tokens=None, model=None: {"projected_ratio": 0.5},
+    )
+    operation_id = "operation-123"
+    result_id = "tr_1234567890abcdef"
+    placeholder = json.dumps({"ok": True, "result": {"answer": "pending"}})
+    messages = [{
+        "role": "tool", "tool_name": "ask_model", "content": placeholder,
+        "_event_id": f"tool-operation:{operation_id}",
+    }]
+    state = {
+        "pending_ask_model_result": {
+            "operation_id": operation_id,
+            "result_id": result_id,
+            "arguments": {"prompt": "Explain"},
+            "result": {"ok": True, "answer": "A complete auxiliary answer."},
+        },
+        "raw_tool_result_archive": {result_id: placeholder},
+        "tool_result_archive": {result_id: placeholder},
+    }
+
+    stats = core._finalize_pending_ask_model_result(
+        state, messages, "executor-model", {}, {"role": "system", "content": "tools"},
+        10000, 512,
+    )
+
+    delivered = json.loads(messages[0]["content"])
+    assert delivered["ok"] is True
+    assert delivered["result"]["answer"] == "A complete auxiliary answer."
+    assert state["raw_tool_result_archive"][result_id] == messages[0]["content"]
+    assert json.loads(state["tool_result_archive"][result_id])["content"] == messages[0]["content"]
+    assert "pending_ask_model_result" not in state
+    assert stats["projected_ratio"] == 0.5
+
+
+def test_pending_ask_model_returns_short_error_when_answer_still_does_not_fit(monkeypatch):
+    import json
+    from agent import core
+
+    monkeypatch.setattr(core, "_model_context_budget", lambda model, checkpoint: (10000, 512))
+    monkeypatch.setattr(core, "_remaining_context_char_budget", lambda *args, **kwargs: 10)
+    monkeypatch.setattr(
+        core, "context_growth_forecast",
+        lambda messages, limit, expected_output_tokens=None, model=None: {"projected_ratio": 0.5},
+    )
+    operation_id = "operation-456"
+    result_id = "tr_abcdef0123456789"
+    messages = [{
+        "role": "tool", "tool_name": "ask_model", "content": "placeholder",
+        "_event_id": f"tool-operation:{operation_id}",
+    }]
+    state = {
+        "pending_ask_model_result": {
+            "operation_id": operation_id,
+            "result_id": result_id,
+            "arguments": {"prompt": "Explain"},
+            "result": {"ok": True, "answer": "This answer is too long to fit."},
+        },
+        "raw_tool_result_archive": {},
+        "tool_result_archive": {},
+    }
+
+    core._finalize_pending_ask_model_result(
+        state, messages, "executor-model", {}, {"role": "system", "content": "tools"},
+        10000, 512,
+    )
+
+    delivered = json.loads(messages[0]["content"])
+    assert delivered["ok"] is False
+    assert delivered["result"]["error"] == (
+        "ask_model could not be executed because the available context capacity is insufficient."
+    )
+
+
 def test_tool_result_budget_uses_physical_capacity_above_compaction_threshold(monkeypatch):
     from agent import core
 
