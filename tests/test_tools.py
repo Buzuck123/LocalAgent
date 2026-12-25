@@ -218,6 +218,8 @@ def test_ask_model_description_keeps_file_optional_and_explains_attachment_rules
     assert "file" in parameters["properties"]
     description = definition["description"]
     assert "file parameter is optional" in description
+    assert "This tool has no filesystem or workspace access" in description
+    assert "Use terminal for filesystem and project inspection" in description
     assert "mentioning its filename in prompt does not send its contents" in description
     assert "one file per call" in description
     assert "Large tables, datasets, spreadsheets" in description
