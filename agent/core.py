@@ -3225,7 +3225,7 @@ Return exactly one JSON object with exactly two fields: decision and reason. Kee
 - revise_plan: the remaining route is unsuitable and needs restructuring. The Planner will be asked separately to produce only the remaining stages; do not produce or describe the new plan yourself.
 - blocked: a necessary user decision or missing information prevents progress. The Planner will be asked separately to formulate one concise question in the language of the original user request.
 
-If revision_required is present in the review context, choose revise_stage or revise_plan; do not accept, continue, or block the stage.
+If revision_required contains a non-null, non-empty instruction in the review context, choose revise_stage or revise_plan as required by that instruction; do not accept, continue, or block the stage.
 
 Do not write task_prompt, plan_update, question, implementation steps, or a revised plan. The Planner handles any branch-specific follow-up after your decision is validated.
 """
