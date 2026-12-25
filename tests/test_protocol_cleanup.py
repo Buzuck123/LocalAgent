@@ -35,8 +35,9 @@ def test_stage_reviewer_receives_success_evidence_once_and_keeps_recent_errors(m
 
     captured = {}
     def fake_chat(messages, tools=None, reasoning=True, model=None):
-        captured["payload"] = json.loads(messages[1]["content"])
-        if "task_prompt: a concrete instruction" in str(messages[-1].get("content", "")):
+        captured["reference_payload"] = json.loads(messages[1]["content"])
+        captured["stage_payload"] = json.loads(messages[2]["content"])
+        if '"followup_task"' in str(messages[-1].get("content", "")):
             return {"message": {"content": json.dumps({"task_prompt": "Run the missing check."})}}
         return {"message": {"content": json.dumps({
             "decision": "continue",
@@ -52,11 +53,12 @@ def test_stage_reviewer_receives_success_evidence_once_and_keeps_recent_errors(m
     core._review_step(
         plan, step, "The latest attempt needs another check.",
     )
-    payload = captured["payload"]
+    payload = captured["reference_payload"]
+    stage_payload = captured["stage_payload"]
     assert "recent_interaction" not in payload
     assert "planning_context" not in payload
     assert payload["executor_report"]["content"] == "The latest attempt needs another check."
-    assert payload["current_stage"]["expected_result"] == "Result"
+    assert stage_payload["current_stage"]["expected_result"] == "Result"
     assert "verified" not in json.dumps(payload, ensure_ascii=False)
     assert "missing file" not in json.dumps(payload, ensure_ascii=False)
 
