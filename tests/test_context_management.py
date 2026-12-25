@@ -47,7 +47,6 @@ def test_pending_ask_model_answer_is_delivered_after_compaction_when_it_fits(mon
 
     stats = core._finalize_pending_ask_model_result(
         state, messages, "executor-model", {}, {"role": "system", "content": "tools"},
-        10000, 512,
     )
 
     delivered = json.loads(messages[0]["content"])
@@ -88,7 +87,6 @@ def test_pending_ask_model_returns_short_error_when_answer_still_does_not_fit(mo
 
     core._finalize_pending_ask_model_result(
         state, messages, "executor-model", {}, {"role": "system", "content": "tools"},
-        10000, 512,
     )
 
     delivered = json.loads(messages[0]["content"])
