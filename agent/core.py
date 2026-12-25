@@ -810,7 +810,7 @@ def _remaining_context_char_budget(messages, context_limit, model=None, *, respo
     ) * 2.5)
 
 
-def _finalize_pending_ask_model_result(state, messages, selected_model, checkpoint, tool_budget_message, context_limit, response_reserve_tokens):
+def _finalize_pending_ask_model_result(state, messages, selected_model, checkpoint, tool_budget_message):
     """Deliver a saved ask_model answer after one controller-owned compaction attempt."""
     pending = state.get("pending_ask_model_result")
     if not isinstance(pending, dict) or not pending.get("result_id"):
@@ -860,8 +860,8 @@ def _finalize_pending_ask_model_result(state, messages, selected_model, checkpoi
     state.pop("pending_ask_model_result", None)
     state["messages"] = messages
     return context_growth_forecast(
-        [*messages, tool_budget_message], context_limit,
-        expected_output_tokens=response_reserve_tokens,
+        [*messages, tool_budget_message], refreshed_limit,
+        expected_output_tokens=refreshed_predict,
         model=selected_model,
     )
 
@@ -7527,7 +7527,7 @@ class Agent:
                         # Gemma has already run; compaction must not trigger a second auxiliary call.
                         post_compaction_stats = _finalize_pending_ask_model_result(
                             state, messages, selected_model, checkpoint,
-                            tool_budget_message, num_ctx, model_predict,
+                            tool_budget_message,
                         )
                         if post_compaction_stats is None:
                             raise RuntimeError("Pending ask_model result could not be finalized")
