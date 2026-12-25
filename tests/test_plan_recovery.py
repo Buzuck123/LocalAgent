@@ -109,7 +109,7 @@ def test_resume_continues_from_saved_in_progress_step(tmp_path, monkeypatch):
 
         def chat(self, messages, tools=None):
             # A saved Planner plan must still receive its stage acceptance review.
-            if messages and messages[0].get("content") == core.STEP_REVIEW_SYSTEM_PROMPT:
+            if messages and messages[0].get("content") == core.STAGE_REVIEWER_SYSTEM_PROMPT:
                 self.review_calls += 1
                 return {
                     "message": {
