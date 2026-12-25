@@ -634,6 +634,11 @@ def _messages_with_tool_scope(messages: list[dict], tool_definitions: list[dict]
     return result
 
 
+def _project_context_enabled_for_task(task: dict | None, execution_mode: str | None) -> bool:
+    """Keep Project Discovery availability consistent across tool exposure and validation."""
+    return execution_mode != "simple" and bool((task or {}).get("project_id"))
+
+
 def tools_for_task(goal: str, step_description: str = "", *, project_context_enabled: bool = False) -> list[dict]:
     """Expose the normal tool catalog and only enable Project Discovery for linked plan tasks."""
     definitions = list(TOOL_DEFINITIONS)
@@ -3100,7 +3105,10 @@ def _ask_model_tool(arguments, *, conversation_id, context_messages, main_model,
         used += media_tokens
         reserve = max(512, int(response_reserve_tokens or 2048))
         safety_margin = max(512, int(limit * 0.02))
-        output_budget = max(0, int(limit * 0.80) - used - reserve - safety_margin)
+        # The 80% value is the compaction trigger, not the physical context
+        # ceiling. Keep ask_model available above that threshold while reserving
+        # space for the main model's response, tool envelope, and safety margin.
+        output_budget = max(0, limit - used - reserve - safety_margin)
         # Use a conservative character ratio for mixed Russian prose and source code.
         max_visible_chars = int(output_budget * 1.5)
     except Exception:
@@ -3111,8 +3119,8 @@ def _ask_model_tool(arguments, *, conversation_id, context_messages, main_model,
         return {
             "ok": False,
             "error": (
-                "Недостаточно свободного контекста основного исполнителя, чтобы безопасно принять ответ ask_model. "
-                "Сначала сократи историю/контекст или заверши часть работы."
+                "Недостаточно физически свободного контекста основного исполнителя, чтобы безопасно принять ответ ask_model. "
+                "Сначала сократи историю/контекст, чтобы освободить место для ответа."
             ),
             "file": file_info,
         }
@@ -6790,6 +6798,9 @@ class Agent:
                             available_for_validation = tools_for_task(
                                 task.get("user_message", ""),
                                 active_step_for_validation.get("description", "") if active_step_for_validation else "",
+                                project_context_enabled=_project_context_enabled_for_task(
+                                    task, state.get("execution_mode")
+                                ),
                             )
                             # A live terminal operation owns the conversation's single
                             # persistent Bash session. Only terminal control calls may
@@ -7449,8 +7460,8 @@ class Agent:
                 current_tools = tools_for_task(
                     task.get("user_message", ""),
                     active_step_for_tools.get("description", "") if active_step_for_tools else "",
-                    project_context_enabled=(
-                        state.get("execution_mode") != "simple" and bool(task.get("project_id"))
+                    project_context_enabled=_project_context_enabled_for_task(
+                        task, state.get("execution_mode")
                     ),
                 )
                 state["available_tool_names"] = [item["function"]["name"] for item in current_tools]
