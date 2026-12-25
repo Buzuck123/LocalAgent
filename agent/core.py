@@ -4214,10 +4214,6 @@ def _build_stage_review_followup(
 
     if choice == "revise_step":
         mode = (
-            "Continue the same current stage in the existing Executor context. "
-            "Give only the additional work still needed; do not restart completed work."
-            if choice == "continue_step"
-            else
             "Replace the current stage approach. The controller will restore the pre-stage "
             "checkpoint and start a fresh Executor context. Give a materially revised approach "
             "and do not repeat the failed approach described in the report."
@@ -4323,7 +4319,7 @@ def _review_step(
     plan, step, executor_report, max_attempts=3, reasoning=True,
     revision_required=None, task_id=None, planner_model="bonsai2.5-27b",
 ):
-    """Review one stage with a focused Reviewer; invoke Planner only for follow-up work."""
+    """Review one stage; the Reviewer writes continue instructions, Planner handles replanning branches."""
     review_context = {
         "original_user_task": plan.get("goal"),
         "plan": {
@@ -4374,6 +4370,7 @@ def _review_step(
     ]
     last_error = None
     for _ in range(max_attempts):
+        followup_start = None
         try:
             while True:
                 response = _planner_chat_with_reasoning_fallback(
@@ -4434,6 +4431,7 @@ def _review_step(
                 )
             if decision["decision"] == "complete_step":
                 return decision
+            followup_start = len(reviewer_messages)
             return _build_stage_review_followup(
                 decision,
                 plan,
@@ -4446,6 +4444,8 @@ def _review_step(
             )
         except (ValueError, TypeError, json.JSONDecodeError, KeyError) as exc:
             last_error = exc
+            if followup_start is not None:
+                del reviewer_messages[followup_start:]
             reviewer_messages[2]["content"] = json.dumps({
                 "current_stage": {
                     "id": step.get("id"),
