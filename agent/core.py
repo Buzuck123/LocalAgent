@@ -3227,7 +3227,7 @@ Return exactly one JSON object with exactly two fields: decision and reason. Kee
 
 If revision_required contains a non-null, non-empty instruction in the review context, choose revise_stage or revise_plan as required by that instruction; do not accept, continue, or block the stage.
 
-Do not write task_prompt, plan_update, question, implementation steps, or a revised plan. The Planner handles any branch-specific follow-up after your decision is validated.
+Do not include task_prompt, plan_update, question, implementation steps, or a revised plan in your initial decision response. After a continue decision is validated, you will receive a separate follow-up request and must write the incremental task_prompt for the same Executor context. The Planner handles follow-ups for revise_stage, revise_plan, and blocked.
 """
 
 
