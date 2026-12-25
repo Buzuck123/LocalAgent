@@ -90,7 +90,7 @@ def test_executor_report_is_explicitly_labeled_as_data_not_user_instructions(mon
     assert "The original user task and the remaining plan are context" in messages[0]["content"]
     assert "Discovering a problem does not authorize you to fix it" in messages[0]["content"]
     assert "You may use the terminal to inspect relevant files" in messages[0]["content"]
-    assert "Do not write task_prompt, plan_update, question" in messages[0]["content"]
+    assert "Do not include task_prompt, plan_update, question, implementation steps, or a revised plan" in messages[0]["content"]
 
     payload = json.loads(messages[1]["content"])
     assert payload["executor_report"] == {
