@@ -733,7 +733,7 @@ def test_tool_generated_media_is_compacted_with_its_tool_interaction():
 def test_file_context_guard_drops_optional_visuals_only_when_physical_capacity_requires_it(monkeypatch):
     from agent import core
 
-    monkeypatch.setattr(core, "_model_context_budget", lambda model, checkpoint: (32768, 4096))
+    monkeypatch.setattr(core, "_model_context_budget", lambda model, checkpoint: (10000, 2048))
 
     def fake_estimate(messages, model=None):
         content = " ".join(str(message.get("content") or "") for message in messages)
