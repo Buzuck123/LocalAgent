@@ -133,7 +133,12 @@ def test_stage_reviewer_only_decides_and_planner_builds_continue_instruction(mon
     assert calls[1][0][0]["content"] == STEP_TASK_PROMPT_SYSTEM
     assert calls[1][1] is None
     followup_payload = json.loads(calls[1][0][1]["content"])
-    assert followup_payload["reviewer_decision"] == "continue_step"
+    assert followup_payload["stage_review"] == {
+        "source": "Stage Reviewer LLM",
+        "type": "stage_review_decision",
+        "decision": "continue_step",
+        "reason": "The stage needs one remaining integration detail.",
+    }
     assert "same current stage" in followup_payload["planner_instruction"]
 
 
