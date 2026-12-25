@@ -6951,7 +6951,6 @@ class Agent:
                                             name == "ask_model"
                                             and isinstance(result, dict)
                                             and result.get("ok") is True
-                                            and result.get("context_overflow") is not True
                                         ):
                                             answer_text = str(result.get("answer") or "")
                                             visible_limit = max(0, int(result.get("_model_visible_limit_chars", 0) or 0))
