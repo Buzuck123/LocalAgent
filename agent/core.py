@@ -4256,7 +4256,9 @@ def _build_stage_review_followup(
                     '{"plan_update":{"steps":["remaining stage description", ...]}}. '
                     "Each step must be a concise, executable stage specification with an observable result. "
                     "If at least two stages remain in the existing route, do not collapse the route to one "
-                    "stage unless only one genuinely distinct action remains."
+                    "stage unless only one genuinely distinct action remains. "
+                    "Reassess the entire remaining route, not only the last action. "
+                    "When useful, split an oversized remaining stage into smaller, independently reviewable stages."
                 ),
             },
             {
