@@ -7726,6 +7726,7 @@ class Agent:
                                 state["plan_revision_count"] = int(state.get("plan_revision_count", 0) or 0) + 1
                                 state["plan"] = plan
                                 checkpoint["execution_mode"] = "planned"
+                                round_index = 0
                                 if explicit_transition_reason:
                                     # The Direct report is the handoff. Do not carry raw
                                     # Direct tool receipts or its compacted transcript into
@@ -8275,6 +8276,10 @@ class Agent:
                                 state["executor_stage_id"] = None
                                 state["plan"] = plan
                                 state["phase"] = "loop"
+                                if current_step(plan) is not None:
+                                    # The configurable tool-call budget is per stage.
+                                    round_index = 0
+                                    state["round"] = 0
                                 save_checkpoint(state)
                                 if current_step(plan) is None:
                                     final_answer = model_result
