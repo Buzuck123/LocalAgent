@@ -3617,15 +3617,33 @@ def _run_project_knowledge_update_subtask(parent_task_id: str, reason: str) -> d
     report = str(child.get("result") or "").strip()
     if not report:
         return {"ok": False, "subtask_id": child_id, "error": "The research subtask completed without a factual report."}
-    receipt = _update_project_knowledge_after_stage(
-        parent_task_id,
-        {"id": "project_discovery", "description": "Read-only project discovery and knowledge refresh"},
-        report,
-        None,
-        reasoning=bool(parent_checkpoint.get("reasoning", True)),
-        planner_model=str(parent_checkpoint.get("planner_model") or "bonsai2.5-27b"),
-        changed_files=[],
+    try:
+        child_checkpoint = json.loads(child.get("checkpoint_json") or "{}")
+    except (TypeError, json.JSONDecodeError):
+        child_checkpoint = {}
+    child_updates = (
+        child_checkpoint.get("project_knowledge_updates", [])
+        if isinstance(child_checkpoint, dict) else []
     )
+    if isinstance(child_updates, list) and child_updates:
+        receipt = {
+            "updated_documents": list(dict.fromkeys(
+                name for item in child_updates if isinstance(item, dict)
+                for name in item.get("updated_documents", []) if isinstance(name, str)
+            )),
+            "child_stage_updates": child_updates,
+            "handoff_saved": True,
+        }
+    else:
+        receipt = _update_project_knowledge_after_stage(
+            parent_task_id,
+            {"id": "project_discovery", "description": "Read-only project discovery and knowledge refresh"},
+            report,
+            None,
+            reasoning=bool(parent_checkpoint.get("reasoning", True)),
+            planner_model=str(parent_checkpoint.get("planner_model") or "bonsai2.5-27b"),
+            changed_files=[],
+        )
     return {
         "ok": True,
         "subtask_id": child_id,
