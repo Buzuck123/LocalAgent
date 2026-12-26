@@ -3789,6 +3789,17 @@ def _build_executor_stage_messages(messages, step, task_id, attachments=None):
          and not str(item.get("content") or "").startswith(CONTEXT_SUMMARY_MARKER)),
         SYSTEM_PROMPT,
     )
+    try:
+        task_checkpoint = json.loads((db.get_task(task_id) or {}).get("checkpoint_json") or "{}")
+    except (TypeError, json.JSONDecodeError):
+        task_checkpoint = {}
+    if isinstance(task_checkpoint, dict) and task_checkpoint.get("project_knowledge_subtask"):
+        system += (
+            "\n\nSTRICT READ-ONLY PROJECT DISCOVERY SUBTASK: You may inspect existing project files and run safe, already-existing read-only diagnostics, "
+            "but MUST NOT implement, fix, refactor, create, edit, rename, move, or delete project files; change configuration; install packages; "
+            "generate artifacts; or commit changes. This prohibition applies to every stage even if the task was converted from Direct to Plan. "
+            "If a requested action would modify the project, do not perform it; report the limitation."
+        )
     system += (
         "\n\nLANGUAGE: All internal reasoning, tool-call descriptions, and the final stage report must be in English. Preserve exact source literals, code, commands, paths, identifiers, and tool evidence. " +
         "PLANNER-EXECUTOR MODE: You are the Executor for one independent stage. "
@@ -4902,6 +4913,21 @@ def _create_plan_with_retries(user_message, max_attempts=3, reasoning=True, atta
     planner_tools = None
     active_task_id = _CURRENT_MODEL_TASK_ID.get()
     active_task = db.get_task(active_task_id) if active_task_id else None
+    if active_task:
+        try:
+            active_checkpoint_for_role = json.loads(active_task.get("checkpoint_json") or "{}")
+        except (TypeError, json.JSONDecodeError):
+            active_checkpoint_for_role = {}
+        if isinstance(active_checkpoint_for_role, dict) and active_checkpoint_for_role.get("project_knowledge_subtask"):
+            planner_messages.insert(1, {
+                "role": "system",
+                "content": (
+                    "STRICT READ-ONLY PROJECT DISCOVERY SUBTASK: every plan stage must consist exclusively of project inspection, "
+                    "architecture mapping, read-only diagnostics, and verification of existing facts. Do not plan implementation, "
+                    "bug fixes, refactoring, file creation or modification, configuration changes, package installation, or commits. "
+                    "If multi-stage coordination is needed, keep every stage within this read-only research boundary."
+                ),
+            })
     if active_task and active_task.get("project_id"):
         try:
             active_checkpoint = json.loads(active_task.get("checkpoint_json") or "{}")
