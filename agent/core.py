@@ -4637,9 +4637,70 @@ def _build_stage_review_followup(
     else:
         return decision
 
+    planner_followup_tools = None
+    if choice == "revise_plan" and task_id:
+        active_task = db.get_task(task_id) or {}
+        if active_task.get("project_id"):
+            try:
+                active_checkpoint = json.loads(active_task.get("checkpoint_json") or "{}")
+            except (TypeError, json.JSONDecodeError):
+                active_checkpoint = {}
+            if not (isinstance(active_checkpoint, dict) and active_checkpoint.get("project_knowledge_subtask")):
+                planner_followup_tools = [PROJECT_KNOWLEDGE_UPDATE_TOOL]
+                try:
+                    current_knowledge = project_knowledge.read_current(_task_knowledge_host_root(task_id))
+                    messages.append({
+                        "role": "user",
+                        "content": (
+                            "Current Project Knowledge (may be stale; use request_project_knowledge_update "
+                            "if a verified refresh is needed before revising the remaining route):\\n"
+                            + json.dumps(current_knowledge, ensure_ascii=False, default=str)[:24000]
+                        ),
+                    })
+                except Exception as knowledge_exc:
+                    messages.append({
+                        "role": "user",
+                        "content": (
+                            "Current Project Knowledge could not be loaded: "
+                            + type(knowledge_exc).__name__
+                            + ". Use request_project_knowledge_update if a verified refresh is needed."
+                        ),
+                    })
     response = _planner_chat_with_reasoning_fallback(
-        messages, None, reasoning=reasoning, model=planner_model,
+        messages, planner_followup_tools, reasoning=reasoning, model=planner_model,
     )
+    while planner_followup_tools:
+        planner_message = response.get("message", {}) if isinstance(response, dict) else {}
+        planner_tool_calls = planner_message.get("tool_calls") if isinstance(planner_message, dict) else None
+        if not isinstance(planner_tool_calls, list) or not planner_tool_calls:
+            break
+        messages.append({
+            "role": "assistant",
+            "content": str(planner_message.get("content") or ""),
+            "tool_calls": planner_tool_calls,
+        })
+        for planner_call in planner_tool_calls:
+            planner_call = planner_call if isinstance(planner_call, dict) else {}
+            function = planner_call.get("function") if isinstance(planner_call.get("function"), dict) else {}
+            tool_name = str(function.get("name") or "")
+            tool_args, tool_error = _parse_tool_arguments(function.get("arguments", {}))
+            if tool_error:
+                tool_result = {"ok": False, "error": tool_error}
+            elif tool_name == "request_project_knowledge_update":
+                tool_result = _run_project_knowledge_update_subtask(
+                    str(task_id), str(tool_args.get("reason") or ""),
+                )
+            else:
+                tool_result = {"ok": False, "error": "This control action is not available to the Planner."}
+            messages.append({
+                "role": "tool",
+                "tool_call_id": str(planner_call.get("id") or uuid.uuid4().hex),
+                "name": tool_name,
+                "content": json.dumps(tool_result, ensure_ascii=False, default=str),
+            })
+        response = _planner_chat_with_reasoning_fallback(
+            messages, planner_followup_tools, reasoning=reasoning, model=planner_model,
+        )
     content = (response.get("message") or {}).get("content", "")
     followup = _parse_json_object(content)
     if not isinstance(followup, dict) or set(followup) != {required_key}:
