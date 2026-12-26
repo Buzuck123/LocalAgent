@@ -641,7 +641,22 @@ def _project_context_enabled_for_task(task: dict | None, execution_mode: str | N
     return execution_mode != "simple" and bool((task or {}).get("project_id"))
 
 
+PROJECT_KNOWLEDGE_UPDATE_TOOL = {"type": "function", "function": {
+    "name": "request_project_knowledge_update",
+    "description": (
+        "CONTROL ACTION — create an isolated, read-only Direct subtask to inspect this linked project, "
+        "map its current structure and architecture, verify relevant facts against actual files, and refresh Project Knowledge. "
+        "The subtask may request a Direct-to-Plan transition if its research itself requires multiple stages, but it cannot create another Project Knowledge subtask. "
+        "It must not implement, fix, create, edit, delete, install, or otherwise develop the project."
+    ),
+    "parameters": {"type": "object", "properties": {
+        "reason": {"type": "string", "minLength": 1, "description": "What project knowledge needs to be researched or refreshed."}
+    }, "required": ["reason"], "additionalProperties": False}
+}}
+
+
 DIRECT_CONTROL_TOOL_DEFINITIONS = [
+    PROJECT_KNOWLEDGE_UPDATE_TOOL,
     {"type": "function", "function": {
         "name": "request_plan_transition",
         "description": (
@@ -659,7 +674,7 @@ DIRECT_CONTROL_TOOL_DEFINITIONS = [
 
 def tools_for_task(
     goal: str, step_description: str = "", *, project_context_enabled: bool = False,
-    execution_mode: str | None = None,
+    execution_mode: str | None = None, allow_project_knowledge_update: bool = True,
 ) -> list[dict]:
     """Expose task tools plus Direct-only control actions."""
     definitions = list(TOOL_DEFINITIONS)
@@ -669,7 +684,9 @@ def tools_for_task(
             if item.get("function", {}).get("name") != "discover_project_context"
         ]
     if execution_mode == "simple":
-        definitions.extend(DIRECT_CONTROL_TOOL_DEFINITIONS)
+        definitions.append(DIRECT_CONTROL_TOOL_DEFINITIONS[1])
+        if allow_project_knowledge_update:
+            definitions.append(PROJECT_KNOWLEDGE_UPDATE_TOOL)
     return definitions
 
 
@@ -5674,7 +5691,7 @@ class Agent:
         self.threads: dict[str, threading.Thread] = {}
         self._lock = threading.RLock()
 
-    def submit(self, conversation_id: str, user_message: str, reasoning: bool = True, attachments: list[dict] | None = None, project_id: str | None = None, initial_mode: str = "auto") -> dict:
+    def submit(self, conversation_id: str, user_message: str, reasoning: bool = True, attachments: list[dict] | None = None, project_id: str | None = None, initial_mode: str = "auto", internal_task_metadata: dict | None = None) -> dict:
         if not db.get_conversation(conversation_id):
             raise ValueError("Conversation not found")
         # Route a normal chat submission to the single task explicitly awaiting
@@ -5805,6 +5822,10 @@ class Agent:
             "prepare_step_prompts": True,
             "initial_execution_mode": initial_mode,
         }
+        if isinstance(internal_task_metadata, dict):
+            for key in ("project_knowledge_subtask", "parent_task_id"):
+                if key in internal_task_metadata:
+                    initial_checkpoint[key] = internal_task_metadata[key]
         db.update_task(task["id"], checkpoint_json=json.dumps(initial_checkpoint, ensure_ascii=False))
         control = TaskControl()
         with self._lock:
@@ -6466,6 +6487,8 @@ class Agent:
                     checkpoint.get("pending_stage_review")
                     if isinstance(checkpoint.get("pending_stage_review"), dict) else None
                 ),
+                "project_knowledge_subtask": bool(checkpoint.get("project_knowledge_subtask")),
+                "parent_task_id": checkpoint.get("parent_task_id"),
             }
             validate_event_archive(state["event_archive"])
             db.acknowledge_checkpointed_tool_operations(task_id)
@@ -6908,6 +6931,7 @@ class Agent:
                                     task, state.get("execution_mode")
                                 ),
                                 execution_mode=state.get("execution_mode"),
+                                allow_project_knowledge_update=bool(task.get("project_id")) and not state.get("project_knowledge_subtask"),
                             )
                             # A live terminal operation owns the conversation's single
                             # persistent Bash session. Only terminal control calls may
@@ -7676,6 +7700,7 @@ Reason for transition:
                         task, state.get("execution_mode")
                     ),
                     execution_mode=state.get("execution_mode"),
+                    allow_project_knowledge_update=bool(task.get("project_id")) and not state.get("project_knowledge_subtask"),
                 )
                 state["available_tool_names"] = [item["function"]["name"] for item in current_tools]
                 active_step_for_prompt = current_step(plan)
