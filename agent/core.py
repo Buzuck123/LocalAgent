@@ -3453,8 +3453,84 @@ def _task_knowledge_host_root(task_id: str) -> str:
     return str(_task_workspace_host_root(task, task_id))
 
 
+def _run_project_knowledge_update_subtask(parent_task_id: str, reason: str) -> dict:
+    """Run a bounded read-only Direct child task, then refresh the parent Project Knowledge."""
+    parent = db.get_task(parent_task_id) or {}
+    project_id = parent.get("project_id")
+    if not project_id:
+        return {"ok": False, "error": "Project Knowledge refresh requires a task linked to a Project."}
+    try:
+        parent_checkpoint = json.loads(parent.get("checkpoint_json") or "{}")
+    except (TypeError, json.JSONDecodeError):
+        parent_checkpoint = {}
+    if parent_checkpoint.get("project_knowledge_subtask"):
+        return {"ok": False, "error": "A Project Knowledge subtask cannot create another Project Knowledge subtask."}
+
+    project = db.get_project(str(project_id)) or {}
+    project_root = str(project.get("container_root") or _task_project_root(parent_task_id))
+    research_prompt = (
+        "Perform a READ-ONLY project discovery and Project Knowledge refresh investigation. "
+        "Your only goal is to inspect the existing project, build an accurate map of its current structure, "
+        "architecture, important modules, entry points, interfaces/contracts, build/test commands, and verified runtime facts. "
+        "Compare findings with existing Project Knowledge and identify stale or contradictory statements. "
+        "Do not implement, fix, refactor, create, edit, rename, move, or delete project files. "
+        "Do not install packages, change configuration, generate artifacts, or commit anything. "
+        "This is a strict prohibition: project development is outside this subtask. "
+        "Use terminal only for read-only inspection and execution of already-existing read-only diagnostics where safe. "
+        "If the research itself is genuinely multi-stage, you may request Direct-to-Plan; the controller will preserve this restriction. "
+        "You cannot create another Project Knowledge subtask. "
+        "Return a factual report only: actual project structure, verified facts with exact paths, architecture/contracts, "
+        "build/test/runtime observations and their outcomes, stale Project Knowledge facts that need replacement, and unresolved uncertainties. "
+        "Do not include implementation proposals or a future development plan. "
+        f"Project root: {project_root}\nResearch focus: {str(reason or 'Refresh the project map and Project Knowledge')[:1500]}"
+    )
+    child = agent.submit(
+        parent.get("conversation_id"),
+        research_prompt,
+        reasoning=bool(parent_checkpoint.get("reasoning", True)),
+        project_id=project_id,
+        initial_mode="simple",
+        internal_task_metadata={
+            "project_knowledge_subtask": True,
+            "parent_task_id": parent_task_id,
+        },
+    )
+    child_id = str(child.get("id") or "")
+    child_thread = agent.threads.get(child_id)
+    if child_thread is not None:
+        child_thread.join()
+    child = db.get_task(child_id) or {}
+    if child.get("status") != "completed":
+        return {
+            "ok": False,
+            "subtask_id": child_id,
+            "status": child.get("status"),
+            "error": "The read-only Project Knowledge research subtask did not complete successfully. Its checkpoint and task record were preserved.",
+        }
+    report = str(child.get("result") or "").strip()
+    if not report:
+        return {"ok": False, "subtask_id": child_id, "error": "The research subtask completed without a factual report."}
+    receipt = _update_project_knowledge_after_stage(
+        parent_task_id,
+        {"id": "project_discovery", "description": "Read-only project discovery and knowledge refresh"},
+        report,
+        None,
+        reasoning=bool(parent_checkpoint.get("reasoning", True)),
+        planner_model=str(parent_checkpoint.get("planner_model") or "bonsai2.5-27b"),
+        changed_files=[],
+    )
+    return {
+        "ok": True,
+        "subtask_id": child_id,
+        "status": "completed",
+        "knowledge_update": receipt,
+        "report": report[:6000],
+    }
+
+
 def _update_project_knowledge_after_stage(
-    task_id, stage, executor_report, plan, reasoning=True, planner_model="bonsai2.5-27b"
+    task_id, stage, executor_report, plan, reasoning=True, planner_model="bonsai2.5-27b",
+    changed_files=None,
 ):
     """Planner validates Executor handoff and updates only affected Markdown knowledge."""
     task = db.get_task(task_id) or {}
@@ -3462,15 +3538,34 @@ def _update_project_knowledge_after_stage(
         return None
     root = _task_knowledge_host_root(task_id)
     current = project_knowledge.read_current(root)
+    if changed_files is None:
+        try:
+            from .sandbox_manager import sandbox_manager
+            import shlex
+            command = "cd " + shlex.quote(_task_project_root(task_id)) + " && git status --porcelain --untracked-files=all"
+            status_result = sandbox_manager.execute(
+                str(task.get("conversation_id") or ""), command, timeout=30, output_limit=12000,
+            )
+            if status_result.get("exit_code") != 0:
+                raise RuntimeError(str(status_result.get("stderr") or status_result.get("stdout") or status_result)[:1000])
+            changed_files = [
+                line[3:].strip() for line in str(status_result.get("stdout") or "").splitlines()
+                if len(line) > 3
+            ]
+        except Exception as exc:
+            raise RuntimeError(f"Could not collect the changed-file list for Project Knowledge: {type(exc).__name__}: {exc}") from exc
+    changed_files = list(dict.fromkeys(str(path) for path in (changed_files or []) if str(path).strip()))
     handoff_response = _planner_chat_with_reasoning_fallback([
         {"role": "system", "content": (
             "You are the Project Planner. Write the accepted-stage handoff in English. Translate any non-English narrative from the Executor report into English, preserving exact identifiers, paths, commands, and evidence literals. Turn the report into a concise, factual accepted-stage handoff. "
-            "The handoff is visible to the Executor. Include only facts about this accepted stage: completed work, files created/changed, architecture changes, contracts, actual verification, and known limitations. Never include the original user request, overall project goal, future plan stages, or unaccepted work. Do not invent facts or claim checks were run. If the report is vague, keep the handoff cautious. Return Markdown only."
+            "The handoff is visible to the Executor. Include only facts about this accepted stage: completed work, files created/changed, architecture changes, contracts, actual verification, and known limitations. Never include the original user request, overall project goal, future plan stages, or unaccepted work. Do not invent facts or claim checks were run. If the report is vague, keep the handoff cautious. "
+            "An automatically collected changed_files list is supplied: account for every listed path. State what the report actually establishes about each file; do not infer undocumented changes. Return Markdown only."
         )},
         {"role": "user", "content": json.dumps({
             "accepted_stage": stage,
             "executor_report": str(executor_report or ""),
             "current_project_knowledge": current,
+            "changed_files": changed_files,
         }, ensure_ascii=False, default=str)},
     ], None, reasoning=reasoning, model=planner_model)
     handoff = str((handoff_response.get("message") or {}).get("content") or "").strip()
@@ -3480,13 +3575,16 @@ def _update_project_knowledge_after_stage(
     writer_response = _planner_chat_with_reasoning_fallback([
         {"role": "system", "content": (
             "You maintain current Project Knowledge in Markdown. All generated Project Knowledge must be in English. Translate non-English narrative in the accepted handoff into English, while preserving exact identifiers, paths, commands, code, and evidence literals. Update only documents materially affected by this accepted stage. "
-            "Translate non-English narrative in existing documents into English while preserving exact identifiers, paths, commands, code, and evidence literals. Keep unrelated documents semantically unchanged; preserve all still-valid knowledge; remove or correct stale statements; keep decisions history "
+            "Translate non-English narrative in existing documents into English while preserving exact identifiers, paths, commands, code, and evidence literals. "
+            "For EVERY path in changed_files, inspect and update all relevant Project Knowledge entries. Replace stale descriptions and obsolete facts with the current facts from the accepted handoff; do not append contradictory versions or accumulate old information. "
+            "Keep unrelated documents semantically unchanged; preserve all still-valid knowledge; remove or correct stale statements; keep decisions history "
             "only for significant decisions and rationale. Do not copy small implementation details into global knowledge. "
             "Return zero or more blocks in the form <knowledge file=\"architecture.md\">COMPLETE NEW MARKDOWN</knowledge>. Update only architecture.md, contracts.md, or decisions.md. Never update project_brief.md: it is a static Planner-owned placeholder and must not contain the original request, overall goal, or remaining plan. Return no unchanged documents, commentary, or JSON."
         )},
         {"role": "user", "content": json.dumps({
             "current_documents": {name: current.get(name, "") for name in ("architecture.md", "contracts.md", "decisions.md")},
             "accepted_handoff": handoff,
+            "changed_files": changed_files,
         }, ensure_ascii=False, default=str)},
     ], None, reasoning=reasoning, model=planner_model)
     update_text = str((writer_response.get("message") or {}).get("content") or "")
@@ -3497,7 +3595,7 @@ def _update_project_knowledge_after_stage(
             updates[name] = content
     if updates:
         project_knowledge.apply_document_updates(root, updates)
-    return {"updated_documents": list(updates), "handoff_saved": True}
+    return {"updated_documents": list(updates), "handoff_saved": True, "changed_files": changed_files}
 
 
 def _git_task_checkpoint(
