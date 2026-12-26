@@ -272,3 +272,45 @@ def test_planner_can_call_project_knowledge_refresh_tool(monkeypatch):
     }
     assert calls[1]["messages"][-1]["role"] == "tool"
     assert '"subtask_id": "child-1"' in calls[1]["messages"][-1]["content"]
+
+
+
+def test_accepted_stage_knowledge_refresh_receives_automatic_changed_file_list(monkeypatch):
+    task = {"id": "task-1", "project_id": "project-1", "conversation_id": "conversation-1"}
+    monkeypatch.setattr(core.db, "get_task", lambda _task_id: task)
+    monkeypatch.setattr(core, "_task_knowledge_host_root", lambda _task_id: "/tmp/project")
+    monkeypatch.setattr(core.project_knowledge, "read_current", lambda _root: {
+        "architecture.md": "# Architecture",
+        "contracts.md": "",
+        "decisions.md": "",
+    })
+    monkeypatch.setattr(core.project_knowledge, "save_handoff", lambda *args: None)
+    applied = {}
+    monkeypatch.setattr(
+        core.project_knowledge, "apply_document_updates",
+        lambda _root, updates: applied.update(updates),
+    )
+    calls = []
+    responses = [
+        {"message": {"content": "Accepted-stage factual handoff."}},
+        {"message": {"content": '<knowledge file="architecture.md"># Current architecture</knowledge>'}},
+    ]
+    def fake_planner(messages, tools=None, *, reasoning=True, model=None):
+        calls.append(messages)
+        return responses.pop(0)
+    monkeypatch.setattr(core, "_planner_chat_with_reasoning_fallback", fake_planner)
+    changed_files = ["src/main.ts", "src/engine/index.ts", "vite.config.ts"]
+
+    receipt = core._update_project_knowledge_after_stage(
+        "task-1",
+        {"id": "stage_1", "description": "Implement engine"},
+        "Updated the engine and entry point.",
+        None,
+        changed_files=changed_files,
+    )
+
+    assert receipt["changed_files"] == changed_files
+    assert applied["architecture.md"] == "# Current architecture"
+    assert '"src/main.ts"' in calls[0][1]["content"]
+    assert '"src/engine/index.ts"' in calls[1][1]["content"]
+    assert "For EVERY path in changed_files" in calls[1][0]["content"]
