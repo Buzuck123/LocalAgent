@@ -167,3 +167,54 @@ def test_direct_plan_transition_control_tool_is_visible_only_in_direct_mode():
         [{"role": "system", "content": "base"}], direct
     )[1]["content"]
     assert "Control: request_plan_transition" in direct_scope
+
+
+
+def test_project_knowledge_control_action_is_scoped_to_direct_and_linked_projects():
+    direct_project = core.tools_for_task(
+        "task", execution_mode="simple", allow_project_knowledge_update=True,
+    )
+    direct_subtask = core.tools_for_task(
+        "task", execution_mode="simple", allow_project_knowledge_update=False,
+    )
+    planned_executor = core.tools_for_task(
+        "task", execution_mode="planned", allow_project_knowledge_update=True,
+    )
+
+    names = lambda items: {item["function"]["name"] for item in items}
+    assert "request_project_knowledge_update" in names(direct_project)
+    assert "request_plan_transition" in names(direct_project)
+    assert "request_plan_transition" in names(direct_subtask)
+    assert "request_project_knowledge_update" not in names(direct_subtask)
+    assert "request_project_knowledge_update" not in names(planned_executor)
+    assert "request_plan_transition" not in names(planned_executor)
+
+
+def test_progress_report_retries_compact_then_without_reasoning(monkeypatch):
+    responses = [
+        {"message": {"content": "truncated"}, "finish_reason": "length"},
+        {"message": {"content": "still truncated"}, "finish_reason": "length"},
+        {"message": {"content": "Completed: inspected src/main.py; build passed."}, "finish_reason": "stop"},
+    ]
+    calls = []
+
+    def fake_chat(messages, tools=None, *, reasoning=True, model=None):
+        calls.append({"messages": messages, "reasoning": reasoning, "tools": tools})
+        return responses.pop(0)
+
+    class FakeTaskClient:
+        last_generation_stats = {}
+
+    monkeypatch.setattr(core, "_client_chat", fake_chat)
+    monkeypatch.setattr(core, "_task_client", lambda: FakeTaskClient())
+    report = core._generate_stage_progress_report(
+        [{"role": "system", "content": "executor"}],
+        {"id": "stage_1", "description": "Inspect project"},
+        "executor-model",
+        reasoning=True,
+    )
+
+    assert report == "Completed: inspected src/main.py; build passed."
+    assert [call["reasoning"] for call in calls] == [True, True, False]
+    assert "Do NOT explain how the work should have been done" in calls[0]["messages"][-1]["content"]
+    assert "very compact" in calls[1]["messages"][-1]["content"]
