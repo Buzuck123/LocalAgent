@@ -674,7 +674,7 @@ DIRECT_CONTROL_TOOL_DEFINITIONS = [
 
 def tools_for_task(
     goal: str, step_description: str = "", *, project_context_enabled: bool = False,
-    execution_mode: str | None = None, allow_project_knowledge_update: bool = True,
+    execution_mode: str | None = None, allow_project_knowledge_update: bool = False,
 ) -> list[dict]:
     """Expose task tools plus Direct-only control actions."""
     definitions = list(TOOL_DEFINITIONS)
