@@ -7071,6 +7071,13 @@ class Agent:
                                 if name == "get_tool_result" and isinstance(result, dict) and _restore_full_tool_result(messages, result):
                                     result = {"ok": True, "restored": True, "result_id": result.get("result_id"),
                                               "message": "Полный результат восстановлен и заменил сокращённую квитанцию в истории."}
+                                if result is None and name == "request_project_knowledge_update":
+                                    if state.get("execution_mode") != "simple" or not task.get("project_id") or state.get("project_knowledge_subtask"):
+                                        result = {"ok": False, "error": "Project Knowledge refresh is available only to a Direct task linked to a Project, and is disabled inside its own research subtask."}
+                                    else:
+                                        result = _run_project_knowledge_update_subtask(
+                                            task_id, str(args.get("reason") or ""),
+                                        )
                                 if result is None and name == "request_plan_transition":
                                     if state.get("execution_mode") != "simple":
                                         result = {"ok": False, "error": "request_plan_transition is available only in Direct mode."}
