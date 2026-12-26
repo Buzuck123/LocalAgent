@@ -7372,7 +7372,7 @@ class Agent:
                             report_messages = list(messages) + [{"role": "user", "content": progress_prompt}]
                             report_response = _client_chat(
                                 report_messages, None, reasoning=reasoning,
-                                model=(state.get("executor_model") or "qwen3.5:9b"),
+                                model=(checkpoint.get("model") or state.get("executor_model") or "qwen3.5:9b"),
                             )
                             report_message = report_response.get("message", {}) if isinstance(report_response, dict) else {}
                             progress_report = str(report_message.get("content") or "").strip()
@@ -7428,8 +7428,6 @@ Reason for transition:
                                     ),
                                 })
                             except Exception as route_exc:
-                                if explicit_transition_reason:
-                                    state["direct_plan_transition_reason"] = explicit_transition_reason
                                 append_execution_event(
                                     state, "mode_escalation_failed",
                                     detail=f"The model selected Plan, but the controller could not prepare it: {type(route_exc).__name__}: {str(route_exc)[:300]}",
