@@ -7740,6 +7740,11 @@ class Agent:
                                     state["raw_tool_result_archive"] = {}
                                     state["tool_failure_history"] = []
                                     state["unresolved_tool_contract_errors"] = []
+                                    state["step_attempts"] = {}
+                                    state["step_tool_failures"] = {}
+                                    state["step_tool_evidence"] = {}
+                                    state["simple_consecutive_failures"] = 0
+                                    state["simple_last_plan_review_failure_count"] = 0
                                 messages.append({
                                     "role": "user",
                                     "content": (
