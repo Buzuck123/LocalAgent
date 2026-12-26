@@ -7773,7 +7773,33 @@ Reason for transition:
                     state["messages"] = messages
                     save_checkpoint(state)
                 force_compaction = bool(state.pop("force_context_compaction", False))
+                report_review_created = False
+                report_retry_after_compaction = False
                 if _context_compaction_required(context_stats, compaction_threshold, force=force_compaction):
+                    report_stage = current_step(plan)
+                    if (
+                        report_stage is not None
+                        and state.get("review_step_results", False)
+                        and not isinstance(state.get("pending_stage_review"), dict)
+                    ):
+                        report_text = _generate_stage_progress_report(
+                            messages, report_stage,
+                            str(state.get("executor_model") or checkpoint.get("model") or ""),
+                            reasoning=reasoning,
+                        )
+                        if report_text:
+                            state["pending_stage_review"] = {
+                                "step_id": report_stage["id"],
+                                "report": report_text,
+                                "trigger": "context_compaction",
+                            }
+                            messages.append({
+                                "role": "assistant", "content": report_text,
+                                "_event_id": uuid.uuid4().hex,
+                            })
+                            report_review_created = True
+                        else:
+                            report_retry_after_compaction = True
                     current_ids = {
                         item.get("_event_id") for item in messages
                         if isinstance(item, dict) and item.get("_event_id")
@@ -7899,6 +7925,36 @@ Reason for transition:
                         if post_compaction_stats is None:
                             raise RuntimeError("Pending ask_model result could not be finalized")
                         state["context_stats_after_compaction"] = post_compaction_stats
+                    if report_retry_after_compaction:
+                        report_stage = current_step(plan)
+                        report_text = _generate_stage_progress_report(
+                            messages, report_stage,
+                            str(state.get("executor_model") or checkpoint.get("model") or ""),
+                            reasoning=reasoning,
+                        )
+                        if report_text:
+                            state["pending_stage_review"] = {
+                                "step_id": report_stage["id"],
+                                "report": report_text,
+                                "trigger": "context_compaction_recovery",
+                            }
+                            messages.append({
+                                "role": "assistant", "content": report_text,
+                                "_event_id": uuid.uuid4().hex,
+                            })
+                            report_review_created = True
+                        else:
+                            failure_report = (
+                                "Task paused because the Executor could not produce a factual stage progress report "
+                                "after the normal, compact, no-reasoning, and post-compaction attempts. "
+                                "The checkpoint and compacted history were preserved."
+                            )
+                            state["messages"] = messages
+                            state["pause_reason"] = "stage_progress_report_unavailable"
+                            state["phase"] = "paused"
+                            save_checkpoint(state)
+                            db.update_task(task_id, status="paused", result=failure_report, error=None)
+                            return
                     post_compaction_safety_ratio = _post_compaction_safety_ratio(compaction_threshold)
                     if _post_compaction_context_unsafe(post_compaction_stats, compaction_threshold):
                         report = (
@@ -7919,6 +7975,13 @@ Reason for transition:
                         db.update_task(task_id, status="paused", result=report, error=None)
                         db.add_message(cid, "system", report)
                         return
+                    if report_review_created:
+                        phase = "stage_review_pending"
+                        state["phase"] = phase
+                        state["messages"] = messages
+                        save_checkpoint(state)
+                        round_index += 1
+                        continue
                     state["messages"] = messages
                     state["phase"] = "thinking"
                     state["activity"] = "Сокращает рабочий контекст, сохраняя состояние задачи"
