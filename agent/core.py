@@ -7680,10 +7680,10 @@ class Agent:
                                 raise RuntimeError("Executor could not produce a factual Direct-to-Plan progress report")
                             plan_request = (
                                 "Create a NEW plan only for the remaining work. Preserve and reuse work already completed; "
-                                "do not schedule completed actions again. The following report describes the current state.\\n\\n"
-                                "Original user request:\\n" + str(task.get("user_message") or "") +
-                                "\\n\\nFactual Direct execution report:\\n" + progress_report +
-                                "\\n\\nReason for transition:\\n" + str(explicit_transition_reason)
+                                "do not schedule completed actions again. The following report describes the current state.\n\n"
+                                "Original user request:\n" + str(task.get("user_message") or "") +
+                                "\n\nFactual Direct execution report:\n" + progress_report +
+                                "\n\nReason for transition:\n" + str(explicit_transition_reason)
                             )
                             state["direct_transition_report"] = progress_report
                             strategy = "plan"
