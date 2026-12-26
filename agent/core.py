@@ -3569,6 +3569,10 @@ def _run_project_knowledge_update_subtask(parent_task_id: str, reason: str) -> d
 
     project = db.get_project(str(project_id)) or {}
     project_root = str(project.get("container_root") or _task_project_root(parent_task_id))
+    try:
+        existing_knowledge = project_knowledge.read_current(_task_knowledge_host_root(parent_task_id))
+    except Exception as knowledge_exc:
+        existing_knowledge = {"load_error": type(knowledge_exc).__name__}
     research_prompt = (
         "Perform a READ-ONLY project discovery and Project Knowledge refresh investigation. "
         "Your only goal is to inspect the existing project, build an accurate map of its current structure, "
@@ -3583,7 +3587,9 @@ def _run_project_knowledge_update_subtask(parent_task_id: str, reason: str) -> d
         "Return a factual report only: actual project structure, verified facts with exact paths, architecture/contracts, "
         "build/test/runtime observations and their outcomes, stale Project Knowledge facts that need replacement, and unresolved uncertainties. "
         "Do not include implementation proposals or a future development plan. "
-        f"Project root: {project_root}\nResearch focus: {str(reason or 'Refresh the project map and Project Knowledge')[:1500]}"
+        f"Project root: {project_root}\nResearch focus: {str(reason or 'Refresh the project map and Project Knowledge')[:1500]}\n\n"
+        "Existing Project Knowledge (potentially stale; compare it with actual project files):\n"
+        + json.dumps(existing_knowledge, ensure_ascii=False, default=str)[:24000]
     )
     child = agent.submit(
         parent.get("conversation_id"),
