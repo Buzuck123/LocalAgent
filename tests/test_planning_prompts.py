@@ -207,6 +207,7 @@ def test_progress_report_retries_compact_then_without_reasoning(monkeypatch):
 
     monkeypatch.setattr(core, "_client_chat", fake_chat)
     monkeypatch.setattr(core, "_task_client", lambda: FakeTaskClient())
+    monkeypatch.setattr(core.db, "record_debug_trace", lambda *args, **kwargs: None)
     report = core._generate_stage_progress_report(
         [{"role": "system", "content": "executor"}],
         {"id": "stage_1", "description": "Inspect project"},
@@ -218,3 +219,56 @@ def test_progress_report_retries_compact_then_without_reasoning(monkeypatch):
     assert [call["reasoning"] for call in calls] == [True, True, False]
     assert "Do NOT explain how the work should have been done" in calls[0]["messages"][-1]["content"]
     assert "very compact" in calls[1]["messages"][-1]["content"]
+
+
+
+def test_planner_can_call_project_knowledge_refresh_tool(monkeypatch):
+    task_id = "00000000-0000-0000-0000-000000000123"
+    task = {
+        "id": task_id, "project_id": "project-1", "conversation_id": "conversation-1",
+        "checkpoint_json": "{}",
+    }
+    monkeypatch.setattr(core.db, "get_task", lambda _task_id: task)
+    monkeypatch.setattr(core.db, "get_project", lambda _project_id: {"root_path": "/tmp/project"})
+    monkeypatch.setattr(core.project_knowledge, "read_current", lambda _root: {
+        "architecture.md": "Existing project map",
+        "contracts.md": "",
+        "decisions.md": "",
+    })
+    calls = []
+    responses = [
+        {"message": {
+            "content": "",
+            "tool_calls": [{
+                "id": "call-refresh",
+                "function": {
+                    "name": "request_project_knowledge_update",
+                    "arguments": json.dumps({"reason": "The project map is missing current entry points"}),
+                },
+            }],
+        }},
+        {"message": {"content": "1. Inspect requirements\n2. Implement the requested change"}},
+    ]
+    def fake_planner(messages, tools=None, *, reasoning=True, model=None):
+        calls.append({"messages": list(messages), "tools": tools})
+        return responses.pop(0)
+    monkeypatch.setattr(core, "_planner_chat_with_reasoning_fallback", fake_planner)
+    subtask_calls = []
+    monkeypatch.setattr(
+        core, "_run_project_knowledge_update_subtask",
+        lambda _task_id, reason: subtask_calls.append((_task_id, reason)) or {"ok": True, "subtask_id": "child-1"},
+    )
+    token = core._CURRENT_MODEL_TASK_ID.set(task_id)
+    try:
+        plan = core._create_plan_with_retries("Build the project")
+    finally:
+        core._CURRENT_MODEL_TASK_ID.reset(token)
+
+    assert len(plan["steps"]) == 2
+    assert len(subtask_calls) == 1
+    assert subtask_calls[0][0] == task_id
+    assert "request_project_knowledge_update" in {
+        item["function"]["name"] for item in calls[0]["tools"]
+    }
+    assert calls[1]["messages"][-1]["role"] == "tool"
+    assert '"subtask_id": "child-1"' in calls[1]["messages"][-1]["content"]
