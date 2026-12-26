@@ -8650,6 +8650,86 @@ Reason for transition:
                 })
                 save_checkpoint(state)
 
+            # Exhausting the stage's tool-call budget triggers a factual report and
+            # Stage Reviewer handoff before any more Executor work is allowed.
+            limited_stage = current_step(plan)
+            if limited_stage is not None and not isinstance(state.get("pending_stage_review"), dict):
+                state["review_step_results"] = True
+                progress_report = _generate_stage_progress_report(
+                    messages, limited_stage,
+                    str(state.get("executor_model") or checkpoint.get("model") or ""),
+                    reasoning=reasoning,
+                )
+                if not progress_report:
+                    _compact_history_for_progress_report(
+                        messages, state, task,
+                        str(limited_stage.get("task_prompt") or limited_stage.get("description") or ""),
+                        str(state.get("executor_model") or checkpoint.get("model") or ""),
+                    )
+                    progress_report = _generate_stage_progress_report(
+                        messages, limited_stage,
+                        str(state.get("executor_model") or checkpoint.get("model") or ""),
+                        reasoning=reasoning,
+                    )
+                if progress_report:
+                    state["pending_stage_review"] = {
+                        "step_id": limited_stage["id"],
+                        "report": progress_report,
+                        "trigger": "tool_call_limit",
+                    }
+                    messages.append({
+                        "role": "assistant", "content": progress_report,
+                        "_event_id": uuid.uuid4().hex,
+                    })
+                    state.update({
+                        "plan": plan,
+                        "round": 0,
+                        "messages": messages,
+                        "phase": "stage_review_pending",
+                        "pending_calls": [],
+                        "next_tool_index": 0,
+                        "pause_reason": "tool_call_limit",
+                    })
+                    save_checkpoint(state)
+                    db.update_task(
+                        task_id, status="paused",
+                        result="The stage tool-call budget was exhausted. A factual Executor report was saved and is being handed to Stage Reviewer.",
+                        error=None,
+                    )
+                    current_worker = threading.current_thread()
+
+                    def _resume_after_review_handoff():
+                        current_worker.join()
+                        try:
+                            self.resume(task_id)
+                        except Exception:
+                            logger.warning(
+                                "Could not automatically resume task %s for its pending stage review",
+                                task_id, exc_info=True,
+                            )
+
+                    threading.Thread(
+                        target=_resume_after_review_handoff,
+                        name=f"stage-review-resume-{task_id[:8]}",
+                        daemon=True,
+                    ).start()
+                    return
+                state.update({
+                    "messages": messages,
+                    "phase": "paused",
+                    "pause_reason": "stage_progress_report_unavailable",
+                })
+                save_checkpoint(state)
+                db.update_task(
+                    task_id, status="paused",
+                    result=(
+                        "The stage tool-call budget was exhausted, but the Executor could not produce a factual progress report "
+                        "even after compacting the history and retrying. The task is paused with its checkpoint preserved."
+                    ),
+                    error=None,
+                )
+                return
+
             # Preserve the exact checkpoint and mark why execution paused.
             # Do not discard pending calls or change the current phase.
             state.update({
