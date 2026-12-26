@@ -4653,7 +4653,7 @@ def _build_stage_review_followup(
                         "role": "user",
                         "content": (
                             "Current Project Knowledge (may be stale; use request_project_knowledge_update "
-                            "if a verified refresh is needed before revising the remaining route):\\n"
+                            "if a verified refresh is needed before revising the remaining route):\n"
                             + json.dumps(current_knowledge, ensure_ascii=False, default=str)[:24000]
                         ),
                     })
