@@ -1514,6 +1514,106 @@ def _compact_context_summary_with_llm(
         return None
 
 
+def _generate_stage_progress_report(messages, stage, model, reasoning=True):
+    """Produce a factual stage handoff with compact and no-reasoning retries."""
+    base_instruction = (
+        "Prepare a factual progress report for the current stage. Report ONLY what has already happened: "
+        "concrete actions completed, actual files created/changed, facts discovered, commands or checks actually run, "
+        "their observed outcomes, and the current factual state. Preserve exact paths, identifiers, errors, and evidence. "
+        "Do NOT explain how the work should have been done. Do NOT propose future actions, describe unfinished plans, "
+        "or include speculative reasoning. Do not claim unverified results. If little was completed, say so plainly."
+    )
+    compact_instruction = (
+        base_instruction
+        + " Keep the report very compact: preserve the essential completed-work facts and evidence only. "
+        "Prefer short bullets. Omit reasoning, background, recommendations, and future work."
+    )
+    prompts = [(base_instruction, bool(reasoning)), (compact_instruction, bool(reasoning)), (compact_instruction, False)]
+    for attempt, (instruction, use_reasoning) in enumerate(prompts, start=1):
+        try:
+            request_messages = list(messages) + [{
+                "role": "user",
+                "content": (
+                    f"Current stage: {json.dumps(stage or {}, ensure_ascii=False, default=str)[:2500]}\n\n"
+                    + instruction
+                ),
+            }]
+            response = _client_chat(
+                request_messages, None, reasoning=use_reasoning, model=model,
+            )
+            message = response.get("message", {}) if isinstance(response, dict) else {}
+            stats = dict(getattr(_task_client(), "last_generation_stats", {}) or {})
+            finish_reason = (
+                response.get("finish_reason") if isinstance(response, dict) else None
+            ) or stats.get("finish_reason")
+            content = str(message.get("content") or "").strip() if isinstance(message, dict) else ""
+            if content and str(finish_reason or "").lower() != "length":
+                db.record_debug_trace(_CURRENT_MODEL_TASK_ID.get(), "stage_progress_report_generated", {
+                    "attempt": attempt, "reasoning": use_reasoning,
+                    "finish_reason": finish_reason, "stage_id": (stage or {}).get("id"),
+                    "report_chars": len(content),
+                })
+                return content
+            db.record_debug_trace(_CURRENT_MODEL_TASK_ID.get(), "stage_progress_report_retry", {
+                "attempt": attempt, "reasoning": use_reasoning,
+                "finish_reason": finish_reason, "empty": not bool(content),
+                "stage_id": (stage or {}).get("id"),
+            })
+        except Exception as exc:
+            logger.warning("Stage progress report attempt %s failed (%s)", attempt, type(exc).__name__)
+    return None
+
+
+def _compact_history_for_progress_report(messages, state, task, goal, model):
+    """Perform one deterministic emergency compaction before retrying a failed progress report."""
+    event_archive = state.setdefault("event_archive", [])
+    validate_event_archive(event_archive)
+    ensure_event_ids(messages)
+    scope_id = state.get("executor_context_id")
+    appended = append_event_archive(event_archive, messages, scope_id=scope_id)
+    prior_archive = [
+        item for item in latest_archived_messages(event_archive, scope_id=scope_id)
+        if item.get("_event_id") not in {
+            item.get("_event_id") for item in messages
+            if isinstance(item, dict) and item.get("_event_id")
+        }
+    ]
+    compacted, summary, archived = compact_messages(
+        messages,
+        goal=str(goal or task.get("user_message") or ""),
+        previous_summary="",
+        keep_recent=0,
+        keep_recent_tool_results=4,
+        max_summary_chars=9000,
+        prior_event_messages=prior_archive,
+        goal_event_id=task.get("initial_message_event_id"),
+    )
+    forgotten_ids = list(dict.fromkeys(
+        str(item.get("_event_id")) for item in prior_archive + archived
+        if isinstance(item, dict) and item.get("_event_id")
+    ))
+    append_condensation_event(event_archive, forgotten_ids, summary, len(event_archive), scope_id=scope_id)
+    messages[:] = compacted
+    state["event_archive"] = event_archive
+    state["messages"] = messages
+    state["context_summary"] = summary
+    state["context_compactions"] = int(state.get("context_compactions", 0) or 0) + 1
+    state["context_compaction_mode"] = "deterministic"
+    state["last_condensation"] = {
+        "forgotten_event_ids": forgotten_ids,
+        "summary_offset": len(event_archive) - 1,
+        "summary_model": None,
+        "recent_interactions_kept": 0,
+        "recent_uncompressed_budget_tokens": 0,
+        "reason": "progress_report_recovery",
+    }
+    db.record_debug_trace(_CURRENT_MODEL_TASK_ID.get(), "progress_report_emergency_compaction", {
+        "forgotten_events": len(forgotten_ids),
+        "summary_chars": len(summary),
+        "appended_events": len(appended),
+    })
+
+
 def _tool_activity_summary(tool_name, arguments, payload):
     """Short, UI-safe live description of an actual tool call and its result."""
     label = _tool_activity_label(tool_name, arguments)
