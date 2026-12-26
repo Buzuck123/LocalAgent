@@ -314,3 +314,45 @@ def test_accepted_stage_knowledge_refresh_receives_automatic_changed_file_list(m
     assert '"src/main.ts"' in calls[0][1]["content"]
     assert '"src/engine/index.ts"' in calls[1][1]["content"]
     assert "For EVERY path in changed_files" in calls[1][0]["content"]
+
+
+
+def test_project_knowledge_refresh_creates_non_recursive_read_only_direct_subtask(monkeypatch):
+    parent_id = "00000000-0000-0000-0000-000000000123"
+    parent = {
+        "id": parent_id, "project_id": "project-1", "conversation_id": "conversation-1",
+        "checkpoint_json": json.dumps({"reasoning": False, "planner_model": "planner-model"}),
+    }
+    child = {"id": "child-task", "status": "completed", "result": "Verified map of src/main.ts and src/engine/index.ts."}
+    monkeypatch.setattr(core.db, "get_task", lambda task_id: parent if task_id == parent_id else child)
+    monkeypatch.setattr(core.db, "get_project", lambda _project_id: {"container_root": "/host-workspace/projects/demo"})
+    monkeypatch.setattr(core, "_task_project_root", lambda _task_id: "/host-workspace/projects/demo")
+    monkeypatch.setattr(core, "_task_knowledge_host_root", lambda _task_id: "/tmp/project")
+    monkeypatch.setattr(core.project_knowledge, "read_current", lambda _root: {"architecture.md": "Old map"})
+    submit_calls = []
+    monkeypatch.setattr(
+        core.agent, "submit",
+        lambda *args, **kwargs: submit_calls.append((args, kwargs)) or {"id": "child-task"},
+    )
+    monkeypatch.setattr(
+        core, "_update_project_knowledge_after_stage",
+        lambda *args, **kwargs: {"updated_documents": ["architecture.md"], "changed_files": []},
+    )
+
+    result = core._run_project_knowledge_update_subtask(parent_id, "Refresh stale project paths")
+
+    assert result["ok"] is True
+    args, kwargs = submit_calls[0]
+    assert args[0] == "conversation-1"
+    assert kwargs["initial_mode"] == "simple"
+    assert kwargs["project_id"] == "project-1"
+    assert kwargs["reasoning"] is False
+    assert kwargs["internal_task_metadata"]["project_knowledge_subtask"] is True
+    assert "Do not implement, fix, refactor, create, edit, rename, move, or delete" in args[1]
+    assert "Existing Project Knowledge" in args[1]
+
+    parent["checkpoint_json"] = json.dumps({"project_knowledge_subtask": True})
+    denied = core._run_project_knowledge_update_subtask(parent_id, "recursive")
+    assert denied["ok"] is False
+    assert "cannot create another" in denied["error"]
+    assert len(submit_calls) == 1
