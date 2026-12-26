@@ -618,7 +618,7 @@ def _messages_with_tool_scope(messages: list[dict], tool_definitions: list[dict]
         if isinstance(item, dict) and isinstance(item.get("function"), dict)
     ]
     if names:
-        control_names = {"request_plan_transition"}
+        control_names = {"request_plan_transition", "request_project_knowledge_update"}
         groups = {
             "Control": [n for n in names if n in control_names],
             "Computer": [n for n in names if n in {"terminal", "publish_file", "get_tool_result"}],
