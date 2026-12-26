@@ -7802,9 +7802,9 @@ class Agent:
                     report_stage = current_step(plan)
                     if (
                         report_stage is not None
-                        and state.get("review_step_results", False)
                         and not isinstance(state.get("pending_stage_review"), dict)
                     ):
+                        state["review_step_results"] = True
                         report_text = _generate_stage_progress_report(
                             messages, report_stage,
                             str(state.get("executor_model") or checkpoint.get("model") or ""),
