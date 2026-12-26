@@ -3310,6 +3310,7 @@ Do not create a final-answer, final-report, or user-facing summary stage. The fi
 Return a SIMPLE numbered or bulleted plain-text list. Do NOT return JSON, code fences, ids, dependencies, acceptance checks, or other metadata.
 Use only top-level numbered or bulleted entries as stage boundaries; indented bullets are details of their parent stage, never separate stages. Each stage must be a self-contained task specification: identify its input data or existing project state, the concrete work to perform, and the observable result to produce. A stage must be executable independently without seeing the user's overall request. Keep each stage independently reviewable. Use a plan only when the work genuinely has multiple distinct stages; do not create a one-stage plan. For complex tasks, usually use 3-6 stages. Do not split work into tiny tool-level actions. Do not put the entire project implementation into the first stage; keep stages distinct and avoid making an early stage a vague instruction to "build the project". Do not plan every implementation detail in advance; leave details of later stages to be refined when they become current. Keep stages in a sensible order, but do not invent dependencies or filenames.
 The plan is a working hypothesis, not a rigid script. The agent may later split a stage, replace the remaining stages, or change the approach when new information makes the current plan unsuitable.
+For a task linked to a Project, if the existing Project Knowledge is missing, stale, or insufficient to plan safely, use the separate request_project_knowledge_update control action before finalizing the plan. It creates a read-only Direct research subtask that maps the actual project and refreshes Project Knowledge. Do not use this action for unlinked tasks or when the current project map is already adequate.
 For spreadsheets, inspect workbook structure first, process only relevant sheets, and do not load an entire workbook into model context. Use Python libraries such as openpyxl or pandas; use SQLite for large aggregations. Do not manually parse XLSX ZIP/XML when a suitable library covers the need.
 Never replace a directory existence check with a fabricated marker file. Do not turn your own examples into additional user requirements. Do not invent output paths; use only paths stated by the user or discovered during execution.
 Do not execute the task; only plan it.
@@ -4705,15 +4706,53 @@ def _create_plan_with_retries(user_message, max_attempts=3, reasoning=True, atta
         {"role": "system", "content": PLAN_SYSTEM_PROMPT},
         {"role": "user", "content": user_message, **({"attachments": attachments} if attachments else {})},
     ]
+    planner_tools = None
+    active_task_id = _CURRENT_MODEL_TASK_ID.get()
+    active_task = db.get_task(active_task_id) if active_task_id else None
+    if active_task and active_task.get("project_id"):
+        try:
+            active_checkpoint = json.loads(active_task.get("checkpoint_json") or "{}")
+        except (TypeError, json.JSONDecodeError):
+            active_checkpoint = {}
+        if not (isinstance(active_checkpoint, dict) and active_checkpoint.get("project_knowledge_subtask")):
+            planner_tools = [PROJECT_KNOWLEDGE_UPDATE_TOOL]
     last_error = None
     for attempt in range(1, max_attempts + 1):
         response = _planner_chat_with_reasoning_fallback(
             planner_messages,
-            None,
+            planner_tools,
             reasoning=reasoning,
             model=model,
         )
-        content = response.get("message", {}).get("content", "")
+        planner_message = response.get("message", {}) if isinstance(response, dict) else {}
+        planner_tool_calls = planner_message.get("tool_calls") if isinstance(planner_message, dict) else None
+        if isinstance(planner_tool_calls, list) and planner_tool_calls:
+            planner_messages.append({
+                "role": "assistant",
+                "content": str(planner_message.get("content") or ""),
+                "tool_calls": planner_tool_calls,
+            })
+            for planner_call in planner_tool_calls:
+                planner_call = planner_call if isinstance(planner_call, dict) else {}
+                function = planner_call.get("function") if isinstance(planner_call.get("function"), dict) else {}
+                tool_name = str(function.get("name") or "")
+                tool_args, tool_error = _parse_tool_arguments(function.get("arguments", {}))
+                if tool_error:
+                    tool_result = {"ok": False, "error": tool_error}
+                elif tool_name == "request_project_knowledge_update" and planner_tools:
+                    tool_result = _run_project_knowledge_update_subtask(
+                        str(active_task_id), str(tool_args.get("reason") or ""),
+                    )
+                else:
+                    tool_result = {"ok": False, "error": "This control action is not available to the Planner."}
+                planner_messages.append({
+                    "role": "tool",
+                    "tool_call_id": str(planner_call.get("id") or uuid.uuid4().hex),
+                    "name": tool_name,
+                    "content": json.dumps(tool_result, ensure_ascii=False, default=str),
+                })
+            continue
+        content = planner_message.get("content", "") if isinstance(planner_message, dict) else ""
         planner_messages.append({"role": "assistant", "content": str(content or "")})
         try:
             plan_data = _parse_plan_json(content)
