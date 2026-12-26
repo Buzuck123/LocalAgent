@@ -3647,20 +3647,27 @@ def _update_project_knowledge_after_stage(
     current = project_knowledge.read_current(root)
     if changed_files is None:
         try:
-            from .sandbox_manager import sandbox_manager
-            import shlex
-            command = "cd " + shlex.quote(_task_project_root(task_id)) + " && git status --porcelain --untracked-files=all"
-            status_result = sandbox_manager.execute(
-                str(task.get("conversation_id") or ""), command, timeout=30, output_limit=12000,
-            )
-            if status_result.get("exit_code") != 0:
-                raise RuntimeError(str(status_result.get("stderr") or status_result.get("stdout") or status_result)[:1000])
-            changed_files = [
-                line[3:].strip() for line in str(status_result.get("stdout") or "").splitlines()
-                if len(line) > 3
-            ]
-        except Exception as exc:
-            raise RuntimeError(f"Could not collect the changed-file list for Project Knowledge: {type(exc).__name__}: {exc}") from exc
+            project_container_root = _task_project_root(task_id)
+        except ValueError:
+            # Legacy/unit-test task identifiers without a real workspace cannot
+            # provide a container-side Git status; production task IDs are UUIDs.
+            changed_files = []
+        else:
+            try:
+                from .sandbox_manager import sandbox_manager
+                import shlex
+                command = "cd " + shlex.quote(project_container_root) + " && git status --porcelain --untracked-files=all"
+                status_result = sandbox_manager.execute(
+                    str(task.get("conversation_id") or ""), command, timeout=30, output_limit=12000,
+                )
+                if status_result.get("exit_code") != 0:
+                    raise RuntimeError(str(status_result.get("stderr") or status_result.get("stdout") or status_result)[:1000])
+                changed_files = [
+                    line[3:].strip() for line in str(status_result.get("stdout") or "").splitlines()
+                    if len(line) > 3
+                ]
+            except Exception as exc:
+                raise RuntimeError(f"Could not collect the changed-file list for Project Knowledge: {type(exc).__name__}: {exc}") from exc
     changed_files = list(dict.fromkeys(str(path) for path in (changed_files or []) if str(path).strip()))
     handoff_response = _planner_chat_with_reasoning_fallback([
         {"role": "system", "content": (
