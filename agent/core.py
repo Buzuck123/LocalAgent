@@ -7726,6 +7726,20 @@ class Agent:
                                 state["plan_revision_count"] = int(state.get("plan_revision_count", 0) or 0) + 1
                                 state["plan"] = plan
                                 checkpoint["execution_mode"] = "planned"
+                                if explicit_transition_reason:
+                                    # The Direct report is the handoff. Do not carry raw
+                                    # Direct tool receipts or its compacted transcript into
+                                    # the first isolated Planner–Executor stage.
+                                    messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+                                    state["messages"] = messages
+                                    state["executor_context_id"] = None
+                                    state["executor_stage_id"] = None
+                                    state["context_summary"] = ""
+                                    state["context_compactions"] = 0
+                                    state["tool_result_archive"] = {}
+                                    state["raw_tool_result_archive"] = {}
+                                    state["tool_failure_history"] = []
+                                    state["unresolved_tool_contract_errors"] = []
                                 messages.append({
                                     "role": "user",
                                     "content": (
