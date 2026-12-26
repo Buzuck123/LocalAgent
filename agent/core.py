@@ -8294,7 +8294,6 @@ class Agent:
                                         continue
                                     return
                                 phase = "loop"
-                                round_index += 1
                                 continue
 
                         if choice == "continue_step":
