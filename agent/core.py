@@ -4667,6 +4667,21 @@ def _build_stage_review_followup(
         return decision
 
     planner_followup_tools = None
+    if task_id:
+        active_task_for_followup = db.get_task(task_id) or {}
+        try:
+            followup_checkpoint = json.loads(active_task_for_followup.get("checkpoint_json") or "{}")
+        except (TypeError, json.JSONDecodeError):
+            followup_checkpoint = {}
+        if isinstance(followup_checkpoint, dict) and followup_checkpoint.get("project_knowledge_subtask"):
+            messages.insert(1, {
+                "role": "system",
+                "content": (
+                    "STRICT READ-ONLY PROJECT DISCOVERY SUBTASK: any follow-up task prompt or revised plan must remain limited "
+                    "to inspection of existing files, architecture mapping, and safe read-only diagnostics. Never propose or perform "
+                    "implementation, fixes, refactoring, file/configuration changes, package installation, artifact generation, or commits."
+                ),
+            })
     if choice == "revise_plan" and task_id:
         active_task = db.get_task(task_id) or {}
         if active_task.get("project_id"):
