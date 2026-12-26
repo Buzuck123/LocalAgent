@@ -618,9 +618,11 @@ def _messages_with_tool_scope(messages: list[dict], tool_definitions: list[dict]
         if isinstance(item, dict) and isinstance(item.get("function"), dict)
     ]
     if names:
+        control_names = {"request_plan_transition"}
         groups = {
+            "Control": [n for n in names if n in control_names],
             "Computer": [n for n in names if n in {"terminal", "publish_file", "get_tool_result"}],
-            "Other": [n for n in names if n not in {"terminal", "publish_file", "get_tool_result"}],
+            "Other": [n for n in names if n not in control_names | {"terminal", "publish_file", "get_tool_result"}],
         }
         sections = [f"{label}: {', '.join(items)}" for label, items in groups.items() if items]
         scope_text = ("[LOCAL_AGENT_TOOL_SCOPE]\nAll listed tools are available on this turn. Select the best fit; tools are grouped for navigation, not hidden by task type.\n" + "\n".join(sections))
@@ -639,14 +641,35 @@ def _project_context_enabled_for_task(task: dict | None, execution_mode: str | N
     return execution_mode != "simple" and bool((task or {}).get("project_id"))
 
 
-def tools_for_task(goal: str, step_description: str = "", *, project_context_enabled: bool = False) -> list[dict]:
-    """Expose the normal tool catalog and only enable Project Discovery for linked plan tasks."""
+DIRECT_CONTROL_TOOL_DEFINITIONS = [
+    {"type": "function", "function": {
+        "name": "request_plan_transition",
+        "description": (
+            "CONTROL ACTION — request a transition from Direct to Plan. This does not execute project work. "
+            "Use only when the remaining task has become genuinely multi-stage and benefits from a Planner-authored route. "
+            "The controller preserves the current work report and asks the Planner to plan only the remaining work. "
+            "Do not call merely because several tool calls were needed or one operation failed."
+        ),
+        "parameters": {"type": "object", "properties": {
+            "reason": {"type": "string", "minLength": 1, "description": "Why the remaining work now needs a multi-stage plan."}
+        }, "required": ["reason"], "additionalProperties": False}
+    }},
+]
+
+
+def tools_for_task(
+    goal: str, step_description: str = "", *, project_context_enabled: bool = False,
+    execution_mode: str | None = None,
+) -> list[dict]:
+    """Expose task tools plus Direct-only control actions."""
     definitions = list(TOOL_DEFINITIONS)
     if not project_context_enabled:
         definitions = [
             item for item in definitions
             if item.get("function", {}).get("name") != "discover_project_context"
         ]
+    if execution_mode == "simple":
+        definitions.extend(DIRECT_CONTROL_TOOL_DEFINITIONS)
     return definitions
 
 
@@ -6884,6 +6907,7 @@ class Agent:
                                 project_context_enabled=_project_context_enabled_for_task(
                                     task, state.get("execution_mode")
                                 ),
+                                execution_mode=state.get("execution_mode"),
                             )
                             # A live terminal operation owns the conversation's single
                             # persistent Bash session. Only terminal control calls may
@@ -6925,6 +6949,20 @@ class Agent:
                                 if name == "get_tool_result" and isinstance(result, dict) and _restore_full_tool_result(messages, result):
                                     result = {"ok": True, "restored": True, "result_id": result.get("result_id"),
                                               "message": "Полный результат восстановлен и заменил сокращённую квитанцию в истории."}
+                                if result is None and name == "request_plan_transition":
+                                    if state.get("execution_mode") != "simple":
+                                        result = {"ok": False, "error": "request_plan_transition is available only in Direct mode."}
+                                    else:
+                                        reason = str(args.get("reason") or "").strip()
+                                        if not reason:
+                                            result = {"ok": False, "error": "A concise transition reason is required."}
+                                        else:
+                                            state["direct_plan_transition_reason"] = reason[:1200]
+                                            result = {
+                                                "ok": True,
+                                                "transition_requested": True,
+                                                "message": "The controller will preserve the current work report and ask the Planner to plan the remaining work.",
+                                            }
                                 if result is None:
                                     if name == "discover_project_context":
                                         args = dict(args)
@@ -7314,21 +7352,63 @@ class Agent:
                     round_index += 1
                     failure_count = int(state.get("simple_consecutive_failures", 0) or 0)
                     last_review_count = int(state.get("simple_last_plan_review_failure_count", 0) or 0)
-                    if (state.get("execution_mode") == "simple"
-                            and failure_count >= max(2, last_review_count + 2)):
+                    explicit_transition_reason = state.pop("direct_plan_transition_reason", None)
+                    should_reconsider_strategy = (
+                        state.get("execution_mode") == "simple"
+                        and failure_count >= max(2, last_review_count + 2)
+                    )
+                    if explicit_transition_reason or should_reconsider_strategy:
                         state["simple_last_plan_review_failure_count"] = failure_count
                         recent_failures = state.get("tool_failure_history", [])
-                        set_activity("Повторно оцениваю, поможет ли переход к планированию")
-                        strategy = reconsider_execution_mode_after_errors(
-                            task.get("user_message", ""),
-                            recent_failures if isinstance(recent_failures, list) else [],
-                            reasoning=reasoning,
-                            conversation_messages=messages,
-                        )
+                        if explicit_transition_reason:
+                            set_activity("Подготавливаю переход от Direct к Plan")
+                            progress_prompt = (
+                                "Produce a factual progress report for the Direct-to-Plan handoff. "
+                                "List only work actually performed, files actually changed, observations, "
+                                "commands/checks actually run and their outcomes, and unresolved facts. "
+                                "Do not propose future work, describe how work should have been done, or include reasoning. "
+                                "Preserve exact paths, identifiers, errors and evidence. Be concise."
+                            )
+                            report_messages = list(messages) + [{"role": "user", "content": progress_prompt}]
+                            report_response = _client_chat(
+                                report_messages, None, reasoning=reasoning,
+                                model=(state.get("executor_model") or "qwen3.5:9b"),
+                            )
+                            report_message = report_response.get("message", {}) if isinstance(report_response, dict) else {}
+                            progress_report = str(report_message.get("content") or "").strip()
+                            if not progress_report:
+                                raise RuntimeError("Executor could not produce a factual Direct-to-Plan progress report")
+                            plan_request = (
+                                "Create a NEW plan only for the remaining work. Preserve and reuse work already completed; "
+                                "do not schedule completed actions again. The following report describes the current state.
+
+"
+                                "Original user request:
+" + str(task.get("user_message") or "") +
+                                "
+
+Factual Direct execution report:
+" + progress_report +
+                                "
+
+Reason for transition:
+" + str(explicit_transition_reason)
+                            )
+                            state["direct_transition_report"] = progress_report
+                            strategy = "plan"
+                        else:
+                            set_activity("Повторно оцениваю, поможет ли переход к планированию")
+                            strategy = reconsider_execution_mode_after_errors(
+                                task.get("user_message", ""),
+                                recent_failures if isinstance(recent_failures, list) else [],
+                                reasoning=reasoning,
+                                conversation_messages=messages,
+                            )
+                            plan_request = task.get("user_message", "")
                         if strategy == "plan":
                             try:
                                 plan = _create_plan_with_retries(
-                                    task.get("user_message", ""), reasoning=reasoning,
+                                    plan_request, reasoning=reasoning,
                                     attachments=task.get("attachments", []),
                                     model=state.get("planner_model") or "bonsai2.5-27b",
                                 )
@@ -7348,6 +7428,8 @@ class Agent:
                                     ),
                                 })
                             except Exception as route_exc:
+                                if explicit_transition_reason:
+                                    state["direct_plan_transition_reason"] = explicit_transition_reason
                                 append_execution_event(
                                     state, "mode_escalation_failed",
                                     detail=f"The model selected Plan, but the controller could not prepare it: {type(route_exc).__name__}: {str(route_exc)[:300]}",
@@ -7524,6 +7606,18 @@ class Agent:
                     messages = compacted
                     state["context_summary"] = summary
                     state["context_compactions"] = int(state.get("context_compactions", 0)) + 1
+                    if state.get("execution_mode") == "simple":
+                        messages.append({
+                            "role": "user",
+                            "content": (
+                                "The working context has just been compacted. Reassess whether the remaining task "
+                                "still fits Direct mode or has become genuinely multi-stage. If a Plan would materially "
+                                "improve coordination of the remaining work, call the separate control action "
+                                "request_plan_transition with a concise reason. Otherwise continue in Direct. "
+                                "Compaction alone is not a reason to switch."
+                            ),
+                            "_event_id": uuid.uuid4().hex,
+                        })
                     state["context_stats_after_compaction"] = context_growth_forecast(
                         [*messages, tool_budget_message], num_ctx,
                         expected_output_tokens=model_predict,
@@ -7583,6 +7677,7 @@ class Agent:
                     project_context_enabled=_project_context_enabled_for_task(
                         task, state.get("execution_mode")
                     ),
+                    execution_mode=state.get("execution_mode"),
                 )
                 state["available_tool_names"] = [item["function"]["name"] for item in current_tools]
                 active_step_for_prompt = current_step(plan)
