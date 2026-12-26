@@ -7060,6 +7060,7 @@ class Agent:
                         state.setdefault("git_checkpoint_warnings", []).append(
                             f"{stage_id}: {type(git_exc).__name__}: {str(git_exc)[:800]}"
                         )
+                    prior_direct_report = str(state.get("direct_transition_report") or "").strip()
                     if task.get("project_id"):
                         try:
                             prior_accepted_stage_ids = []
@@ -7073,6 +7074,11 @@ class Agent:
                                 task_id=task_id,
                                 accepted_stage_ids=prior_accepted_stage_ids,
                             )
+                            if prior_direct_report:
+                                knowledge_text += (
+                                    "\n\nPrior Direct execution report (factual handoff; preserve completed work):\n"
+                                    + prior_direct_report
+                                )
                             executor_model = str(state.get("executor_model") or "qwen3.5:9b")
                             executor_context_limit, _executor_predict = _model_context_budget(executor_model, checkpoint)
                             active_stage_for_context["context_package"] = build_context_package(
@@ -7094,9 +7100,16 @@ class Agent:
                                 f"Не удалось подготовить Project Context для этапа {stage_id}: "
                                 f"{type(context_exc).__name__}: {context_exc}"
                             ) from context_exc
+                    elif prior_direct_report:
+                        active_stage_for_context["context_package"] = (
+                            "Prior Direct execution report (factual handoff; preserve completed work):\n"
+                            + prior_direct_report
+                        )
                     messages = _build_executor_stage_messages(
                         messages, active_stage_for_context, task_id, attachments,
                     )
+                    if prior_direct_report:
+                        state.pop("direct_transition_report", None)
                     state["executor_stage_id"] = stage_id
                     state["messages"] = messages
                     # Keep the saved phase and pending-call cursor intact: this
