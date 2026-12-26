@@ -4814,6 +4814,25 @@ def _create_plan_with_retries(user_message, max_attempts=3, reasoning=True, atta
             active_checkpoint = json.loads(active_task.get("checkpoint_json") or "{}")
         except (TypeError, json.JSONDecodeError):
             active_checkpoint = {}
+        try:
+            current_knowledge = project_knowledge.read_current(_task_knowledge_host_root(active_task_id))
+            planner_messages.append({
+                "role": "user",
+                "content": (
+                    "Current Project Knowledge (may be stale; compare it with the requested work and use "
+                    "request_project_knowledge_update when an accurate current project map is needed):\n"
+                    + json.dumps(current_knowledge, ensure_ascii=False, default=str)[:24000]
+                ),
+            })
+        except Exception as knowledge_exc:
+            planner_messages.append({
+                "role": "user",
+                "content": (
+                    "Current Project Knowledge could not be loaded: "
+                    + type(knowledge_exc).__name__
+                    + ". If accurate project discovery is needed, use request_project_knowledge_update."
+                ),
+            })
         if not (isinstance(active_checkpoint, dict) and active_checkpoint.get("project_knowledge_subtask")):
             planner_tools = [PROJECT_KNOWLEDGE_UPDATE_TOOL]
     last_error = None
