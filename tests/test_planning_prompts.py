@@ -151,3 +151,19 @@ def test_standalone_unindented_bullet_list_remains_separate_stages():
         "Add player controls",
         "Build the production bundle",
     ]
+
+
+
+def test_direct_plan_transition_control_tool_is_visible_only_in_direct_mode():
+    direct = core.tools_for_task("task", execution_mode="simple")
+    planned = core.tools_for_task("task", execution_mode="planned")
+    direct_names = {item["function"]["name"] for item in direct}
+    planned_names = {item["function"]["name"] for item in planned}
+
+    assert "request_plan_transition" in direct_names
+    assert "request_plan_transition" not in planned_names
+
+    direct_scope = core._messages_with_tool_scope(
+        [{"role": "system", "content": "base"}], direct
+    )[1]["content"]
+    assert "Control: request_plan_transition" in direct_scope
