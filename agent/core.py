@@ -2612,7 +2612,86 @@ def _resume_pending_terminal_diagnostic(task_id, conversation_id, pending):
     return result
 
 
+def _is_completed_terminal_input_error(error):
+    """Recognize only the known SWE-ReX rejection for input sent after completion."""
+    pending = [error]
+    seen = set()
+    while pending:
+        current = pending.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        if re.search(
+            r"Operation is not accepting input\\s*\\(state\\s*=\\s*completed\\)",
+            str(current), re.IGNORECASE,
+        ):
+            return True
+        nested = getattr(current, "exceptions", None)
+        if isinstance(nested, (list, tuple)):
+            pending.extend(item for item in nested if isinstance(item, BaseException))
+        cause = getattr(current, "__cause__", None) or getattr(current, "__context__", None)
+        if isinstance(cause, BaseException):
+            pending.append(cause)
+    return False
+
+
+def _recover_completed_terminal_input_error(conversation_id, arguments, error):
+    """Build a diagnostic handoff when SWE-ReX rejects input to an already completed operation."""
+    if not str((arguments or {}).get("command") or "").strip():
+        return None
+    from .sandbox_manager import sandbox_manager
+
+    active = sandbox_manager.get_active_operation(conversation_id)
+    if not isinstance(active, dict) or not active.get("operation_id"):
+        return None
+    operation_id = str(active["operation_id"])
+    operation = sandbox_manager.get_operation(
+        conversation_id, operation_id,
+        cursor=int(active.get("cursor") or 0),
+        max_output_chars=1_048_576,
+        wait_timeout=0,
+    )
+    if str(operation.get("state") or "") != "completed":
+        return None
+
+    output = str(active.get("output") or "") + str(operation.get("stdout") or "")
+    now = time.time()
+    started_at = active.get("started_at")
+    last_output_at = active.get("last_output_at")
+    elapsed = max(0.0, now - float(started_at)) if isinstance(started_at, (int, float)) else 0.0
+    idle = max(0.0, now - float(last_output_at)) if isinstance(last_output_at, (int, float)) else 0.0
+    result = {
+        "_terminal_text": output,
+        "_terminal_output": output,
+        "_terminal_command": str(active.get("command") or ""),
+        "_terminal_started_at": started_at,
+        "_terminal_last_output_at": last_output_at,
+        "_elapsed_seconds": elapsed,
+        "_idle_seconds": idle,
+        "_runtime_error": f"{type(error).__name__}: {str(error)[:500]}",
+        "_diagnostic_reason": "Interactive input was rejected because the original operation had already completed.",
+        "_terminal_input_rejected": True,
+        "_force_session_recovery": True,
+        "_diagnostic_due": True,
+        "operation_id": operation_id,
+        "cursor": operation.get("cursor", active.get("cursor", 0)),
+        "state": "completed",
+        "exit_code": operation.get("exit_code"),
+        "timed_out": False,
+        "interrupted": False,
+    }
+    # Natural completion is established; skip an unnecessary interrupt and
+    # expose Bash-session reset as the first available recovery action.
+    actions = [{
+        "action": "interrupt_operation",
+        "result": {"state": "completed", "natural_completion": True, "verified": False},
+    }]
+    return result, actions
+
+
 def _dispatch_tool_for_task(name, arguments, task_id, idempotency_key=None,
+                            context_messages=None, main_model=None, context_limit=None,
+                            response_reserve_tokens=None):def _dispatch_tool_for_task(name, arguments, task_id, idempotency_key=None,
                             context_messages=None, main_model=None, context_limit=None,
                             response_reserve_tokens=None):
     if name == "ask_model":
@@ -2650,12 +2729,22 @@ def _dispatch_tool_for_task(name, arguments, task_id, idempotency_key=None,
             task = db.get_task(task_id) if task_id else None
             if not task:
                 raise RuntimeError("Could not resolve the conversation for the sandbox tool.")
-            result = dispatch_tool(name, arguments, conversation_id=task["conversation_id"],
-                                   idempotency_key=idempotency_key)
+            diagnostic_actions = None
+            try:
+                result = dispatch_tool(name, arguments, conversation_id=task["conversation_id"],
+                                       idempotency_key=idempotency_key)
+            except Exception as exc:
+                if name != "terminal" or not _is_completed_terminal_input_error(exc):
+                    raise
+                recovered = _recover_completed_terminal_input_error(
+                    task["conversation_id"], arguments, exc,
+                )
+                if recovered is None:
+                    raise
+                result, diagnostic_actions = recovered
             if name == "terminal" and result.get("_diagnostic_due"):
                 diagnostic_id = None
                 diagnostic_messages = None
-                diagnostic_actions = None
                 diagnostic_intervened = False
                 while result.get("_diagnostic_due"):
                     action, reason, diagnostic_id, diagnostic_messages, diagnostic_actions, recovery = _run_terminal_diagnostic(
@@ -2933,6 +3022,12 @@ def _dispatch_tool_for_task(name, arguments, task_id, idempotency_key=None,
                 if diagnostic_intervened:
                     visible_text = (visible_text.rstrip() + "\n\n" +
                                     str(result.get("diagnostic_report") or "")).strip()
+                if result.get("_terminal_input_rejected"):
+                    visible_text = (
+                        visible_text.rstrip()
+                        + "\n\nThe attempted terminal input was not sent: the previous operation had already completed. "
+                        "The Bash session was recovered; retry the intended command if it is still needed."
+                    ).strip()
                 result = {
                     "_terminal_text": visible_text,
                     "_terminal_output": visible_text,
