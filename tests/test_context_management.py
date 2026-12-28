@@ -1528,3 +1528,46 @@ def test_ask_model_does_not_use_unconfirmed_llama_cpp_context(monkeypatch):
     assert result["ok"] is False
     assert "llama.cpp server did not provide a confirmed runtime context limit" in result["error"]
     assert "Do not shorten the conversation" in result["error"]
+
+def test_stage_report_is_archived_before_compaction_can_reference_it():
+    from agent.context import (
+        append_event_archive,
+        append_condensation_event,
+        validate_event_archive,
+    )
+
+    archive = []
+    scope_id = "stage-review-scope"
+    messages = [
+        {
+            "role": "tool",
+            "tool_name": "terminal",
+            "content": "Investigation completed.",
+            "_event_id": "tool-event-1",
+        }
+    ]
+    append_event_archive(archive, messages, scope_id=scope_id)
+
+    # This mirrors the context-compaction handoff: the report is appended
+    # after the initial archive pass, but before compact_messages() archives it.
+    report = {
+        "role": "assistant",
+        "content": "Stage progress report",
+        "_event_id": "stage-report-event",
+    }
+    messages.append(report)
+    append_event_archive(archive, [report], scope_id=scope_id)
+
+    forgotten_ids = [message["_event_id"] for message in messages]
+    append_condensation_event(
+        archive, forgotten_ids, "Compacted stage context", len(archive),
+        scope_id=scope_id,
+    )
+
+    assert validate_event_archive(archive) is True
+    assert any(
+        item.get("type") == "message"
+        and item.get("event_id") == "stage-report-event"
+        and item.get("scope_id") == scope_id
+        for item in archive
+    )
