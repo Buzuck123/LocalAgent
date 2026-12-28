@@ -87,6 +87,11 @@ class SandboxManager:
                     "operation_id": str(active.get("operation_id") or ""),
                     "state": str(active.get("state") or "running"),
                     "session": str(active.get("session") or "main"),
+                    "command": str(active.get("command") or ""),
+                    "output": str(active.get("output") or ""),
+                    "cursor": int(active.get("cursor") or 0),
+                    "started_at": active.get("started_at_wall"),
+                    "last_output_at": active.get("last_output_at_wall"),
                 }
         persisted = self._find_persisted_active_operation_details(conversation_id)
         if not isinstance(persisted, dict) or not persisted.get("operation_id"):
@@ -95,6 +100,11 @@ class SandboxManager:
             "operation_id": str(persisted["operation_id"]),
             "state": str(persisted.get("state") or "running"),
             "session": "main",
+            "command": str(persisted.get("_terminal_command") or persisted.get("command") or ""),
+            "output": str(persisted.get("_terminal_output") or persisted.get("output") or ""),
+            "cursor": int(persisted.get("cursor") or 0),
+            "started_at": persisted.get("_terminal_started_at") or persisted.get("started_at"),
+            "last_output_at": persisted.get("_terminal_last_output_at") or persisted.get("last_output_at"),
         }
 
     def ensure_session_idle(self, conversation_id: str) -> None:
