@@ -2622,7 +2622,7 @@ def _is_completed_terminal_input_error(error):
             continue
         seen.add(id(current))
         if re.search(
-            r"Operation is not accepting input\\s*\\(state\\s*=\\s*completed\\)",
+            r"Operation is not accepting input\s*\(state\s*=\s*completed\)",
             str(current), re.IGNORECASE,
         ):
             return True
@@ -2645,12 +2645,26 @@ def _recover_completed_terminal_input_error(conversation_id, arguments, error):
     if not isinstance(active, dict) or not active.get("operation_id"):
         return None
     operation_id = str(active["operation_id"])
-    operation = sandbox_manager.get_operation(
-        conversation_id, operation_id,
-        cursor=int(active.get("cursor") or 0),
-        max_output_chars=1_048_576,
-        wait_timeout=0,
-    )
+    try:
+        operation = sandbox_manager.get_operation(
+            conversation_id, operation_id,
+            cursor=int(active.get("cursor") or 0),
+            max_output_chars=1_048_576,
+            wait_timeout=0,
+        )
+    except Exception as poll_error:
+        # The input rejection itself confirms completion. Preserve the handoff
+        # and let the diagnostic collector retry observation through its own path.
+        operation = {
+            "state": "completed",
+            "stdout": "",
+            "exit_code": None,
+            "cursor": active.get("cursor", 0),
+        }
+        error = RuntimeError(
+            f"{type(error).__name__}: {str(error)[:300]}; "
+            f"final operation poll failed: {type(poll_error).__name__}: {str(poll_error)[:300]}"
+        )
     if str(operation.get("state") or "") != "completed":
         return None
 
@@ -2690,8 +2704,6 @@ def _recover_completed_terminal_input_error(conversation_id, arguments, error):
 
 
 def _dispatch_tool_for_task(name, arguments, task_id, idempotency_key=None,
-                            context_messages=None, main_model=None, context_limit=None,
-                            response_reserve_tokens=None):def _dispatch_tool_for_task(name, arguments, task_id, idempotency_key=None,
                             context_messages=None, main_model=None, context_limit=None,
                             response_reserve_tokens=None):
     if name == "ask_model":
