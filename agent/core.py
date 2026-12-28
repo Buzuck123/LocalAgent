@@ -3737,7 +3737,7 @@ def _update_project_knowledge_after_stage(
             "Translate non-English narrative in existing documents into English while preserving exact identifiers, paths, commands, code, and evidence literals. "
             "Replace stale descriptions and obsolete facts with the current facts from the accepted handoff; do not append contradictory versions or accumulate old information. "
             "For a project_discovery stage, refresh architecture.md from the verified current project map, correcting or removing obsolete paths and components when the verified map materially changes the documented structure. "
-            Keep unrelated documents semantically unchanged; preserve all still-valid knowledge; remove or correct stale statements; keep decisions history "
+            "Keep unrelated documents semantically unchanged; preserve all still-valid knowledge; remove or correct stale statements; keep decisions history "
             "only for significant decisions and rationale. Do not copy small implementation details into global knowledge. "
             "Return zero or more blocks in the form <knowledge file=\"architecture.md\">COMPLETE NEW MARKDOWN</knowledge>. Update only architecture.md, contracts.md, or decisions.md. Never update project_brief.md: it is a static Planner-owned placeholder and must not contain the original request, overall goal, or remaining plan. Return no unchanged documents, commentary, or JSON."
         )},
