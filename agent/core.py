@@ -8108,6 +8108,12 @@ class Agent:
                                 "role": "assistant", "content": report_text,
                                 "_event_id": uuid.uuid4().hex,
                             })
+                            # The report may itself be compacted immediately below.
+                            # Archive it before compact_messages() can include its ID
+                            # in the condensation's forgotten_event_ids.
+                            append_event_archive(
+                                event_archive, [messages[-1]], scope_id=event_scope_id,
+                            )
                             report_review_created = True
                         else:
                             report_retry_after_compaction = True
