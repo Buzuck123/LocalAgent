@@ -618,9 +618,11 @@ def _messages_with_tool_scope(messages: list[dict], tool_definitions: list[dict]
         if isinstance(item, dict) and isinstance(item.get("function"), dict)
     ]
     if names:
+        control_names = {"request_plan_transition", "request_project_knowledge_update"}
         groups = {
+            "Control": [n for n in names if n in control_names],
             "Computer": [n for n in names if n in {"terminal", "publish_file", "get_tool_result"}],
-            "Other": [n for n in names if n not in {"terminal", "publish_file", "get_tool_result"}],
+            "Other": [n for n in names if n not in control_names | {"terminal", "publish_file", "get_tool_result"}],
         }
         sections = [f"{label}: {', '.join(items)}" for label, items in groups.items() if items]
         scope_text = ("[LOCAL_AGENT_TOOL_SCOPE]\nAll listed tools are available on this turn. Select the best fit; tools are grouped for navigation, not hidden by task type.\n" + "\n".join(sections))
@@ -639,14 +641,52 @@ def _project_context_enabled_for_task(task: dict | None, execution_mode: str | N
     return execution_mode != "simple" and bool((task or {}).get("project_id"))
 
 
-def tools_for_task(goal: str, step_description: str = "", *, project_context_enabled: bool = False) -> list[dict]:
-    """Expose the normal tool catalog and only enable Project Discovery for linked plan tasks."""
+PROJECT_KNOWLEDGE_UPDATE_TOOL = {"type": "function", "function": {
+    "name": "request_project_knowledge_update",
+    "description": (
+        "CONTROL ACTION — create an isolated, read-only Direct subtask to inspect this linked project, "
+        "map its current structure and architecture, verify relevant facts against actual files, and refresh Project Knowledge. "
+        "The subtask may request a Direct-to-Plan transition if its research itself requires multiple stages, but it cannot create another Project Knowledge subtask. "
+        "It must not implement, fix, create, edit, delete, install, or otherwise develop the project."
+    ),
+    "parameters": {"type": "object", "properties": {
+        "reason": {"type": "string", "minLength": 1, "description": "What project knowledge needs to be researched or refreshed."}
+    }, "required": ["reason"], "additionalProperties": False}
+}}
+
+
+DIRECT_CONTROL_TOOL_DEFINITIONS = [
+    PROJECT_KNOWLEDGE_UPDATE_TOOL,
+    {"type": "function", "function": {
+        "name": "request_plan_transition",
+        "description": (
+            "CONTROL ACTION — request a transition from Direct to Plan. This does not execute project work. "
+            "Use only when the remaining task has become genuinely multi-stage and benefits from a Planner-authored route. "
+            "The controller preserves the current work report and asks the Planner to plan only the remaining work. "
+            "Do not call merely because several tool calls were needed or one operation failed."
+        ),
+        "parameters": {"type": "object", "properties": {
+            "reason": {"type": "string", "minLength": 1, "description": "Why the remaining work now needs a multi-stage plan."}
+        }, "required": ["reason"], "additionalProperties": False}
+    }},
+]
+
+
+def tools_for_task(
+    goal: str, step_description: str = "", *, project_context_enabled: bool = False,
+    execution_mode: str | None = None, allow_project_knowledge_update: bool = False,
+) -> list[dict]:
+    """Expose task tools plus Direct-only control actions."""
     definitions = list(TOOL_DEFINITIONS)
     if not project_context_enabled:
         definitions = [
             item for item in definitions
             if item.get("function", {}).get("name") != "discover_project_context"
         ]
+    if execution_mode == "simple":
+        definitions.append(DIRECT_CONTROL_TOOL_DEFINITIONS[1])
+        if allow_project_knowledge_update:
+            definitions.append(PROJECT_KNOWLEDGE_UPDATE_TOOL)
     return definitions
 
 
@@ -1472,6 +1512,106 @@ def _compact_context_summary_with_llm(
             type(exc).__name__,
         )
         return None
+
+
+def _generate_stage_progress_report(messages, stage, model, reasoning=True):
+    """Produce a factual stage handoff with compact and no-reasoning retries."""
+    base_instruction = (
+        "Prepare a factual progress report for the current stage. Report ONLY what has already happened: "
+        "concrete actions completed, actual files created/changed, facts discovered, commands or checks actually run, "
+        "their observed outcomes, and the current factual state. Preserve exact paths, identifiers, errors, and evidence. "
+        "Do NOT explain how the work should have been done. Do NOT propose future actions, describe unfinished plans, "
+        "or include speculative reasoning. Do not claim unverified results. If little was completed, say so plainly."
+    )
+    compact_instruction = (
+        base_instruction
+        + " Keep the report very compact: preserve the essential completed-work facts and evidence only. "
+        "Prefer short bullets. Omit reasoning, background, recommendations, and future work."
+    )
+    prompts = [(base_instruction, bool(reasoning)), (compact_instruction, bool(reasoning)), (compact_instruction, False)]
+    for attempt, (instruction, use_reasoning) in enumerate(prompts, start=1):
+        try:
+            request_messages = list(messages) + [{
+                "role": "user",
+                "content": (
+                    f"Current stage: {json.dumps(stage or {}, ensure_ascii=False, default=str)[:2500]}\n\n"
+                    + instruction
+                ),
+            }]
+            response = _client_chat(
+                request_messages, None, reasoning=use_reasoning, model=model,
+            )
+            message = response.get("message", {}) if isinstance(response, dict) else {}
+            stats = dict(getattr(_task_client(), "last_generation_stats", {}) or {})
+            finish_reason = (
+                response.get("finish_reason") if isinstance(response, dict) else None
+            ) or stats.get("finish_reason")
+            content = str(message.get("content") or "").strip() if isinstance(message, dict) else ""
+            if content and str(finish_reason or "").lower() != "length":
+                db.record_debug_trace(_CURRENT_MODEL_TASK_ID.get(), "stage_progress_report_generated", {
+                    "attempt": attempt, "reasoning": use_reasoning,
+                    "finish_reason": finish_reason, "stage_id": (stage or {}).get("id"),
+                    "report_chars": len(content),
+                })
+                return content
+            db.record_debug_trace(_CURRENT_MODEL_TASK_ID.get(), "stage_progress_report_retry", {
+                "attempt": attempt, "reasoning": use_reasoning,
+                "finish_reason": finish_reason, "empty": not bool(content),
+                "stage_id": (stage or {}).get("id"),
+            })
+        except Exception as exc:
+            logger.warning("Stage progress report attempt %s failed (%s)", attempt, type(exc).__name__)
+    return None
+
+
+def _compact_history_for_progress_report(messages, state, task, goal, model):
+    """Perform one deterministic emergency compaction before retrying a failed progress report."""
+    event_archive = state.setdefault("event_archive", [])
+    validate_event_archive(event_archive)
+    ensure_event_ids(messages)
+    scope_id = state.get("executor_context_id")
+    appended = append_event_archive(event_archive, messages, scope_id=scope_id)
+    prior_archive = [
+        item for item in latest_archived_messages(event_archive, scope_id=scope_id)
+        if item.get("_event_id") not in {
+            item.get("_event_id") for item in messages
+            if isinstance(item, dict) and item.get("_event_id")
+        }
+    ]
+    compacted, summary, archived = compact_messages(
+        messages,
+        goal=str(goal or task.get("user_message") or ""),
+        previous_summary="",
+        keep_recent=0,
+        keep_recent_tool_results=4,
+        max_summary_chars=9000,
+        prior_event_messages=prior_archive,
+        goal_event_id=task.get("initial_message_event_id"),
+    )
+    forgotten_ids = list(dict.fromkeys(
+        str(item.get("_event_id")) for item in prior_archive + archived
+        if isinstance(item, dict) and item.get("_event_id")
+    ))
+    append_condensation_event(event_archive, forgotten_ids, summary, len(event_archive), scope_id=scope_id)
+    messages[:] = compacted
+    state["event_archive"] = event_archive
+    state["messages"] = messages
+    state["context_summary"] = summary
+    state["context_compactions"] = int(state.get("context_compactions", 0) or 0) + 1
+    state["context_compaction_mode"] = "deterministic"
+    state["last_condensation"] = {
+        "forgotten_event_ids": forgotten_ids,
+        "summary_offset": len(event_archive) - 1,
+        "summary_model": None,
+        "recent_interactions_kept": 0,
+        "recent_uncompressed_budget_tokens": 0,
+        "reason": "progress_report_recovery",
+    }
+    db.record_debug_trace(_CURRENT_MODEL_TASK_ID.get(), "progress_report_emergency_compaction", {
+        "forgotten_events": len(forgotten_ids),
+        "summary_chars": len(summary),
+        "appended_events": len(appended),
+    })
 
 
 def _tool_activity_summary(tool_name, arguments, payload):
@@ -3270,6 +3410,7 @@ Do not create a final-answer, final-report, or user-facing summary stage. The fi
 Return a SIMPLE numbered or bulleted plain-text list. Do NOT return JSON, code fences, ids, dependencies, acceptance checks, or other metadata.
 Use only top-level numbered or bulleted entries as stage boundaries; indented bullets are details of their parent stage, never separate stages. Each stage must be a self-contained task specification: identify its input data or existing project state, the concrete work to perform, and the observable result to produce. A stage must be executable independently without seeing the user's overall request. Keep each stage independently reviewable. Use a plan only when the work genuinely has multiple distinct stages; do not create a one-stage plan. For complex tasks, usually use 3-6 stages. Do not split work into tiny tool-level actions. Do not put the entire project implementation into the first stage; keep stages distinct and avoid making an early stage a vague instruction to "build the project". Do not plan every implementation detail in advance; leave details of later stages to be refined when they become current. Keep stages in a sensible order, but do not invent dependencies or filenames.
 The plan is a working hypothesis, not a rigid script. The agent may later split a stage, replace the remaining stages, or change the approach when new information makes the current plan unsuitable.
+For a task linked to a Project that depends on understanding an existing codebase, use the separate request_project_knowledge_update control action before finalizing the plan whenever the Project Knowledge does not already provide a sufficiently current, verified project map. Do not substitute a generic first-stage "study the project" instruction for this action: it runs a dedicated read-only Direct research subtask that inspects the actual project and refreshes Project Knowledge. Do not use this action for unlinked tasks or when the current project map is already adequate.
 For spreadsheets, inspect workbook structure first, process only relevant sheets, and do not load an entire workbook into model context. Use Python libraries such as openpyxl or pandas; use SQLite for large aggregations. Do not manually parse XLSX ZIP/XML when a suitable library covers the need.
 Never replace a directory existence check with a fabricated marker file. Do not turn your own examples into additional user requirements. Do not invent output paths; use only paths stated by the user or discovered during execution.
 Do not execute the task; only plan it.
@@ -3413,8 +3554,108 @@ def _task_knowledge_host_root(task_id: str) -> str:
     return str(_task_workspace_host_root(task, task_id))
 
 
+def _run_project_knowledge_update_subtask(parent_task_id: str, reason: str) -> dict:
+    """Run a bounded read-only Direct child task, then refresh the parent Project Knowledge."""
+    parent = db.get_task(parent_task_id) or {}
+    project_id = parent.get("project_id")
+    if not project_id:
+        return {"ok": False, "error": "Project Knowledge refresh requires a task linked to a Project."}
+    try:
+        parent_checkpoint = json.loads(parent.get("checkpoint_json") or "{}")
+    except (TypeError, json.JSONDecodeError):
+        parent_checkpoint = {}
+    if parent_checkpoint.get("project_knowledge_subtask"):
+        return {"ok": False, "error": "A Project Knowledge subtask cannot create another Project Knowledge subtask."}
+
+    project = db.get_project(str(project_id)) or {}
+    project_root = str(project.get("container_root") or _task_project_root(parent_task_id))
+    try:
+        existing_knowledge = project_knowledge.read_current(_task_knowledge_host_root(parent_task_id))
+    except Exception as knowledge_exc:
+        existing_knowledge = {"load_error": type(knowledge_exc).__name__}
+    research_prompt = (
+        "Perform a READ-ONLY project discovery and Project Knowledge refresh investigation. "
+        "Your only goal is to inspect the existing project, build an accurate map of its current structure, "
+        "architecture, important modules, entry points, interfaces/contracts, build/test commands, and verified runtime facts. "
+        "Compare findings with existing Project Knowledge and identify stale or contradictory statements. "
+        "Do not implement, fix, refactor, create, edit, rename, move, or delete project files. "
+        "Do not install packages, change configuration, generate artifacts, or commit anything. "
+        "This is a strict prohibition: project development is outside this subtask. "
+        "Use terminal only for read-only inspection and execution of already-existing read-only diagnostics where safe. "
+        "If the research itself is genuinely multi-stage, you may request Direct-to-Plan; the controller will preserve this restriction. "
+        "You cannot create another Project Knowledge subtask. "
+        "Return a factual report only: actual project structure, verified facts with exact paths, architecture/contracts, "
+        "build/test/runtime observations and their outcomes, stale Project Knowledge facts that need replacement, and unresolved uncertainties. "
+        "Do not include implementation proposals or a future development plan. "
+        f"Project root: {project_root}\nResearch focus: {str(reason or 'Refresh the project map and Project Knowledge')[:1500]}\n\n"
+        "Existing Project Knowledge (potentially stale; compare it with actual project files):\n"
+        + json.dumps(existing_knowledge, ensure_ascii=False, default=str)[:24000]
+    )
+    child = agent.submit(
+        parent.get("conversation_id"),
+        research_prompt,
+        reasoning=bool(parent_checkpoint.get("reasoning", True)),
+        project_id=project_id,
+        initial_mode="simple",
+        internal_task_metadata={
+            "project_knowledge_subtask": True,
+            "parent_task_id": parent_task_id,
+        },
+    )
+    child_id = str(child.get("id") or "")
+    child_thread = agent.threads.get(child_id)
+    if child_thread is not None:
+        child_thread.join()
+    child = db.get_task(child_id) or {}
+    if child.get("status") != "completed":
+        return {
+            "ok": False,
+            "subtask_id": child_id,
+            "status": child.get("status"),
+            "error": "The read-only Project Knowledge research subtask did not complete successfully. Its checkpoint and task record were preserved.",
+        }
+    report = str(child.get("result") or "").strip()
+    if not report:
+        return {"ok": False, "subtask_id": child_id, "error": "The research subtask completed without a factual report."}
+    try:
+        child_checkpoint = json.loads(child.get("checkpoint_json") or "{}")
+    except (TypeError, json.JSONDecodeError):
+        child_checkpoint = {}
+    child_updates = (
+        child_checkpoint.get("project_knowledge_updates", [])
+        if isinstance(child_checkpoint, dict) else []
+    )
+    if isinstance(child_updates, list) and child_updates:
+        receipt = {
+            "updated_documents": list(dict.fromkeys(
+                name for item in child_updates if isinstance(item, dict)
+                for name in item.get("updated_documents", []) if isinstance(name, str)
+            )),
+            "child_stage_updates": child_updates,
+            "handoff_saved": True,
+        }
+    else:
+        receipt = _update_project_knowledge_after_stage(
+            parent_task_id,
+            {"id": "project_discovery", "description": "Read-only project discovery and knowledge refresh"},
+            report,
+            None,
+            reasoning=bool(parent_checkpoint.get("reasoning", True)),
+            planner_model=str(parent_checkpoint.get("planner_model") or "bonsai2.5-27b"),
+            changed_files=[],
+        )
+    return {
+        "ok": True,
+        "subtask_id": child_id,
+        "status": "completed",
+        "knowledge_update": receipt,
+        "report": report[:6000],
+    }
+
+
 def _update_project_knowledge_after_stage(
-    task_id, stage, executor_report, plan, reasoning=True, planner_model="bonsai2.5-27b"
+    task_id, stage, executor_report, plan, reasoning=True, planner_model="bonsai2.5-27b",
+    changed_files=None,
 ):
     """Planner validates Executor handoff and updates only affected Markdown knowledge."""
     task = db.get_task(task_id) or {}
@@ -3422,15 +3663,41 @@ def _update_project_knowledge_after_stage(
         return None
     root = _task_knowledge_host_root(task_id)
     current = project_knowledge.read_current(root)
+    if changed_files is None:
+        try:
+            project_container_root = _task_project_root(task_id)
+        except ValueError:
+            # Legacy/unit-test task identifiers without a real workspace cannot
+            # provide a container-side Git status; production task IDs are UUIDs.
+            changed_files = []
+        else:
+            try:
+                from .sandbox_manager import sandbox_manager
+                import shlex
+                command = "cd " + shlex.quote(project_container_root) + " && git status --porcelain --untracked-files=all"
+                status_result = sandbox_manager.execute(
+                    str(task.get("conversation_id") or ""), command, timeout=30, output_limit=12000,
+                )
+                if status_result.get("exit_code") != 0:
+                    raise RuntimeError(str(status_result.get("stderr") or status_result.get("stdout") or status_result)[:1000])
+                changed_files = [
+                    line[3:].strip() for line in str(status_result.get("stdout") or "").splitlines()
+                    if len(line) > 3
+                ]
+            except Exception as exc:
+                raise RuntimeError(f"Could not collect the changed-file list for Project Knowledge: {type(exc).__name__}: {exc}") from exc
+    changed_files = list(dict.fromkeys(str(path) for path in (changed_files or []) if str(path).strip()))
     handoff_response = _planner_chat_with_reasoning_fallback([
         {"role": "system", "content": (
             "You are the Project Planner. Write the accepted-stage handoff in English. Translate any non-English narrative from the Executor report into English, preserving exact identifiers, paths, commands, and evidence literals. Turn the report into a concise, factual accepted-stage handoff. "
-            "The handoff is visible to the Executor. Include only facts about this accepted stage: completed work, files created/changed, architecture changes, contracts, actual verification, and known limitations. Never include the original user request, overall project goal, future plan stages, or unaccepted work. Do not invent facts or claim checks were run. If the report is vague, keep the handoff cautious. Return Markdown only."
+            "The handoff is visible to the Executor. Include only facts about this accepted stage: completed work, files created/changed, architecture changes, contracts, actual verification, and known limitations. Never include the original user request, overall project goal, future plan stages, or unaccepted work. Do not invent facts or claim checks were run. If the report is vague, keep the handoff cautious. "
+            "An automatically collected changed_files list is supplied: account for every listed path. State what the report actually establishes about each file; do not infer undocumented changes. Return Markdown only."
         )},
         {"role": "user", "content": json.dumps({
             "accepted_stage": stage,
             "executor_report": str(executor_report or ""),
             "current_project_knowledge": current,
+            "changed_files": changed_files,
         }, ensure_ascii=False, default=str)},
     ], None, reasoning=reasoning, model=planner_model)
     handoff = str((handoff_response.get("message") or {}).get("content") or "").strip()
@@ -3440,13 +3707,17 @@ def _update_project_knowledge_after_stage(
     writer_response = _planner_chat_with_reasoning_fallback([
         {"role": "system", "content": (
             "You maintain current Project Knowledge in Markdown. All generated Project Knowledge must be in English. Translate non-English narrative in the accepted handoff into English, while preserving exact identifiers, paths, commands, code, and evidence literals. Update only documents materially affected by this accepted stage. "
-            "Translate non-English narrative in existing documents into English while preserving exact identifiers, paths, commands, code, and evidence literals. Keep unrelated documents semantically unchanged; preserve all still-valid knowledge; remove or correct stale statements; keep decisions history "
+            "Translate non-English narrative in existing documents into English while preserving exact identifiers, paths, commands, code, and evidence literals. "
+            "For EVERY path in changed_files, inspect and update all relevant Project Knowledge entries. Ensure each changed path is represented with its current role in architecture.md or the relevant knowledge document. Replace stale descriptions and obsolete facts with the current facts from the accepted handoff; do not append contradictory versions or accumulate old information. "
+            "For a project_discovery stage, architecture.md MUST be refreshed from the verified current project map, including correcting or removing obsolete paths and components, even when contracts.md and decisions.md do not need changes. "
+            "Keep unrelated documents semantically unchanged; preserve all still-valid knowledge; remove or correct stale statements; keep decisions history "
             "only for significant decisions and rationale. Do not copy small implementation details into global knowledge. "
             "Return zero or more blocks in the form <knowledge file=\"architecture.md\">COMPLETE NEW MARKDOWN</knowledge>. Update only architecture.md, contracts.md, or decisions.md. Never update project_brief.md: it is a static Planner-owned placeholder and must not contain the original request, overall goal, or remaining plan. Return no unchanged documents, commentary, or JSON."
         )},
         {"role": "user", "content": json.dumps({
             "current_documents": {name: current.get(name, "") for name in ("architecture.md", "contracts.md", "decisions.md")},
             "accepted_handoff": handoff,
+            "changed_files": changed_files,
         }, ensure_ascii=False, default=str)},
     ], None, reasoning=reasoning, model=planner_model)
     update_text = str((writer_response.get("message") or {}).get("content") or "")
@@ -3457,7 +3728,7 @@ def _update_project_knowledge_after_stage(
             updates[name] = content
     if updates:
         project_knowledge.apply_document_updates(root, updates)
-    return {"updated_documents": list(updates), "handoff_saved": True}
+    return {"updated_documents": list(updates), "handoff_saved": True, "changed_files": changed_files}
 
 
 def _git_task_checkpoint(
@@ -3518,6 +3789,17 @@ def _build_executor_stage_messages(messages, step, task_id, attachments=None):
          and not str(item.get("content") or "").startswith(CONTEXT_SUMMARY_MARKER)),
         SYSTEM_PROMPT,
     )
+    try:
+        task_checkpoint = json.loads((db.get_task(task_id) or {}).get("checkpoint_json") or "{}")
+    except (TypeError, json.JSONDecodeError):
+        task_checkpoint = {}
+    if isinstance(task_checkpoint, dict) and task_checkpoint.get("project_knowledge_subtask"):
+        system += (
+            "\n\nSTRICT READ-ONLY PROJECT DISCOVERY SUBTASK: You may inspect existing project files and run safe, already-existing read-only diagnostics, "
+            "but MUST NOT implement, fix, refactor, create, edit, rename, move, or delete project files; change configuration; install packages; "
+            "generate artifacts; or commit changes. This prohibition applies to every stage even if the task was converted from Direct to Plan. "
+            "If a requested action would modify the project, do not perform it; report the limitation."
+        )
     system += (
         "\n\nLANGUAGE: All internal reasoning, tool-call descriptions, and the final stage report must be in English. Preserve exact source literals, code, commands, paths, identifiers, and tool evidence. " +
         "PLANNER-EXECUTOR MODE: You are the Executor for one independent stage. "
@@ -4384,9 +4666,85 @@ def _build_stage_review_followup(
     else:
         return decision
 
+    planner_followup_tools = None
+    if task_id:
+        active_task_for_followup = db.get_task(task_id) or {}
+        try:
+            followup_checkpoint = json.loads(active_task_for_followup.get("checkpoint_json") or "{}")
+        except (TypeError, json.JSONDecodeError):
+            followup_checkpoint = {}
+        if isinstance(followup_checkpoint, dict) and followup_checkpoint.get("project_knowledge_subtask"):
+            messages.insert(1, {
+                "role": "system",
+                "content": (
+                    "STRICT READ-ONLY PROJECT DISCOVERY SUBTASK: any follow-up task prompt or revised plan must remain limited "
+                    "to inspection of existing files, architecture mapping, and safe read-only diagnostics. Never propose or perform "
+                    "implementation, fixes, refactoring, file/configuration changes, package installation, artifact generation, or commits."
+                ),
+            })
+    if choice == "revise_plan" and task_id:
+        active_task = db.get_task(task_id) or {}
+        if active_task.get("project_id"):
+            try:
+                active_checkpoint = json.loads(active_task.get("checkpoint_json") or "{}")
+            except (TypeError, json.JSONDecodeError):
+                active_checkpoint = {}
+            if not (isinstance(active_checkpoint, dict) and active_checkpoint.get("project_knowledge_subtask")):
+                planner_followup_tools = [PROJECT_KNOWLEDGE_UPDATE_TOOL]
+                try:
+                    current_knowledge = project_knowledge.read_current(_task_knowledge_host_root(task_id))
+                    messages.append({
+                        "role": "user",
+                        "content": (
+                            "Current Project Knowledge (may be stale; use request_project_knowledge_update "
+                            "if a verified refresh is needed before revising the remaining route):\n"
+                            + json.dumps(current_knowledge, ensure_ascii=False, default=str)[:24000]
+                        ),
+                    })
+                except Exception as knowledge_exc:
+                    messages.append({
+                        "role": "user",
+                        "content": (
+                            "Current Project Knowledge could not be loaded: "
+                            + type(knowledge_exc).__name__
+                            + ". Use request_project_knowledge_update if a verified refresh is needed."
+                        ),
+                    })
     response = _planner_chat_with_reasoning_fallback(
-        messages, None, reasoning=reasoning, model=planner_model,
+        messages, planner_followup_tools, reasoning=reasoning, model=planner_model,
     )
+    while planner_followup_tools:
+        planner_message = response.get("message", {}) if isinstance(response, dict) else {}
+        planner_tool_calls = planner_message.get("tool_calls") if isinstance(planner_message, dict) else None
+        if not isinstance(planner_tool_calls, list) or not planner_tool_calls:
+            break
+        messages.append({
+            "role": "assistant",
+            "content": str(planner_message.get("content") or ""),
+            "tool_calls": planner_tool_calls,
+        })
+        for planner_call in planner_tool_calls:
+            planner_call = planner_call if isinstance(planner_call, dict) else {}
+            function = planner_call.get("function") if isinstance(planner_call.get("function"), dict) else {}
+            tool_name = str(function.get("name") or "")
+            tool_args, tool_error = _parse_tool_arguments(function.get("arguments", {}))
+            if tool_error:
+                tool_result = {"ok": False, "error": tool_error}
+            elif tool_name == "request_project_knowledge_update":
+                tool_result = _run_project_knowledge_update_subtask(
+                    str(task_id), str(tool_args.get("reason") or ""),
+                )
+            else:
+                tool_result = {"ok": False, "error": "This control action is not available to the Planner."}
+            messages.append({
+                "role": "tool",
+                "tool_call_id": str(planner_call.get("id") or uuid.uuid4().hex),
+                "name": tool_name,
+                "content": json.dumps(tool_result, ensure_ascii=False, default=str),
+            })
+        response = _planner_chat_with_reasoning_fallback(
+            messages, planner_followup_tools, reasoning=reasoning, model=planner_model,
+        )
     content = (response.get("message") or {}).get("content", "")
     followup = _parse_json_object(content)
     if not isinstance(followup, dict) or set(followup) != {required_key}:
@@ -4567,15 +4925,87 @@ def _create_plan_with_retries(user_message, max_attempts=3, reasoning=True, atta
         {"role": "system", "content": PLAN_SYSTEM_PROMPT},
         {"role": "user", "content": user_message, **({"attachments": attachments} if attachments else {})},
     ]
+    planner_tools = None
+    active_task_id = _CURRENT_MODEL_TASK_ID.get()
+    active_task = db.get_task(active_task_id) if active_task_id else None
+    if active_task:
+        try:
+            active_checkpoint_for_role = json.loads(active_task.get("checkpoint_json") or "{}")
+        except (TypeError, json.JSONDecodeError):
+            active_checkpoint_for_role = {}
+        if isinstance(active_checkpoint_for_role, dict) and active_checkpoint_for_role.get("project_knowledge_subtask"):
+            planner_messages.insert(1, {
+                "role": "system",
+                "content": (
+                    "STRICT READ-ONLY PROJECT DISCOVERY SUBTASK: every plan stage must consist exclusively of project inspection, "
+                    "architecture mapping, read-only diagnostics, and verification of existing facts. Do not plan implementation, "
+                    "bug fixes, refactoring, file creation or modification, configuration changes, package installation, or commits. "
+                    "If multi-stage coordination is needed, keep every stage within this read-only research boundary."
+                ),
+            })
+    if active_task and active_task.get("project_id"):
+        try:
+            active_checkpoint = json.loads(active_task.get("checkpoint_json") or "{}")
+        except (TypeError, json.JSONDecodeError):
+            active_checkpoint = {}
+        try:
+            current_knowledge = project_knowledge.read_current(_task_knowledge_host_root(active_task_id))
+            planner_messages.append({
+                "role": "user",
+                "content": (
+                    "Current Project Knowledge (may be stale; compare it with the requested work and use "
+                    "request_project_knowledge_update when an accurate current project map is needed):\n"
+                    + json.dumps(current_knowledge, ensure_ascii=False, default=str)[:24000]
+                ),
+            })
+        except Exception as knowledge_exc:
+            planner_messages.append({
+                "role": "user",
+                "content": (
+                    "Current Project Knowledge could not be loaded: "
+                    + type(knowledge_exc).__name__
+                    + ". If accurate project discovery is needed, use request_project_knowledge_update."
+                ),
+            })
+        if not (isinstance(active_checkpoint, dict) and active_checkpoint.get("project_knowledge_subtask")):
+            planner_tools = [PROJECT_KNOWLEDGE_UPDATE_TOOL]
     last_error = None
     for attempt in range(1, max_attempts + 1):
         response = _planner_chat_with_reasoning_fallback(
             planner_messages,
-            None,
+            planner_tools,
             reasoning=reasoning,
             model=model,
         )
-        content = response.get("message", {}).get("content", "")
+        planner_message = response.get("message", {}) if isinstance(response, dict) else {}
+        planner_tool_calls = planner_message.get("tool_calls") if isinstance(planner_message, dict) else None
+        if isinstance(planner_tool_calls, list) and planner_tool_calls:
+            planner_messages.append({
+                "role": "assistant",
+                "content": str(planner_message.get("content") or ""),
+                "tool_calls": planner_tool_calls,
+            })
+            for planner_call in planner_tool_calls:
+                planner_call = planner_call if isinstance(planner_call, dict) else {}
+                function = planner_call.get("function") if isinstance(planner_call.get("function"), dict) else {}
+                tool_name = str(function.get("name") or "")
+                tool_args, tool_error = _parse_tool_arguments(function.get("arguments", {}))
+                if tool_error:
+                    tool_result = {"ok": False, "error": tool_error}
+                elif tool_name == "request_project_knowledge_update" and planner_tools:
+                    tool_result = _run_project_knowledge_update_subtask(
+                        str(active_task_id), str(tool_args.get("reason") or ""),
+                    )
+                else:
+                    tool_result = {"ok": False, "error": "This control action is not available to the Planner."}
+                planner_messages.append({
+                    "role": "tool",
+                    "tool_call_id": str(planner_call.get("id") or uuid.uuid4().hex),
+                    "name": tool_name,
+                    "content": json.dumps(tool_result, ensure_ascii=False, default=str),
+                })
+            continue
+        content = planner_message.get("content", "") if isinstance(planner_message, dict) else ""
         planner_messages.append({"role": "assistant", "content": str(content or "")})
         try:
             plan_data = _parse_plan_json(content)
@@ -5651,7 +6081,7 @@ class Agent:
         self.threads: dict[str, threading.Thread] = {}
         self._lock = threading.RLock()
 
-    def submit(self, conversation_id: str, user_message: str, reasoning: bool = True, attachments: list[dict] | None = None, project_id: str | None = None, initial_mode: str = "auto") -> dict:
+    def submit(self, conversation_id: str, user_message: str, reasoning: bool = True, attachments: list[dict] | None = None, project_id: str | None = None, initial_mode: str = "auto", internal_task_metadata: dict | None = None) -> dict:
         if not db.get_conversation(conversation_id):
             raise ValueError("Conversation not found")
         # Route a normal chat submission to the single task explicitly awaiting
@@ -5782,6 +6212,10 @@ class Agent:
             "prepare_step_prompts": True,
             "initial_execution_mode": initial_mode,
         }
+        if isinstance(internal_task_metadata, dict):
+            for key in ("project_knowledge_subtask", "parent_task_id"):
+                if key in internal_task_metadata:
+                    initial_checkpoint[key] = internal_task_metadata[key]
         db.update_task(task["id"], checkpoint_json=json.dumps(initial_checkpoint, ensure_ascii=False))
         control = TaskControl()
         with self._lock:
@@ -6443,6 +6877,8 @@ class Agent:
                     checkpoint.get("pending_stage_review")
                     if isinstance(checkpoint.get("pending_stage_review"), dict) else None
                 ),
+                "project_knowledge_subtask": bool(checkpoint.get("project_knowledge_subtask")),
+                "parent_task_id": checkpoint.get("parent_task_id"),
             }
             validate_event_archive(state["event_archive"])
             db.acknowledge_checkpointed_tool_operations(task_id)
@@ -6758,6 +7194,7 @@ class Agent:
                         state.setdefault("git_checkpoint_warnings", []).append(
                             f"{stage_id}: {type(git_exc).__name__}: {str(git_exc)[:800]}"
                         )
+                    prior_direct_report = str(state.get("direct_transition_report") or "").strip()
                     if task.get("project_id"):
                         try:
                             prior_accepted_stage_ids = []
@@ -6771,6 +7208,11 @@ class Agent:
                                 task_id=task_id,
                                 accepted_stage_ids=prior_accepted_stage_ids,
                             )
+                            if prior_direct_report:
+                                knowledge_text += (
+                                    "\n\nPrior Direct execution report (factual handoff; preserve completed work):\n"
+                                    + prior_direct_report
+                                )
                             executor_model = str(state.get("executor_model") or "qwen3.5:9b")
                             executor_context_limit, _executor_predict = _model_context_budget(executor_model, checkpoint)
                             active_stage_for_context["context_package"] = build_context_package(
@@ -6792,9 +7234,16 @@ class Agent:
                                 f"Не удалось подготовить Project Context для этапа {stage_id}: "
                                 f"{type(context_exc).__name__}: {context_exc}"
                             ) from context_exc
+                    elif prior_direct_report:
+                        active_stage_for_context["context_package"] = (
+                            "Prior Direct execution report (factual handoff; preserve completed work):\n"
+                            + prior_direct_report
+                        )
                     messages = _build_executor_stage_messages(
                         messages, active_stage_for_context, task_id, attachments,
                     )
+                    if prior_direct_report:
+                        state.pop("direct_transition_report", None)
                     state["executor_stage_id"] = stage_id
                     state["messages"] = messages
                     # Keep the saved phase and pending-call cursor intact: this
@@ -6884,6 +7333,8 @@ class Agent:
                                 project_context_enabled=_project_context_enabled_for_task(
                                     task, state.get("execution_mode")
                                 ),
+                                execution_mode=state.get("execution_mode"),
+                                allow_project_knowledge_update=bool(task.get("project_id")) and not state.get("project_knowledge_subtask"),
                             )
                             # A live terminal operation owns the conversation's single
                             # persistent Bash session. Only terminal control calls may
@@ -6925,6 +7376,27 @@ class Agent:
                                 if name == "get_tool_result" and isinstance(result, dict) and _restore_full_tool_result(messages, result):
                                     result = {"ok": True, "restored": True, "result_id": result.get("result_id"),
                                               "message": "Полный результат восстановлен и заменил сокращённую квитанцию в истории."}
+                                if result is None and name == "request_project_knowledge_update":
+                                    if state.get("execution_mode") != "simple" or not task.get("project_id") or state.get("project_knowledge_subtask"):
+                                        result = {"ok": False, "error": "Project Knowledge refresh is available only to a Direct task linked to a Project, and is disabled inside its own research subtask."}
+                                    else:
+                                        result = _run_project_knowledge_update_subtask(
+                                            task_id, str(args.get("reason") or ""),
+                                        )
+                                if result is None and name == "request_plan_transition":
+                                    if state.get("execution_mode") != "simple":
+                                        result = {"ok": False, "error": "request_plan_transition is available only in Direct mode."}
+                                    else:
+                                        reason = str(args.get("reason") or "").strip()
+                                        if not reason:
+                                            result = {"ok": False, "error": "A concise transition reason is required."}
+                                        else:
+                                            state["direct_plan_transition_reason"] = reason[:1200]
+                                            result = {
+                                                "ok": True,
+                                                "transition_requested": True,
+                                                "message": "The controller will preserve the current work report and ask the Planner to plan the remaining work.",
+                                            }
                                 if result is None:
                                     if name == "discover_project_context":
                                         args = dict(args)
@@ -7314,32 +7786,86 @@ class Agent:
                     round_index += 1
                     failure_count = int(state.get("simple_consecutive_failures", 0) or 0)
                     last_review_count = int(state.get("simple_last_plan_review_failure_count", 0) or 0)
-                    if (state.get("execution_mode") == "simple"
-                            and failure_count >= max(2, last_review_count + 2)):
+                    explicit_transition_reason = state.pop("direct_plan_transition_reason", None)
+                    should_reconsider_strategy = (
+                        state.get("execution_mode") == "simple"
+                        and failure_count >= max(2, last_review_count + 2)
+                    )
+                    if explicit_transition_reason or should_reconsider_strategy:
                         state["simple_last_plan_review_failure_count"] = failure_count
                         recent_failures = state.get("tool_failure_history", [])
-                        set_activity("Повторно оцениваю, поможет ли переход к планированию")
-                        strategy = reconsider_execution_mode_after_errors(
-                            task.get("user_message", ""),
-                            recent_failures if isinstance(recent_failures, list) else [],
-                            reasoning=reasoning,
-                            conversation_messages=messages,
-                        )
+                        if explicit_transition_reason:
+                            set_activity("Подготавливаю переход от Direct к Plan")
+                            progress_prompt = (
+                                "Produce a factual progress report for the Direct-to-Plan handoff. "
+                                "List only work actually performed, files actually changed, observations, "
+                                "commands/checks actually run and their outcomes, and unresolved facts. "
+                                "Do not propose future work, describe how work should have been done, or include reasoning. "
+                                "Preserve exact paths, identifiers, errors and evidence. Be concise."
+                            )
+                            report_messages = list(messages) + [{"role": "user", "content": progress_prompt}]
+                            report_response = _client_chat(
+                                report_messages, None, reasoning=reasoning,
+                                model=(checkpoint.get("model") or state.get("executor_model") or "qwen3.5:9b"),
+                            )
+                            report_message = report_response.get("message", {}) if isinstance(report_response, dict) else {}
+                            progress_report = str(report_message.get("content") or "").strip()
+                            if not progress_report:
+                                raise RuntimeError("Executor could not produce a factual Direct-to-Plan progress report")
+                            plan_request = (
+                                "Create a NEW plan only for the remaining work. Preserve and reuse work already completed; "
+                                "do not schedule completed actions again. The following report describes the current state.\n\n"
+                                "Original user request:\n" + str(task.get("user_message") or "") +
+                                "\n\nFactual Direct execution report:\n" + progress_report +
+                                "\n\nReason for transition:\n" + str(explicit_transition_reason)
+                            )
+                            state["direct_transition_report"] = progress_report
+                            strategy = "plan"
+                        else:
+                            set_activity("Повторно оцениваю, поможет ли переход к планированию")
+                            strategy = reconsider_execution_mode_after_errors(
+                                task.get("user_message", ""),
+                                recent_failures if isinstance(recent_failures, list) else [],
+                                reasoning=reasoning,
+                                conversation_messages=messages,
+                            )
+                            plan_request = task.get("user_message", "")
                         if strategy == "plan":
                             try:
                                 plan = _create_plan_with_retries(
-                                    task.get("user_message", ""), reasoning=reasoning,
+                                    plan_request, reasoning=reasoning,
                                     attachments=task.get("attachments", []),
                                     model=state.get("planner_model") or "bonsai2.5-27b",
                                 )
                                 if plan.get("planner_fallback"):
                                     raise ValueError("A valid multi-stage plan could not be prepared; remain in Direct")
+                                plan["goal"] = str(task.get("user_message") or "")
                                 state["execution_mode"] = "planned"
                                 state["prepare_step_prompts"] = True
                                 state["review_step_results"] = True
                                 state["plan_revision_count"] = int(state.get("plan_revision_count", 0) or 0) + 1
                                 state["plan"] = plan
                                 checkpoint["execution_mode"] = "planned"
+                                round_index = 0
+                                if explicit_transition_reason:
+                                    # The Direct report is the handoff. Do not carry raw
+                                    # Direct tool receipts or its compacted transcript into
+                                    # the first isolated Planner–Executor stage.
+                                    messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+                                    state["messages"] = messages
+                                    state["executor_context_id"] = None
+                                    state["executor_stage_id"] = None
+                                    state["context_summary"] = ""
+                                    state["context_compactions"] = 0
+                                    state["tool_result_archive"] = {}
+                                    state["raw_tool_result_archive"] = {}
+                                    state["tool_failure_history"] = []
+                                    state["unresolved_tool_contract_errors"] = []
+                                    state["step_attempts"] = {}
+                                    state["step_tool_failures"] = {}
+                                    state["step_tool_evidence"] = {}
+                                    state["simple_consecutive_failures"] = 0
+                                    state["simple_last_plan_review_failure_count"] = 0
                                 messages.append({
                                     "role": "user",
                                     "content": (
@@ -7425,7 +7951,33 @@ class Agent:
                     state["messages"] = messages
                     save_checkpoint(state)
                 force_compaction = bool(state.pop("force_context_compaction", False))
+                report_review_created = False
+                report_retry_after_compaction = False
                 if _context_compaction_required(context_stats, compaction_threshold, force=force_compaction):
+                    report_stage = current_step(plan)
+                    if (
+                        report_stage is not None
+                        and not isinstance(state.get("pending_stage_review"), dict)
+                    ):
+                        state["review_step_results"] = True
+                        report_text = _generate_stage_progress_report(
+                            messages, report_stage,
+                            str(state.get("executor_model") or checkpoint.get("model") or ""),
+                            reasoning=reasoning,
+                        )
+                        if report_text:
+                            state["pending_stage_review"] = {
+                                "step_id": report_stage["id"],
+                                "report": report_text,
+                                "trigger": "context_compaction",
+                            }
+                            messages.append({
+                                "role": "assistant", "content": report_text,
+                                "_event_id": uuid.uuid4().hex,
+                            })
+                            report_review_created = True
+                        else:
+                            report_retry_after_compaction = True
                     current_ids = {
                         item.get("_event_id") for item in messages
                         if isinstance(item, dict) and item.get("_event_id")
@@ -7524,6 +8076,18 @@ class Agent:
                     messages = compacted
                     state["context_summary"] = summary
                     state["context_compactions"] = int(state.get("context_compactions", 0)) + 1
+                    if state.get("execution_mode") == "simple":
+                        messages.append({
+                            "role": "user",
+                            "content": (
+                                "The working context has just been compacted. Reassess whether the remaining task "
+                                "still fits Direct mode or has become genuinely multi-stage. If a Plan would materially "
+                                "improve coordination of the remaining work, call the separate control action "
+                                "request_plan_transition with a concise reason. Otherwise continue in Direct. "
+                                "Compaction alone is not a reason to switch."
+                            ),
+                            "_event_id": uuid.uuid4().hex,
+                        })
                     state["context_stats_after_compaction"] = context_growth_forecast(
                         [*messages, tool_budget_message], num_ctx,
                         expected_output_tokens=model_predict,
@@ -7539,6 +8103,36 @@ class Agent:
                         if post_compaction_stats is None:
                             raise RuntimeError("Pending ask_model result could not be finalized")
                         state["context_stats_after_compaction"] = post_compaction_stats
+                    if report_retry_after_compaction:
+                        report_stage = current_step(plan)
+                        report_text = _generate_stage_progress_report(
+                            messages, report_stage,
+                            str(state.get("executor_model") or checkpoint.get("model") or ""),
+                            reasoning=reasoning,
+                        )
+                        if report_text:
+                            state["pending_stage_review"] = {
+                                "step_id": report_stage["id"],
+                                "report": report_text,
+                                "trigger": "context_compaction_recovery",
+                            }
+                            messages.append({
+                                "role": "assistant", "content": report_text,
+                                "_event_id": uuid.uuid4().hex,
+                            })
+                            report_review_created = True
+                        else:
+                            failure_report = (
+                                "Task paused because the Executor could not produce a factual stage progress report "
+                                "after the normal, compact, no-reasoning, and post-compaction attempts. "
+                                "The checkpoint and compacted history were preserved."
+                            )
+                            state["messages"] = messages
+                            state["pause_reason"] = "stage_progress_report_unavailable"
+                            state["phase"] = "paused"
+                            save_checkpoint(state)
+                            db.update_task(task_id, status="paused", result=failure_report, error=None)
+                            return
                     post_compaction_safety_ratio = _post_compaction_safety_ratio(compaction_threshold)
                     if _post_compaction_context_unsafe(post_compaction_stats, compaction_threshold):
                         report = (
@@ -7559,6 +8153,13 @@ class Agent:
                         db.update_task(task_id, status="paused", result=report, error=None)
                         db.add_message(cid, "system", report)
                         return
+                    if report_review_created:
+                        phase = "stage_review_pending"
+                        state["phase"] = phase
+                        state["messages"] = messages
+                        save_checkpoint(state)
+                        round_index += 1
+                        continue
                     state["messages"] = messages
                     state["phase"] = "thinking"
                     state["activity"] = "Сокращает рабочий контекст, сохраняя состояние задачи"
@@ -7583,6 +8184,8 @@ class Agent:
                     project_context_enabled=_project_context_enabled_for_task(
                         task, state.get("execution_mode")
                     ),
+                    execution_mode=state.get("execution_mode"),
+                    allow_project_knowledge_update=bool(task.get("project_id")) and not state.get("project_knowledge_subtask"),
                 )
                 state["available_tool_names"] = [item["function"]["name"] for item in current_tools]
                 active_step_for_prompt = current_step(plan)
@@ -7793,6 +8396,10 @@ class Agent:
                                 state["executor_stage_id"] = None
                                 state["plan"] = plan
                                 state["phase"] = "loop"
+                                if current_step(plan) is not None:
+                                    # The configurable tool-call budget is per stage.
+                                    round_index = 0
+                                    state["round"] = 0
                                 save_checkpoint(state)
                                 if current_step(plan) is None:
                                     final_answer = model_result
@@ -7807,7 +8414,6 @@ class Agent:
                                         continue
                                     return
                                 phase = "loop"
-                                round_index += 1
                                 continue
 
                         if choice == "continue_step":
@@ -8224,6 +8830,86 @@ class Agent:
                     "next_tool_index": 0,
                 })
                 save_checkpoint(state)
+
+            # Exhausting the stage's tool-call budget triggers a factual report and
+            # Stage Reviewer handoff before any more Executor work is allowed.
+            limited_stage = current_step(plan)
+            if limited_stage is not None and not isinstance(state.get("pending_stage_review"), dict):
+                state["review_step_results"] = True
+                progress_report = _generate_stage_progress_report(
+                    messages, limited_stage,
+                    str(state.get("executor_model") or checkpoint.get("model") or ""),
+                    reasoning=reasoning,
+                )
+                if not progress_report:
+                    _compact_history_for_progress_report(
+                        messages, state, task,
+                        str(limited_stage.get("task_prompt") or limited_stage.get("description") or ""),
+                        str(state.get("executor_model") or checkpoint.get("model") or ""),
+                    )
+                    progress_report = _generate_stage_progress_report(
+                        messages, limited_stage,
+                        str(state.get("executor_model") or checkpoint.get("model") or ""),
+                        reasoning=reasoning,
+                    )
+                if progress_report:
+                    state["pending_stage_review"] = {
+                        "step_id": limited_stage["id"],
+                        "report": progress_report,
+                        "trigger": "tool_call_limit",
+                    }
+                    messages.append({
+                        "role": "assistant", "content": progress_report,
+                        "_event_id": uuid.uuid4().hex,
+                    })
+                    state.update({
+                        "plan": plan,
+                        "round": 0,
+                        "messages": messages,
+                        "phase": "stage_review_pending",
+                        "pending_calls": [],
+                        "next_tool_index": 0,
+                        "pause_reason": "tool_call_limit",
+                    })
+                    save_checkpoint(state)
+                    db.update_task(
+                        task_id, status="paused",
+                        result="The stage tool-call budget was exhausted. A factual Executor report was saved and is being handed to Stage Reviewer.",
+                        error=None,
+                    )
+                    current_worker = threading.current_thread()
+
+                    def _resume_after_review_handoff():
+                        current_worker.join()
+                        try:
+                            self.resume(task_id)
+                        except Exception:
+                            logger.warning(
+                                "Could not automatically resume task %s for its pending stage review",
+                                task_id, exc_info=True,
+                            )
+
+                    threading.Thread(
+                        target=_resume_after_review_handoff,
+                        name=f"stage-review-resume-{task_id[:8]}",
+                        daemon=True,
+                    ).start()
+                    return
+                state.update({
+                    "messages": messages,
+                    "phase": "paused",
+                    "pause_reason": "stage_progress_report_unavailable",
+                })
+                save_checkpoint(state)
+                db.update_task(
+                    task_id, status="paused",
+                    result=(
+                        "The stage tool-call budget was exhausted, but the Executor could not produce a factual progress report "
+                        "even after compacting the history and retrying. The task is paused with its checkpoint preserved."
+                    ),
+                    error=None,
+                )
+                return
 
             # Preserve the exact checkpoint and mark why execution paused.
             # Do not discard pending calls or change the current phase.
