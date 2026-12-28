@@ -1287,3 +1287,88 @@ def test_failed_recovery_action_waits_and_probes_before_escalation(monkeypatch, 
     )
     assert result[0] == ("restart_container" if bash_available else "recovery_failed")
     assert events == ["restart", ("sleep", 15.0), "verify"]
+
+def test_completed_operation_rejected_input_enters_diagnostic_recovery(monkeypatch):
+    from agent import db
+    from agent import sandbox_manager as sandbox_module
+
+    class Manager:
+        def get_active_operation(self, conversation_id):
+            assert conversation_id == "conversation-1"
+            return {
+                "operation_id": "terminal-op",
+                "state": "running",
+                "session": "main",
+                "command": "npm run dev",
+                "output": "VITE ready",
+                "cursor": 17,
+                "started_at": 1000.0,
+                "last_output_at": 1010.0,
+            }
+
+        def get_operation(self, conversation_id, operation_id, **kwargs):
+            assert operation_id == "terminal-op"
+            return {
+                "state": "completed",
+                "stdout": "server stopped",
+                "stderr": "",
+                "cursor": 29,
+                "exit_code": 0,
+            }
+
+    monkeypatch.setattr(sandbox_module, "sandbox_manager", Manager())
+    monkeypatch.setattr(
+        db, "get_task",
+        lambda task_id: {"id": task_id, "conversation_id": "conversation-1"},
+    )
+    monkeypatch.setattr(core, "_record_tool_debug_trace", lambda *args, **kwargs: None)
+    monkeypatch.setattr(db, "update_terminal_diagnostic", lambda *args, **kwargs: {})
+    dispatch_calls = []
+
+    def failed_input(name, arguments, **kwargs):
+        dispatch_calls.append((name, arguments))
+        raise RuntimeError("Operation is not accepting input (state=completed)")
+
+    monkeypatch.setattr(core, "dispatch_tool", failed_input)
+    diagnostic_calls = []
+
+    def reset_from_diagnostic(task_id, conversation_id, result, **kwargs):
+        diagnostic_calls.append((task_id, conversation_id, result, kwargs))
+        assert result["operation_id"] == "terminal-op"
+        assert result["_terminal_command"] == "npm run dev"
+        assert result["_force_session_recovery"] is True
+        assert kwargs["diagnostic_actions"][0]["result"]["natural_completion"] is True
+        return (
+            "reset_bash_session",
+            "The completed operation left a stale Bash session.",
+            "diag-1",
+            [],
+            kwargs["diagnostic_actions"] + [{"action": "reset_bash_session"}],
+            {"state": "reset", "verified": True},
+        )
+
+    monkeypatch.setattr(core, "_run_terminal_diagnostic", reset_from_diagnostic)
+
+    result = core._dispatch_tool_for_task(
+        "terminal", {"command": "echo hello"}, "task-1"
+    )
+
+    assert len(dispatch_calls) == 1  # The rejected input is never replayed automatically.
+    assert len(diagnostic_calls) == 1
+    assert result["state"] == "reset"
+    assert result["_terminal_diagnostic_intervened"] is True
+    assert "The attempted terminal input was not sent" in result["_terminal_text"]
+    assert "retry the intended command" in result["_terminal_text"]
+
+
+def test_completed_terminal_input_error_match_is_narrow_and_handles_exception_groups():
+    assert core._is_completed_terminal_input_error(
+        RuntimeError("Operation is not accepting input (state=completed)")
+    )
+    assert not core._is_completed_terminal_input_error(
+        RuntimeError("Operation is not accepting input (state=running)")
+    )
+    assert not core._is_completed_terminal_input_error(
+        RuntimeError("Permission denied")
+    )
+\n
