@@ -1614,6 +1614,31 @@ def _compact_history_for_progress_report(messages, state, task, goal, model):
     })
 
 
+def _generate_stage_progress_report_with_recovery(
+    messages, stage, state, task, reasoning=True, model=None,
+):
+    """Use the shared factual-report retry cycle, then compact once and retry it."""
+    report = _generate_stage_progress_report(
+        messages, stage, model, reasoning=reasoning,
+    )
+    if report:
+        return report
+    _compact_history_for_progress_report(
+        messages, state, task,
+        str((stage or {}).get("task_prompt") or (stage or {}).get("description") or ""),
+        model,
+    )
+    return _generate_stage_progress_report(
+        messages, stage, model, reasoning=reasoning,
+    )
+
+
+def _reset_executor_stage_round_budget(state):
+    """Reset the configurable Executor round budget for a new stage assignment."""
+    state["round"] = 0
+    return 0
+
+
 def _tool_activity_summary(tool_name, arguments, payload):
     """Short, UI-safe live description of an actual tool call and its result."""
     label = _tool_activity_label(tool_name, arguments)
@@ -3691,7 +3716,7 @@ def _update_project_knowledge_after_stage(
         {"role": "system", "content": (
             "You are the Project Planner. Write the accepted-stage handoff in English. Translate any non-English narrative from the Executor report into English, preserving exact identifiers, paths, commands, and evidence literals. Turn the report into a concise, factual accepted-stage handoff. "
             "The handoff is visible to the Executor. Include only facts about this accepted stage: completed work, files created/changed, architecture changes, contracts, actual verification, and known limitations. Never include the original user request, overall project goal, future plan stages, or unaccepted work. Do not invent facts or claim checks were run. If the report is vague, keep the handoff cautious. "
-            "An automatically collected changed_files list is supplied: account for every listed path. State what the report actually establishes about each file; do not infer undocumented changes. Return Markdown only."
+            "An automatically collected changed_files list is supplied as supporting scope information, not as a requirement to update every listed file. State only what the report actually establishes; do not infer undocumented changes. Return Markdown only."
         )},
         {"role": "user", "content": json.dumps({
             "accepted_stage": stage,
@@ -3706,11 +3731,13 @@ def _update_project_knowledge_after_stage(
     project_knowledge.save_handoff(root, task_id, str(stage.get("id") or "stage"), handoff)
     writer_response = _planner_chat_with_reasoning_fallback([
         {"role": "system", "content": (
-            "You maintain current Project Knowledge in Markdown. All generated Project Knowledge must be in English. Translate non-English narrative in the accepted handoff into English, while preserving exact identifiers, paths, commands, code, and evidence literals. Update only documents materially affected by this accepted stage. "
+            "You maintain current Project Knowledge in Markdown. All generated Project Knowledge must be in English. Translate non-English narrative in the accepted handoff into English, while preserving exact identifiers, paths, commands, code, and evidence literals. First determine whether the accepted stage introduced materially important project knowledge changes. Important changes include architecture or component responsibilities, public/internal contracts, dependencies, project structure or entry points, build/run/test workflows, and significant design decisions. "
+            "Do not update Project Knowledge for formatting-only, mechanical, or minor syntax edits that do not change these facts. An empty changed_files list does not prohibit an update when the accepted handoff establishes an important change; a non-empty list does not by itself require one. "
+            "Use changed_files as a scope hint to locate affected knowledge, not as a per-file update checklist. Update only documents materially affected by important changes, and ensure the relevant current facts are represented. "
             "Translate non-English narrative in existing documents into English while preserving exact identifiers, paths, commands, code, and evidence literals. "
-            "For EVERY path in changed_files, inspect and update all relevant Project Knowledge entries. Ensure each changed path is represented with its current role in architecture.md or the relevant knowledge document. Replace stale descriptions and obsolete facts with the current facts from the accepted handoff; do not append contradictory versions or accumulate old information. "
-            "For a project_discovery stage, architecture.md MUST be refreshed from the verified current project map, including correcting or removing obsolete paths and components, even when contracts.md and decisions.md do not need changes. "
-            "Keep unrelated documents semantically unchanged; preserve all still-valid knowledge; remove or correct stale statements; keep decisions history "
+            "Replace stale descriptions and obsolete facts with the current facts from the accepted handoff; do not append contradictory versions or accumulate old information. "
+            "For a project_discovery stage, refresh architecture.md from the verified current project map, correcting or removing obsolete paths and components when the verified map materially changes the documented structure. "
+            Keep unrelated documents semantically unchanged; preserve all still-valid knowledge; remove or correct stale statements; keep decisions history "
             "only for significant decisions and rationale. Do not copy small implementation details into global knowledge. "
             "Return zero or more blocks in the form <knowledge file=\"architecture.md\">COMPLETE NEW MARKDOWN</knowledge>. Update only architecture.md, contracts.md, or decisions.md. Never update project_brief.md: it is a static Planner-owned placeholder and must not contain the original request, overall goal, or remaining plan. Return no unchanged documents, commentary, or JSON."
         )},
@@ -7796,22 +7823,21 @@ class Agent:
                         recent_failures = state.get("tool_failure_history", [])
                         if explicit_transition_reason:
                             set_activity("Подготавливаю переход от Direct к Plan")
-                            progress_prompt = (
-                                "Produce a factual progress report for the Direct-to-Plan handoff. "
-                                "List only work actually performed, files actually changed, observations, "
-                                "commands/checks actually run and their outcomes, and unresolved facts. "
-                                "Do not propose future work, describe how work should have been done, or include reasoning. "
-                                "Preserve exact paths, identifiers, errors and evidence. Be concise."
-                            )
-                            report_messages = list(messages) + [{"role": "user", "content": progress_prompt}]
-                            report_response = _client_chat(
-                                report_messages, None, reasoning=reasoning,
+                            direct_report_stage = {
+                                "id": "direct_execution",
+                                "description": str(task.get("user_message") or "Direct execution"),
+                                "task_prompt": str(task.get("user_message") or ""),
+                            }
+                            progress_report = _generate_stage_progress_report_with_recovery(
+                                messages, direct_report_stage, state,
+                                task, reasoning=reasoning,
                                 model=(checkpoint.get("model") or state.get("executor_model") or "qwen3.5:9b"),
                             )
-                            report_message = report_response.get("message", {}) if isinstance(report_response, dict) else {}
-                            progress_report = str(report_message.get("content") or "").strip()
                             if not progress_report:
-                                raise RuntimeError("Executor could not produce a factual Direct-to-Plan progress report")
+                                raise RuntimeError(
+                                    "Executor could not produce a factual Direct-to-Plan progress report "
+                                    "after the shared report and compaction recovery cycle"
+                                )
                             plan_request = (
                                 "Create a NEW plan only for the remaining work. Preserve and reuse work already completed; "
                                 "do not schedule completed actions again. The following report describes the current state.\n\n"
@@ -8434,6 +8460,7 @@ class Agent:
                                 state["messages"] = messages
                                 state["plan"] = plan
                                 state["phase"] = "loop"
+                                round_index = _reset_executor_stage_round_budget(state)
                                 save_checkpoint(state)
                                 phase = "loop"
                                 round_index += 1
@@ -8552,6 +8579,7 @@ class Agent:
                                 state["plan"] = plan
                                 state["messages"] = []
                                 state["phase"] = "loop"
+                                round_index = _reset_executor_stage_round_budget(state)
                                 save_checkpoint(state)
                                 phase = "loop"
                                 round_index += 1
@@ -8755,6 +8783,7 @@ class Agent:
                             state["unresolved_tool_contract_errors"] = []
                             state["stage_revision_history"] = {}
                             state["executor_stage_id"] = None
+                            round_index = _reset_executor_stage_round_budget(state)
                             save_checkpoint(state)
                             if current_step(plan) is None:
                                 finalized = finalize(model_result)
@@ -8836,22 +8865,11 @@ class Agent:
             limited_stage = current_step(plan)
             if limited_stage is not None and not isinstance(state.get("pending_stage_review"), dict):
                 state["review_step_results"] = True
-                progress_report = _generate_stage_progress_report(
-                    messages, limited_stage,
-                    str(state.get("executor_model") or checkpoint.get("model") or ""),
+                progress_report = _generate_stage_progress_report_with_recovery(
+                    messages, limited_stage, state, task,
                     reasoning=reasoning,
+                    model=str(state.get("executor_model") or checkpoint.get("model") or ""),
                 )
-                if not progress_report:
-                    _compact_history_for_progress_report(
-                        messages, state, task,
-                        str(limited_stage.get("task_prompt") or limited_stage.get("description") or ""),
-                        str(state.get("executor_model") or checkpoint.get("model") or ""),
-                    )
-                    progress_report = _generate_stage_progress_report(
-                        messages, limited_stage,
-                        str(state.get("executor_model") or checkpoint.get("model") or ""),
-                        reasoning=reasoning,
-                    )
                 if progress_report:
                     state["pending_stage_review"] = {
                         "step_id": limited_stage["id"],
