@@ -1365,6 +1365,12 @@ def test_completed_terminal_input_error_match_is_narrow_and_handles_exception_gr
     assert core._is_completed_terminal_input_error(
         RuntimeError("Operation is not accepting input (state=completed)")
     )
+    assert core._is_completed_terminal_input_error(
+        ExceptionGroup(
+            "wrapped SWE-ReX error",
+            [RuntimeError("Operation is not accepting input (state=completed)")],
+        )
+    )
     assert not core._is_completed_terminal_input_error(
         RuntimeError("Operation is not accepting input (state=running)")
     )
