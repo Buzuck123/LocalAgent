@@ -1377,4 +1377,4 @@ def test_completed_terminal_input_error_match_is_narrow_and_handles_exception_gr
     assert not core._is_completed_terminal_input_error(
         RuntimeError("Permission denied")
     )
-\n
+
