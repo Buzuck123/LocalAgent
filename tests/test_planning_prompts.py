@@ -313,7 +313,12 @@ def test_accepted_stage_knowledge_refresh_receives_automatic_changed_file_list(m
     assert applied["architecture.md"] == "# Current architecture"
     assert '"src/main.ts"' in calls[0][1]["content"]
     assert '"src/engine/index.ts"' in calls[1][1]["content"]
-    assert "For EVERY path in changed_files" in calls[1][0]["content"]
+    writer_prompt = calls[1][0]["content"]
+    assert "materially important project knowledge changes" in writer_prompt
+    assert "formatting-only, mechanical, or minor syntax edits" in writer_prompt
+    assert "changed_files as a scope hint" in writer_prompt
+    assert "does not by itself require one" in writer_prompt
+    assert "For EVERY path in changed_files" not in writer_prompt
 
 
 
@@ -356,3 +361,43 @@ def test_project_knowledge_refresh_creates_non_recursive_read_only_direct_subtas
     assert denied["ok"] is False
     assert "cannot create another" in denied["error"]
     assert len(submit_calls) == 1
+
+
+def test_progress_report_recovery_compacts_and_retries_shared_report_cycle(monkeypatch):
+    reports = [None, "Completed the remaining Direct work; build passed."]
+    report_calls = []
+    compactions = []
+
+    def fake_report(messages, stage, model, reasoning=True):
+        report_calls.append((stage, model, reasoning))
+        return reports.pop(0)
+
+    def fake_compact(messages, state, task, goal, model):
+        compactions.append((goal, model))
+        messages[:] = [{"role": "system", "content": "compacted"}]
+
+    monkeypatch.setattr(core, "_generate_stage_progress_report", fake_report)
+    monkeypatch.setattr(core, "_compact_history_for_progress_report", fake_compact)
+    messages = [{"role": "system", "content": "direct history"}]
+    state = {}
+    task = {"user_message": "Fix the project"}
+
+    report = core._generate_stage_progress_report_with_recovery(
+        messages, {"id": "direct_execution", "task_prompt": "Fix the project"},
+        state, task, reasoning=True, model="executor-model",
+    )
+
+    assert report == "Completed the remaining Direct work; build passed."
+    assert len(report_calls) == 2
+    assert compactions == [("Fix the project", "executor-model")]
+    assert messages == [{"role": "system", "content": "compacted"}]
+
+
+def test_new_executor_assignment_resets_stage_round_budget():
+    state = {"round": 47, "other_checkpoint_value": "preserved"}
+
+    round_index = core._reset_executor_stage_round_budget(state)
+
+    assert round_index == 0
+    assert state["round"] == 0
+    assert state["other_checkpoint_value"] == "preserved"
