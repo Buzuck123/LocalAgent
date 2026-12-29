@@ -104,7 +104,7 @@ def test_network_command_health_check_retries_once_after_degraded_probe():
         {"state": "degraded", "probe_error": "temporary DNS failure"},
         {"state": "online"},
     ])
-    manager._probe_proxy_from_sandbox = lambda runtime: next(probes)
+    manager._probe_proxy_from_sandbox = lambda runtime, **kwargs: next(probes)
     ensured = []
     manager._proxy_manager.ensure = lambda network, force=False: ensured.append((network, force)) or {"state": "ready"}
     assert manager._ensure_network_proxy(object(), "pip install example") == {"state": "online"}
@@ -116,7 +116,7 @@ def test_network_command_is_blocked_if_bounded_proxy_retry_stays_degraded():
     from agent.sandbox_manager import SandboxManager, SandboxError
     manager = SandboxManager(command_runner=lambda *a, **k: None)
     manager._uses_default_runner = True
-    manager._probe_proxy_from_sandbox = lambda runtime: {"state": "degraded", "probe_error": "SOCKS handshake failed"}
+    manager._probe_proxy_from_sandbox = lambda runtime, **kwargs: {"state": "degraded", "probe_error": "SOCKS handshake failed"}
     manager._proxy_manager.ensure = lambda network, force=False: {"state": "ready"}
     with pytest.raises(SandboxError, match="Интернет песочницы недоступен"):
         manager._ensure_network_proxy(object(), "apt-get update")
