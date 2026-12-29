@@ -735,8 +735,12 @@ def _planner_executor_capabilities_prompt(task: dict | None = None) -> str:
         "Conditional control capabilities (not ordinary Executor work tools):",
         "- request_plan_transition is available only to a Direct/simple Executor when the remaining work genuinely becomes multi-stage.",
         "- request_project_knowledge_update is a Planner control action for linked Projects; it creates a separate read-only Direct research subtask.",
-        "Computer and runtime environment:",
-        capability_catalog_prompt(),
+        "Executor computer, browser, network, filesystem, and runtime rules:",
+        (
+            SYSTEM_PROMPT.split("\\nCOMPUTER\\n", 1)[1]
+            if "\\nCOMPUTER\\n" in SYSTEM_PROMPT
+            else capability_catalog_prompt()
+        ),
     ])
     return "\n".join(lines)
 
@@ -3642,7 +3646,7 @@ The Executor report is an account from another LLM of work performed for this st
 
 DIAGNOSIS AND AVAILABLE TOOLS
 
-Use the diagnostic tools provided on this review turn as appropriate: terminal, ask_model, load_file_for_model, get_tool_result, and Project Discovery when the task is linked to a Project. These tools are for inspecting evidence, analyzing explicitly supplied files, retrieving prior tool output, and running existing checks. The available tool schemas are the same Executor tool definitions applicable to this task; their presence does not expand your role.
+Use the diagnostic tools provided on this review turn as appropriate: terminal, ask_model, load_file_for_model, get_tool_result, publish_file, and Project Discovery when the task is linked to a Project. These tools are for inspecting evidence, analyzing explicitly supplied files, retrieving prior tool output, and running existing checks. The available tool schemas are the same Executor tool definitions applicable to this task; their presence does not expand your role.
 
 You may use the terminal to inspect relevant files, run existing tests/builds/linters/application commands, and examine logs or runtime output when proportionate to the current stage. If the stage is expected to create files, check that the expected files exist and are non-empty. For code, run syntax/build checks and tests when they are part of the stage result or the Executor reports that tests were created or run. For tables or databases, inspect their structure and basic integrity. Use the exact task_project_root supplied in the review context; do not inspect or alter parent/shared workspace paths. Never claim that a check ran unless you actually ran it or its result was supplied. Terminal access is for diagnosis only. Discovering a problem does not authorize you to fix it. If a check cannot run or exposes a problem, investigate enough to identify the concrete cause and impact, then choose a decision that sends the correction to the Executor. Do not repair the test runner, dependencies, scripts, configuration, or application yourself. Do not create commits, switch branches, reset, clean, rebase, or rewrite Git history; LocalAgent manages stage checkpoints.
 
@@ -8547,7 +8551,7 @@ class Agent:
                             plan, active_step, model_result,
                             reasoning=reasoning,
                             task_id=task_id,
-                                     result_archive=state.get("tool_result_archive", {}),
+                            result_archive=state.get("tool_result_archive", {}),
                             planner_model=state.get("planner_model") or "bonsai2.5-27b",
                         )
                         state.pop("pending_stage_review", None)
@@ -8685,7 +8689,7 @@ class Agent:
                                         "if a local stage revision is unlikely to help."
                                     ),
                                     task_id=task_id,
-                                     result_archive=state.get("tool_result_archive", {}),
+                            result_archive=state.get("tool_result_archive", {}),
                                     planner_model=state.get("planner_model") or "bonsai2.5-27b",
                                 )
                                 choice = decision["decision"]
@@ -8715,7 +8719,7 @@ class Agent:
                                             "Do not repeat any previous task prompt."
                                         ),
                                         task_id=task_id,
-                                     result_archive=state.get("tool_result_archive", {}),
+                            result_archive=state.get("tool_result_archive", {}),
                                         planner_model=state.get("planner_model") or "bonsai2.5-27b",
                                     )
                                     choice = decision["decision"]
@@ -8848,7 +8852,7 @@ class Agent:
                                             "Choose revise_plan, reconsider the entire remaining plan, and propose a different route to the original goal."
                                         ),
                                         task_id=task_id,
-                                     result_archive=state.get("tool_result_archive", {}),
+                            result_archive=state.get("tool_result_archive", {}),
                                         planner_model=state.get("planner_model") or "bonsai2.5-27b",
                                     )
                                 except (ValueError, TypeError, KeyError) as exc:
