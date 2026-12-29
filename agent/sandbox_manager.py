@@ -619,6 +619,12 @@ print(json.dumps(result))
                 if record is None:
                     runtime_session = "localagent_" + suffix
                     runtime.ensure_session(runtime_session)
+                    # Every PTY receives the SWE-ReX auth token in its initial
+                    # environment. Clear it from each named shell before running
+                    # model-controlled commands, just as get_runtime() does for main.
+                    cleared = runtime.run("unset SWEREX_AUTH_TOKEN", session=runtime_session, timeout=10)
+                    if cleared.get("exit_code") != 0 or cleared.get("timed_out"):
+                        raise SandboxError("Failed to clear the SWE-ReX authentication token from the background Bash session.")
                     db.upsert_background_terminal_session(
                         conversation_id, session_id, runtime_session, "",
                         command, "starting", 0,

@@ -76,6 +76,10 @@ def test_background_terminal_runs_in_its_own_session_and_polls_incrementally(mon
             runtime_calls.append(("ensure", session))
             return True
 
+        def run(self, command, *, session, timeout):
+            runtime_calls.append(("run", session, command))
+            return {"exit_code": 0, "timed_out": False}
+
         def start_operation(self, command, *, session, timeout=None, idempotency_key=None):
             runtime_calls.append(("start", session, command, idempotency_key))
             return {"operation_id": "remote-bg-op", "state": "running"}
@@ -121,6 +125,7 @@ def test_background_terminal_runs_in_its_own_session_and_polls_incrementally(mon
     assert session.startswith("bg_")
     runtime_session = "localagent_" + session.removeprefix("bg_")
     assert ("ensure", runtime_session) in runtime_calls
+    assert ("run", runtime_session, "unset SWEREX_AUTH_TOKEN") in runtime_calls
     assert any(call[0] == "start" and call[1] == runtime_session for call in runtime_calls)
     assert any(call[0] == "poll" and call[2] == runtime_session for call in runtime_calls)
     assert all(call[1] != "main" for call in runtime_calls if call[0] in {"start", "poll"})
