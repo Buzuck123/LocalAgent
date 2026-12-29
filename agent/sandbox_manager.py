@@ -616,6 +616,11 @@ print(json.dumps(result))
                 )
                 session_id = "bg_" + suffix
                 record = db.get_background_terminal_session(conversation_id, session_id)
+                recovered_start_intent = bool(
+                    record and not record.get("operation_id")
+                    and record.get("state") == "starting"
+                    and record.get("command") == command
+                )
                 if record is None:
                     runtime_session = "localagent_" + suffix
                     runtime.ensure_session(runtime_session)
@@ -639,6 +644,11 @@ print(json.dumps(result))
                     )
             else:
                 record = db.get_background_terminal_session(conversation_id, session_id)
+                recovered_start_intent = bool(
+                    record and not record.get("operation_id")
+                    and record.get("state") == "starting"
+                    and record.get("command") == command
+                )
                 if record is None:
                     available = db.list_background_terminal_sessions(conversation_id)
                     return {
@@ -685,7 +695,8 @@ print(json.dumps(result))
             if command:
                 # Keep network health checks inside this named PTY; probing the
                 # primary shell would collide with a concurrently running terminal.
-                self._ensure_network_proxy(runtime, command, session=runtime_session)
+                if not recovered_start_intent:
+                    self._ensure_network_proxy(runtime, command, session=runtime_session)
                 # Persist intent before remote start. If the controller crashes
                 # after start_operation, retrying the same idempotency key uses
                 # the same PTY and lets SWE-ReX return the original operation.
