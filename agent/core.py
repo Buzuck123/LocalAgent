@@ -5237,12 +5237,9 @@ def _create_plan_with_retries(user_message, max_attempts=3, reasoning=True, atta
                     )
                 else:
                     tool_result = {"ok": False, "error": "This control action is not available to the Planner."}
-                planner_messages.append({
-                    "role": "tool",
-                    "tool_call_id": str(planner_call.get("id") or uuid.uuid4().hex),
-                    "name": tool_name,
-                    "content": json.dumps(tool_result, ensure_ascii=False, default=str),
-                })
+                planner_messages.append(_build_planner_tool_result_message(
+                    planner_call, tool_name, tool_result,
+                ))
             continue
         content = planner_message.get("content", "") if isinstance(planner_message, dict) else ""
         planner_messages.append({"role": "assistant", "content": str(content or "")})
