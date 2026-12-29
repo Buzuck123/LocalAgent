@@ -305,7 +305,8 @@ def estimate_tokens(messages: list[dict[str, Any]], model: str | None = None,
 def context_growth_forecast(messages: list[dict[str, Any]], num_ctx: int, *,
                             expected_output_tokens: int | None = None,
                             model: str | None = None,
-                            exact_counter: Callable[[list[dict[str, Any]]], int | None] | None = None) -> dict[str, Any]:
+                            exact_counter: Callable[[list[dict[str, Any]]], int | None] | None = None,
+                            fallback_additional_tokens: int = 0) -> dict[str, Any]:
     """Return current and projected context usage without mutating history.
 
     Use a provider-native counter when supplied; fall back to the conservative
@@ -324,6 +325,10 @@ def context_growth_forecast(messages: list[dict[str, Any]], num_ctx: int, *,
             pass
     if current is None:
         current = estimate_tokens(messages, model=model)
+        try:
+            current += max(0, int(fallback_additional_tokens or 0))
+        except (TypeError, ValueError):
+            pass
     recent_tool_chars = [
         len(str(m.get("content", ""))) for m in messages[-8:]
         if isinstance(m, dict) and m.get("role") == "tool"

@@ -840,16 +840,34 @@ def _estimate_context_media_tokens(messages):
 
 
 def _context_exact_counter(model: str | None):
-    """Return a best-effort provider-native prompt counter for context forecasts."""
+    """Return a provider-native counter aligned with the actual chat request."""
     try:
         client = _task_client()
         counter = getattr(client, "_count_prompt_tokens", None)
-        if not callable(counter):
+        sanitizer = getattr(client, "_safe_messages", None)
+        if not callable(counter) or not callable(sanitizer):
             return None
         selected = str(model or getattr(client, "model", "") or "")
         if not selected:
             return None
-        return lambda messages: counter(selected, messages, tools=None, reasoning=True)
+        tool_schema_text = json.dumps(TOOL_DEFINITIONS, ensure_ascii=False, default=str)
+
+        def count(messages):
+            # Forecast callers append the tool catalog as a system-message
+            # budget envelope. For the provider's exact endpoint, send it as
+            # the real OpenAI tools field instead, matching the generation call.
+            source = [
+                message for message in messages
+                if not (
+                    isinstance(message, dict)
+                    and message.get("role") == "system"
+                    and message.get("content") == tool_schema_text
+                )
+            ]
+            safe_messages = sanitizer(source, selected, tools=TOOL_DEFINITIONS)
+            return counter(selected, safe_messages, tools=TOOL_DEFINITIONS, reasoning=True)
+
+        return count
     except Exception:
         return None
 
@@ -996,6 +1014,7 @@ def _finalize_pending_ask_model_result(state, messages, selected_model, checkpoi
         expected_output_tokens=refreshed_predict,
         model=selected_model,
         exact_counter=_context_exact_counter(selected_model),
+        fallback_additional_tokens=_estimate_context_media_tokens(messages),
     )
 
 
@@ -8173,6 +8192,7 @@ class Agent:
                         expected_output_tokens=model_predict,
                         model=selected_model,
                         exact_counter=_context_exact_counter(selected_model),
+        fallback_additional_tokens=_estimate_context_media_tokens(messages),
                     )
                 context_stats = measure_context()
                 state["context_stats"] = context_stats
@@ -8351,6 +8371,7 @@ class Agent:
                         expected_output_tokens=model_predict,
                         model=selected_model,
                         exact_counter=_context_exact_counter(selected_model),
+        fallback_additional_tokens=_estimate_context_media_tokens(messages),
                     )
                     post_compaction_stats = state["context_stats_after_compaction"]
                     if isinstance(state.get("pending_ask_model_results"), list):
