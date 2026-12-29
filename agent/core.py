@@ -737,8 +737,8 @@ def _planner_executor_capabilities_prompt(task: dict | None = None) -> str:
         "- request_project_knowledge_update is a Planner control action for linked Projects; it creates a separate read-only Direct research subtask.",
         "Executor computer, browser, network, filesystem, and runtime rules:",
         (
-            SYSTEM_PROMPT.split("\\nCOMPUTER\\n", 1)[1]
-            if "\\nCOMPUTER\\n" in SYSTEM_PROMPT
+            SYSTEM_PROMPT.split("\nCOMPUTER\n", 1)[1]
+            if "\nCOMPUTER\n" in SYSTEM_PROMPT
             else capability_catalog_prompt()
         ),
     ])
