@@ -4735,6 +4735,16 @@ def _planning_context_snapshot(plan, state=None, messages=None):
     }
 
 
+def _build_planner_tool_result_message(planner_call, tool_name, tool_result):
+    """Build a Planner control-action receipt using the canonical tool-message schema."""
+    return {
+        "role": "tool",
+        "tool_call_id": str(planner_call.get("id") or uuid.uuid4().hex),
+        "tool_name": tool_name,
+        "content": json.dumps(tool_result, ensure_ascii=False, default=str),
+    }
+
+
 def _build_stage_review_followup(
     decision, plan, step, executor_report, *, reasoning=True, task_id=None,
     planner_model="bonsai2.5-27b", reviewer_messages=None,
@@ -4952,12 +4962,9 @@ def _build_stage_review_followup(
                 )
             else:
                 tool_result = {"ok": False, "error": "This control action is not available to the Planner."}
-            messages.append({
-                "role": "tool",
-                "tool_call_id": str(planner_call.get("id") or uuid.uuid4().hex),
-                "name": tool_name,
-                "content": json.dumps(tool_result, ensure_ascii=False, default=str),
-            })
+            messages.append(_build_planner_tool_result_message(
+                planner_call, tool_name, tool_result,
+            ))
         response = _planner_chat_with_reasoning_fallback(
             messages, planner_followup_tools, reasoning=reasoning, model=planner_model,
         )
