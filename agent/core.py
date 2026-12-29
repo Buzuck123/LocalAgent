@@ -839,21 +839,6 @@ def _estimate_context_media_tokens(messages):
     return total
 
 
-def _context_exact_counter(model: str | None):
-    """Return a best-effort provider-native prompt counter for context forecasts."""
-    try:
-        client = _task_client()
-        counter = getattr(client, "_count_prompt_tokens", None)
-        if not callable(counter):
-            return None
-        selected = str(model or getattr(client, "model", "") or "")
-        if not selected:
-            return None
-        return lambda messages: counter(selected, messages, tools=None, reasoning=True)
-    except Exception:
-        return None
-
-
 def _model_context_budget(model: str | None, checkpoint: dict | None = None) -> tuple[int, int]:
     """Resolve context from the active provider, never from a stale task snapshot.
 
@@ -995,7 +980,6 @@ def _finalize_pending_ask_model_result(state, messages, selected_model, checkpoi
         [*messages, tool_budget_message], refreshed_limit,
         expected_output_tokens=refreshed_predict,
         model=selected_model,
-        exact_counter=_context_exact_counter(selected_model),
     )
 
 
@@ -8172,7 +8156,6 @@ class Agent:
                         [*messages, tool_budget_message], num_ctx,
                         expected_output_tokens=model_predict,
                         model=selected_model,
-                        exact_counter=_context_exact_counter(selected_model),
                     )
                 context_stats = measure_context()
                 state["context_stats"] = context_stats
@@ -8350,7 +8333,6 @@ class Agent:
                         [*messages, tool_budget_message], num_ctx,
                         expected_output_tokens=model_predict,
                         model=selected_model,
-                        exact_counter=_context_exact_counter(selected_model),
                     )
                     post_compaction_stats = state["context_stats_after_compaction"]
                     if isinstance(state.get("pending_ask_model_results"), list):
