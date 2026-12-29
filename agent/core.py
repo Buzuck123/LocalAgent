@@ -8192,7 +8192,7 @@ class Agent:
                         expected_output_tokens=model_predict,
                         model=selected_model,
                         exact_counter=_context_exact_counter(selected_model),
-        fallback_additional_tokens=_estimate_context_media_tokens(messages),
+                        fallback_additional_tokens=_estimate_context_media_tokens(messages),
                     )
                 context_stats = measure_context()
                 state["context_stats"] = context_stats
@@ -8371,7 +8371,7 @@ class Agent:
                         expected_output_tokens=model_predict,
                         model=selected_model,
                         exact_counter=_context_exact_counter(selected_model),
-        fallback_additional_tokens=_estimate_context_media_tokens(messages),
+                        fallback_additional_tokens=_estimate_context_media_tokens(messages),
                     )
                     post_compaction_stats = state["context_stats_after_compaction"]
                     if isinstance(state.get("pending_ask_model_results"), list):
