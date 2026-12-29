@@ -127,6 +127,21 @@ def init_db():
         CREATE INDEX IF NOT EXISTS idx_tool_operations_task
             ON tool_operations(task_id);
 
+        CREATE TABLE IF NOT EXISTS background_terminal_sessions (
+            conversation_id TEXT NOT NULL,
+            session_id TEXT NOT NULL,
+            runtime_session TEXT NOT NULL,
+            operation_id TEXT,
+            command TEXT NOT NULL DEFAULT '',
+            state TEXT NOT NULL DEFAULT 'starting',
+            cursor INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY(conversation_id, session_id),
+            FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_background_terminal_sessions_conversation
+            ON background_terminal_sessions(conversation_id, created_at);
         CREATE TABLE IF NOT EXISTS conversation_sandboxes (
             conversation_id TEXT PRIMARY KEY,
             container_id TEXT NOT NULL UNIQUE,
@@ -273,6 +288,64 @@ def init_db():
         # SQLite auto-checkpointing remains enabled; retry on next startup.
         import logging
         logging.getLogger(__name__).warning("SQLite startup maintenance deferred: %s", exc)
+
+def upsert_background_terminal_session(
+    conversation_id: str, session_id: str, runtime_session: str,
+    operation_id: str, command: str, state: str, cursor: int = 0,
+) -> dict:
+    ts = now()
+    with _lock, connect() as con:
+        con.execute(
+            """INSERT INTO background_terminal_sessions
+               (conversation_id, session_id, runtime_session, operation_id, command, state, cursor, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(conversation_id, session_id) DO UPDATE SET
+                 runtime_session=excluded.runtime_session, operation_id=excluded.operation_id,
+                 command=excluded.command, state=excluded.state, cursor=excluded.cursor,
+                 updated_at=excluded.updated_at""",
+            (conversation_id, session_id, runtime_session, operation_id, command, state, int(cursor), ts, ts),
+        )
+    return get_background_terminal_session(conversation_id, session_id)
+
+
+def get_background_terminal_session(conversation_id: str, session_id: str) -> dict | None:
+    with connect() as con:
+        row = con.execute(
+            "SELECT * FROM background_terminal_sessions WHERE conversation_id=? AND session_id=?",
+            (conversation_id, session_id),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def list_background_terminal_sessions(conversation_id: str) -> list[dict]:
+    with connect() as con:
+        rows = con.execute(
+            "SELECT session_id, state, command, updated_at FROM background_terminal_sessions "
+            "WHERE conversation_id=? ORDER BY created_at",
+            (conversation_id,),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def update_background_terminal_session(
+    conversation_id: str, session_id: str, *, cursor: int | None = None,
+    state: str | None = None,
+) -> None:
+    fields, values = [], []
+    if cursor is not None:
+        fields.append("cursor=?"); values.append(max(0, int(cursor)))
+    if state is not None:
+        fields.append("state=?"); values.append(str(state))
+    if not fields:
+        return
+    fields.append("updated_at=?"); values.append(now())
+    with _lock, connect() as con:
+        con.execute(
+            "UPDATE background_terminal_sessions SET " + ", ".join(fields) +
+            " WHERE conversation_id=? AND session_id=?",
+            (*values, conversation_id, session_id),
+        )
+
 
 def get_sandbox(conversation_id: str) -> dict | None:
     with connect() as con:

@@ -25,6 +25,46 @@ def test_default_terminal_uses_single_facade_and_hides_operation_id(monkeypatch)
     assert calls == [("conversation-1", "sleep 60", None, "tool-operation-1")]
 
 
+def test_background_terminal_tool_is_registered_and_exposes_raw_process_fields():
+    definition = next(
+        item for item in tools.TOOL_DEFINITIONS
+        if item["function"]["name"] == "run_terminal_background"
+    )
+    assert set(definition["function"]["parameters"]["properties"]) == {"command", "session_id", "timeout"}
+    from agent.core import _model_visible_tool_result, _planner_executor_capabilities_prompt, _reviewer_tools_for_task
+    raw = {
+        "session_id": "bg_123", "operation_id": "op-123", "exit_code": 0,
+        "cursor": 42, "stdout": "ready", "runtime_session": "internal-name",
+    }
+    assert _model_visible_tool_result("run_terminal_background", raw) == {
+        "session_id": "bg_123", "operation_id": "op-123", "exit_code": 0,
+        "cursor": 42, "stdout": "ready",
+    }
+    assert "run_terminal_background" in _planner_executor_capabilities_prompt({"checkpoint_json": "{}"})
+    assert "run_terminal_background" in {
+        item["function"]["name"] for item in _reviewer_tools_for_task({"checkpoint_json": "{}"})
+    }
+
+
+def test_background_terminal_dispatch_routes_to_manager(monkeypatch):
+    calls = []
+
+    class Manager:
+        def run_terminal_background(self, conversation_id, command, **kwargs):
+            calls.append((conversation_id, command, kwargs))
+            return {"ok": True, "session_id": "bg-1", "state": "running"}
+
+    monkeypatch.setattr("agent.sandbox_manager.sandbox_manager", Manager())
+    result = tools.dispatch_tool(
+        "run_terminal_background", {"command": "python -m http.server 8000"},
+        conversation_id="conversation-bg", idempotency_key="tool-bg-1",
+    )
+    assert result["session_id"] == "bg-1"
+    assert calls == [("conversation-bg", "python -m http.server 8000", {
+        "session_id": None, "timeout": None, "idempotency_key": "tool-bg-1",
+    })]
+
+
 def test_terminal_tool_catalog_exposes_no_control_subtools():
     names = {item["function"]["name"] for item in tools.TOOL_DEFINITIONS}
     assert "terminal" in names

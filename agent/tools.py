@@ -496,6 +496,30 @@ def copy_workspace_file(source: str, destination: str, overwrite: bool = False,
 
 TOOL_DEFINITIONS = [
     {"type": "function", "function": {
+        "name": "run_terminal_background",
+        "description": (
+            "Run or inspect a command in an independent persistent Bash session, separate from the primary terminal. "
+            "Call with command and no session_id to create a new background session and start the command. "
+            "The call waits up to 15 seconds and returns the current process state and newly available output. "
+            "Call with session_id and no command to retrieve only new output and current status. "
+            "Call with both to start another command in that session only after its previous command has finished; it never sends interactive stdin. "
+            "Several background sessions can run concurrently and do not occupy the primary terminal. "
+            "The session_id is returned on first launch and remains valid across LocalAgent restarts while the sandbox container survives. "
+            "The result includes operation_id, exit_code, cursor, timing and process state. "
+            "An unknown session_id returns the available background session IDs. "
+            "This tool does not stop or interrupt processes and cannot manage the primary terminal."
+        ),
+        "parameters": {"type": "object", "properties": {
+            "command": {"type": "string", "maxLength": 100000,
+                        "description": "Command to start. Omit or use an empty string with session_id to poll for new output."},
+            "session_id": {"type": "string",
+                           "description": "Background session ID returned by a previous call. Omit to create a new session."},
+            "timeout": {"type": ["integer", "null"], "minimum": 1, "maximum": 600, "default": None,
+                        "description": "Optional remote operation timeout in seconds."}},
+            "additionalProperties": False}}},
+
+
+    {"type": "function", "function": {
         "name": "discover_project_context",
         "description": ("Ask an isolated lookup for stage-usable project architecture, contracts, prior accepted handoffs, or design decisions. The original project brief and full task plan are intentionally excluded. "
                         "Use when you need project-level information not included in the current stage Context Package. This does not inspect source files; "
@@ -682,6 +706,15 @@ def _dispatch_tool_impl(name: str, arguments: dict[str, Any], *, task_id: str | 
             model=executor_model,
         )
         return {"ok": True, "project_id": current_task["project_id"], "answer": answer}
+    if name == "run_terminal_background":
+        from .sandbox_manager import sandbox_manager
+        if not conversation_id:
+            raise ValueError("Background terminal requires a conversation-scoped sandbox")
+        return sandbox_manager.run_terminal_background(
+            conversation_id, arguments.get("command", ""),
+            session_id=arguments.get("session_id"), timeout=arguments.get("timeout"),
+            idempotency_key=idempotency_key,
+        )
     if name == "terminal":
         from .sandbox_manager import sandbox_manager
         if not conversation_id:

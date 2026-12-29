@@ -86,6 +86,7 @@ LANGUAGE POLICY — STRICT
 
 COMPUTER
 - `terminal` is the computer interface: a persistent Linux container with Bash, a writable filesystem, Python and ordinary command-line programs. Use it for file editing, scripts, data processing, package installation, HTTP requests, web search and browser automation. `load_file_for_model` is only for direct model inspection, and `publish_file` only delivers a finished file.
+- `run_terminal_background` starts or polls independent named Bash sessions for long-running services such as game servers or web servers. Use it when another task must continue in parallel: first call with a command and no session_id, then poll using the returned session_id. It never sends interactive input or manages the primary terminal.
 - Never diagnose, interrupt, reset, or recover the terminal environment. If a command appears stuck, wait for the controller's diagnostic agent; it owns all environment diagnosis and recovery.
 - A completed terminal call returns its available output, not a separate exit code. Judge success from the output and subsequent observations.
 - If a command is still running, the controller waits internally. Provide text through `command` only when the terminal reports a genuine interactive input prompt.
@@ -230,6 +231,11 @@ def _model_visible_tool_result(tool_name: str, result):
     """Remove controller/runtime metadata before evidence or retrieval reaches the LLM."""
     if not isinstance(result, dict):
         return result
+    if tool_name == "run_terminal_background":
+        # The independent process tool deliberately exposes these fields so
+        # the model can poll a session and inspect its process exit state.
+        return {key: value for key, value in result.items()
+                if not key.startswith("_") and key != "runtime_session"}
     if tool_name in _TERMINAL_CONTROL_TOOLS and ("_terminal_text" in result or "_terminal_output" in result):
         # Retrieval uses the captured output, not the potentially shortened screen preview.
         output = result.get("_terminal_output")
@@ -2840,7 +2846,7 @@ def _dispatch_tool_for_task(name, arguments, task_id, idempotency_key=None,
     _record_tool_debug_trace(task_id, "tool_call", {"name": name, "arguments": arguments})
     started = time.monotonic()
     try:
-        if name in {"terminal", "terminal_start", "terminal_poll", "terminal_input",
+        if name in {"terminal", "run_terminal_background", "terminal_start", "terminal_poll", "terminal_input",
                     "terminal_resize", "load_file_for_model", "publish_file"}:
             task = db.get_task(task_id) if task_id else None
             if not task:

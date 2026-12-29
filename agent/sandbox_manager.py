@@ -570,6 +570,211 @@ print(json.dumps(result))
                 "created_at": result.get("created_at"), "command": command, "timeout": timeout,
                 "expects_continuation": incomplete_input, "background": True}
 
+    def run_terminal_background(
+        self, conversation_id: str, command: str = "", *, session_id: str | None = None,
+        timeout: int | None = None, idempotency_key: str | None = None,
+        wait_seconds: float = 15.0,
+    ) -> dict[str, Any]:
+        """Run or poll a command in an isolated, durable Bash session."""
+        if not isinstance(command, str) or "\x00" in command or len(command) > 100_000:
+            raise ValueError("command must be a string of at most 100000 characters without NUL bytes")
+        command = command.strip()
+        if timeout is not None and (
+            isinstance(timeout, bool) or not isinstance(timeout, int) or not 1 <= timeout <= 600
+        ):
+            raise ValueError("timeout must be between 1 and 600 seconds")
+        if not session_id and not command:
+            return {"ok": False, "error": "Provide a command to start a new background session, or a session_id to inspect an existing one."}
+
+        if command:
+            syntax = subprocess.run(
+                ["bash", "-n", "-c", command],
+                capture_output=True, text=True, timeout=5, check=False,
+            )
+            if syntax.returncode:
+                return {
+                    "ok": False, "state": "failed", "exit_code": 2,
+                    "stdout": syntax.stdout or "",
+                    "stderr": (syntax.stderr or "Invalid Bash syntax")[:4000],
+                    "duration_seconds": 0.0, "timed_out": False, "interrupted": False,
+                    "cursor": 0, "started_at": None, "finished_at": None,
+                    "syntax_error": True,
+                }
+
+        with self._lock_for(conversation_id):
+            runtime = self.get_runtime(conversation_id)
+            if not session_id:
+                # The tool journal supplies a stable idempotency key. Deriving
+                # the public session ID from it lets retries find the same PTY.
+                suffix = (
+                    hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()[:32]
+                    if idempotency_key else secrets.token_hex(16)
+                )
+                session_id = "bg_" + suffix
+                record = db.get_background_terminal_session(conversation_id, session_id)
+                if record is None:
+                    runtime_session = "localagent_" + suffix
+                    runtime.ensure_session(runtime_session)
+                    db.upsert_background_terminal_session(
+                        conversation_id, session_id, runtime_session, "",
+                        command, "starting", 0,
+                    )
+                    record = db.get_background_terminal_session(conversation_id, session_id)
+                elif record.get("operation_id"):
+                    # Replaying the same journaled tool call polls its original
+                    # operation instead of starting a duplicate process.
+                    return self._poll_background_terminal(
+                        runtime, conversation_id, session_id, record,
+                        wait_seconds=wait_seconds,
+                    )
+            else:
+                record = db.get_background_terminal_session(conversation_id, session_id)
+                if record is None:
+                    available = db.list_background_terminal_sessions(conversation_id)
+                    return {
+                        "ok": False,
+                        "error": f"Background session {session_id!r} was not found.",
+                        "available_sessions": [item["session_id"] for item in available],
+                    }
+
+            runtime_session = str(record["runtime_session"])
+            operation_id = str(record.get("operation_id") or "")
+            previous_result = None
+            if command and operation_id:
+                try:
+                    current = runtime.get_operation(
+                        operation_id, session=runtime_session,
+                        cursor=int(record.get("cursor") or 0),
+                        max_output_chars=1_048_576, wait_timeout=0,
+                    )
+                except Exception as exc:
+                    return {
+                        "ok": False, "session_id": session_id, "operation_id": operation_id,
+                        "state": "unavailable",
+                        "error": "The background Bash session or operation is no longer available: "
+                                 f"{type(exc).__name__}: {str(exc)[:500]}",
+                        "available_sessions": [item["session_id"] for item in db.list_background_terminal_sessions(conversation_id)],
+                    }
+                current_state = str(current.get("state") or "running")
+                current_cursor = int(current.get("next_cursor", record.get("cursor", 0)) or 0)
+                if current_state not in {"completed", "failed", "timed_out", "interrupted"}:
+                    db.update_background_terminal_session(
+                        conversation_id, session_id, cursor=current_cursor, state=current_state,
+                    )
+                    return self._background_terminal_result(
+                        session_id, operation_id, current, cursor=current_cursor,
+                        busy=True, command=record.get("command"),
+                    )
+                previous_result = {
+                    "state": current_state, "exit_code": current.get("exit_code"),
+                    "stdout": str(current.get("output") or ""),
+                    "stderr": str(current.get("failure_reason") or ""),
+                    "cursor": current_cursor,
+                }
+
+            if command:
+                # Persist intent before remote start. If the controller crashes
+                # after start_operation, retrying the same idempotency key uses
+                # the same PTY and lets SWE-ReX return the original operation.
+                db.upsert_background_terminal_session(
+                    conversation_id, session_id, runtime_session, "",
+                    command, "starting", 0,
+                )
+                starter = getattr(runtime, "start_operation", None)
+                if not callable(starter):
+                    raise SandboxError("The connected SandboxRuntime does not support background operations.")
+                shell_command = "export GIT_PAGER=cat PAGER=cat GIT_TERMINAL_PROMPT=0\n" + command
+                started = starter(
+                    shell_command, session=runtime_session, timeout=timeout,
+                    idempotency_key=idempotency_key,
+                )
+                operation_id = str(started.get("operation_id") or "")
+                if not operation_id:
+                    raise SandboxError("SWE-ReX did not return an operation_id for the background command.")
+                db.upsert_background_terminal_session(
+                    conversation_id, session_id, runtime_session, operation_id,
+                    command, str(started.get("state") or "running"), 0,
+                )
+                record = db.get_background_terminal_session(conversation_id, session_id)
+            elif not operation_id:
+                return {
+                    "ok": False, "session_id": session_id,
+                    "error": "This background session has no command to inspect. Provide a command to start one.",
+                }
+
+            result = self._poll_background_terminal(
+                runtime, conversation_id, session_id, record,
+                wait_seconds=wait_seconds,
+            )
+            if previous_result is not None:
+                result["previous_process"] = previous_result
+            return result
+
+    def _poll_background_terminal(
+        self, runtime, conversation_id, session_id, record, *, wait_seconds: float = 15.0,
+    ) -> dict[str, Any]:
+        operation_id = str(record.get("operation_id") or "")
+        if not operation_id:
+            return {"ok": False, "session_id": session_id, "state": "starting",
+                    "error": "The background command has not yet returned an operation ID."}
+        cursor = int(record.get("cursor") or 0)
+        started_wait = time.monotonic()
+        latest: dict[str, Any] = {}
+        while True:
+            remaining = max(0.0, float(wait_seconds) - (time.monotonic() - started_wait))
+            try:
+                latest = runtime.get_operation(
+                    operation_id, session=str(record["runtime_session"]), cursor=cursor,
+                    max_output_chars=1_048_576, wait_timeout=min(2.0, remaining),
+                )
+            except Exception as exc:
+                return {
+                    "ok": False, "session_id": session_id, "operation_id": operation_id,
+                    "state": "unavailable",
+                    "error": "The background Bash session or operation is unavailable: "
+                             f"{type(exc).__name__}: {str(exc)[:500]}",
+                }
+            state = str(latest.get("state") or "running")
+            cursor = int(latest.get("next_cursor", cursor) or cursor)
+            db.update_background_terminal_session(
+                conversation_id, session_id, cursor=cursor, state=state,
+            )
+            if state in {"completed", "failed", "timed_out", "interrupted"} or remaining <= 0:
+                break
+        return self._background_terminal_result(
+            session_id, operation_id, latest, cursor=cursor,
+            command=record.get("command"),
+        )
+
+    @staticmethod
+    def _background_terminal_result(
+        session_id: str, operation_id: str, result: dict[str, Any], *,
+        cursor: int, busy: bool = False, command: str | None = None,
+    ) -> dict[str, Any]:
+        state = str(result.get("state") or "running")
+        output = str(result.get("output") or result.get("stdout") or "")
+        failure = str(result.get("failure_reason") or result.get("stderr") or "")
+        started_at = result.get("started_at")
+        finished_at = result.get("finished_at")
+        duration = None
+        if isinstance(started_at, (int, float)) and isinstance(finished_at, (int, float)):
+            duration = max(0.0, round(finished_at - started_at, 3))
+        payload = {
+            "ok": True, "session_id": session_id, "operation_id": operation_id,
+            "state": state, "exit_code": result.get("exit_code"),
+            "stdout": output, "stderr": failure, "output_stream": "combined",
+            "duration_seconds": duration, "timed_out": state == "timed_out",
+            "interrupted": state == "interrupted", "cursor": cursor,
+            "started_at": started_at, "finished_at": finished_at,
+            "stdout_truncated": bool(result.get("output_truncated", False)),
+        }
+        if command:
+            payload["command"] = command
+        if busy:
+            payload["busy"] = True
+            payload["error"] = "The previous command is still running; no new command was started."
+        return payload
+
     @staticmethod
     def _looks_like_interactive_prompt(output: str) -> bool:
         """Recognize common CLI input prompts when SWE-ReX still reports running.
