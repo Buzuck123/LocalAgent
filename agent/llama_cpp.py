@@ -660,7 +660,14 @@ class LlamaCppClient:
                     "request_id": request_id,
                     "parent_request_id": parent_request_id,
                     "model": selected, "message": message,
-                    "usage": usage, "finish_reason": finish_reason, "provider": "llama_cpp",
+                    "usage": usage,
+                    "context_limit_tokens": int(context_limit),
+                    "estimated_prompt_tokens": estimated_prompt_tokens,
+                    "actual_prompt_tokens": int(usage.get("prompt_tokens")) if usage.get("prompt_tokens") is not None else None,
+                    "estimation_error_tokens": estimation_error_tokens,
+                    "estimation_error_ratio": estimation_error_ratio,
+                    "prompt_estimate_source": prompt_estimate_source,
+                    "finish_reason": finish_reason, "provider": "llama_cpp",
                 })
                 if message.get("thinking") and db._debug_setting_enabled(
                     "debug_llm_trace", getattr(settings, "debug_llm_trace", False)
