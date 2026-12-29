@@ -40,9 +40,11 @@ def test_controller_returns_explicit_blocker_for_non_terminal_tools(monkeypatch)
 def test_controller_allows_only_terminal_control_tools_during_active_operation():
     assert "terminal" in core._TERMINAL_CONTROL_TOOLS
     assert "terminal_poll" in core._TERMINAL_CONTROL_TOOLS
+    assert "run_terminal_background" in core._INDEPENDENT_SESSION_TOOLS
     assert "ask_model" not in core._TERMINAL_CONTROL_TOOLS
     assert "load_file_for_model" not in core._TERMINAL_CONTROL_TOOLS
     assert "publish_file" not in core._TERMINAL_CONTROL_TOOLS
+    assert "ask_model" not in core._INDEPENDENT_SESSION_TOOLS
 
 
 def test_sandbox_manager_detects_in_memory_active_operation_and_blocks_session_use():

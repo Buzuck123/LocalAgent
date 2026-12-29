@@ -1216,6 +1216,10 @@ _TERMINAL_CONTROL_TOOLS = {
     "terminal_resize",
 }
 
+# These tools use their own named PTYs and remain safe while the primary
+# terminal is occupied by a long-running command.
+_INDEPENDENT_SESSION_TOOLS = {"run_terminal_background"}
+
 
 def _is_safe_terminal_recovery_call(tool_name, arguments, conversation_id):
     """The executor has no polling, interruption, or recovery bypass; diagnostics own them."""
@@ -7618,7 +7622,8 @@ class Agent:
                             # proceed until it finishes; all other tools receive an
                             # explicit blocker instead of touching the busy session.
                             blocker = None
-                            if name not in _TERMINAL_CONTROL_TOOLS:
+                            if (name not in _TERMINAL_CONTROL_TOOLS
+                                    and name not in _INDEPENDENT_SESSION_TOOLS):
                                 blocker = _active_terminal_operation_blocker(cid)
                             elif name == "terminal":
                                 blocker = _active_terminal_operation_blocker(
