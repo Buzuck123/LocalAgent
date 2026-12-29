@@ -28,6 +28,9 @@ class LlamaCppClient:
         self._active_lock = threading.RLock()
         self._active_responses: dict[str, object] = {}
         self._recovery_required = False
+        # None = not yet determined; False = endpoint explicitly unsupported.
+        self._input_token_count_supported: bool | None = None
+        self._input_token_count_retry_after = 0.0
         self.last_generation_stats = {
             "active": False, "tokens_per_second": None, "eval_count": 0,
             "eval_duration": 0, "model": self.model,
