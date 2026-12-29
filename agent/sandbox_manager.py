@@ -760,15 +760,20 @@ print(json.dumps(result))
                 }
             state = str(latest.get("state") or "running")
             cursor = int(latest.get("next_cursor", cursor) or cursor)
-            db.update_background_terminal_session(
-                conversation_id, session_id, cursor=cursor, state=state,
-            )
             if state in {"completed", "failed", "timed_out", "interrupted"} or remaining <= 0:
                 break
-        return self._background_terminal_result(
+        # Commit the cursor only after this poll has a complete return payload.
+        # If LocalAgent crashes while waiting, the next call can replay output
+        # from the last acknowledged cursor instead of silently skipping it.
+        payload = self._background_terminal_result(
             session_id, operation_id, latest, cursor=cursor,
             command=record.get("command"),
         )
+        db.update_background_terminal_session(
+            conversation_id, session_id, cursor=cursor,
+            state=str(latest.get("state") or "running"),
+        )
+        return payload
 
     @staticmethod
     def _background_terminal_result(
