@@ -259,7 +259,7 @@ def estimate_tokens(messages: list[dict[str, Any]], model: str | None = None,
                     text_value = part.get("text")
                     if isinstance(text_value, str):
                         parts.append(text_value)
-            return "\\n".join(parts)
+            return "\n".join(parts)
         if isinstance(value, dict):
             # Some providers wrap text in a single typed object.
             if str(value.get("type") or "").lower() in {"text", "input_text"}:
@@ -275,7 +275,7 @@ def estimate_tokens(messages: list[dict[str, Any]], model: str | None = None,
         if tool_calls:
             text_parts.append(json.dumps(tool_calls, ensure_ascii=False, default=str))
         overhead += 32
-    text = "\\n".join(text_parts)
+    text = "\n".join(text_parts)
     if tokenizer is not None:
         try:
             return max(1, int(tokenizer(text)) + overhead)
