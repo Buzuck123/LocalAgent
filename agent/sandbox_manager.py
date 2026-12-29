@@ -337,7 +337,9 @@ class SandboxManager:
             self._runtimes[conversation_id] = runtime
             return runtime
 
-    def _probe_proxy_from_sandbox(self, runtime: SandboxRuntime) -> dict[str, Any]:
+    def _probe_proxy_from_sandbox(
+        self, runtime: SandboxRuntime, *, session: str = "main",
+    ) -> dict[str, Any]:
         """Probe DNS, SOCKS5 and Privoxy egress from the actual sandbox network."""
         script = r'''import json, socket, urllib.request
 host = "localagent-xray-proxy.dns.podman"
@@ -389,7 +391,7 @@ print(json.dumps(result))
 '''
         try:
             command = "python3 -c " + shlex.quote(script)
-            result = runtime.run(command, session="main", timeout=25)
+            result = runtime.run(command, session=session, timeout=25)
             payload = json.loads(result.get("stdout") or "{}") if result.get("exit_code") == 0 else {
                 "error": str(result.get("stderr") or "proxy probe failed")[:400]
             }
@@ -500,17 +502,19 @@ print(json.dumps(result))
 
         return any(walk(tree) for tree in trees)
 
-    def _ensure_network_proxy(self, runtime: SandboxRuntime, command: str) -> dict[str, Any] | None:
+    def _ensure_network_proxy(
+        self, runtime: SandboxRuntime, command: str, *, session: str = "main",
+    ) -> dict[str, Any] | None:
         if (not getattr(settings, "sandbox_proxy_required", True)
                 or not self._command_requires_network(command) or not self._uses_default_runner):
             return None
         try:
-            status = self._probe_proxy_from_sandbox(runtime)
+            status = self._probe_proxy_from_sandbox(runtime, session=session)
             if status.get("state") == "online":
                 return status
             # One controlled lifecycle recheck/start and one bounded health retry.
             self._proxy_manager.ensure(settings.sandbox_network, force=True)
-            status = self._probe_proxy_from_sandbox(runtime)
+            status = self._probe_proxy_from_sandbox(runtime, session=session)
             if status.get("state") == "online":
                 return status
             raise SandboxError(
@@ -673,6 +677,9 @@ print(json.dumps(result))
                 }
 
             if command:
+                # Keep network health checks inside this named PTY; probing the
+                # primary shell would collide with a concurrently running terminal.
+                self._ensure_network_proxy(runtime, command, session=runtime_session)
                 # Persist intent before remote start. If the controller crashes
                 # after start_operation, retrying the same idempotency key uses
                 # the same PTY and lets SWE-ReX return the original operation.

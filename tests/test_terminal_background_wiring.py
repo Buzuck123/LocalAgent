@@ -65,6 +65,85 @@ def test_background_terminal_dispatch_routes_to_manager(monkeypatch):
     })]
 
 
+def test_background_terminal_runs_in_its_own_session_and_polls_incrementally(monkeypatch):
+    from agent.sandbox_manager import SandboxManager
+
+    records = {}
+    runtime_calls = []
+
+    class Runtime:
+        def ensure_session(self, session):
+            runtime_calls.append(("ensure", session))
+            return True
+
+        def start_operation(self, command, *, session, timeout=None, idempotency_key=None):
+            runtime_calls.append(("start", session, command, idempotency_key))
+            return {"operation_id": "remote-bg-op", "state": "running"}
+
+        def get_operation(self, operation_id, **kwargs):
+            runtime_calls.append(("poll", operation_id, kwargs["session"], kwargs["cursor"]))
+            return {
+                "state": "completed", "output": "server ready", "exit_code": 0,
+                "next_cursor": 12, "started_at": 10.0, "finished_at": 11.5,
+            }
+
+    runtime = Runtime()
+    monkeypatch.setattr("agent.sandbox_manager.db.get_background_terminal_session",
+                        lambda cid, sid: records.get((cid, sid)))
+    def upsert(cid, sid, runtime_session, operation_id, command, state, cursor):
+        record = {
+            "conversation_id": cid, "session_id": sid, "runtime_session": runtime_session,
+            "operation_id": operation_id, "command": command, "state": state, "cursor": cursor,
+        }
+        records[(cid, sid)] = record
+        return record
+    monkeypatch.setattr("agent.sandbox_manager.db.upsert_background_terminal_session", upsert)
+    def update(cid, sid, *, cursor=None, state=None):
+        records[(cid, sid)]["cursor"] = cursor
+        records[(cid, sid)]["state"] = state
+    monkeypatch.setattr("agent.sandbox_manager.db.update_background_terminal_session", update)
+    monkeypatch.setattr("agent.sandbox_manager.db.list_background_terminal_sessions", lambda cid: [])
+    manager = SandboxManager(runtime_factory=lambda **kwargs: runtime,
+                             command_runner=lambda *args, **kwargs: None)
+    manager.get_runtime = lambda cid: runtime
+    manager._ensure_network_proxy = lambda runtime, command, *, session="main": None
+
+    result = manager.run_terminal_background(
+        "conversation-bg", "python -m http.server 8000",
+        idempotency_key="tool-operation-bg", wait_seconds=0,
+    )
+    assert result["state"] == "completed"
+    assert result["exit_code"] == 0
+    assert result["stdout"] == "server ready"
+    assert result["cursor"] == 12
+    assert result["duration_seconds"] == 1.5
+    session = result["session_id"]
+    assert session.startswith("bg_")
+    runtime_session = "localagent_" + session.removeprefix("bg_")
+    assert ("ensure", runtime_session) in runtime_calls
+    assert any(call[0] == "start" and call[1] == runtime_session for call in runtime_calls)
+    assert any(call[0] == "poll" and call[2] == runtime_session for call in runtime_calls)
+    assert all(call[1] != "main" for call in runtime_calls if call[0] in {"start", "poll"})
+
+
+def test_background_terminal_unknown_session_lists_only_background_sessions(monkeypatch):
+    from agent.sandbox_manager import SandboxManager
+
+    class Runtime:
+        pass
+
+    monkeypatch.setattr("agent.sandbox_manager.db.get_background_terminal_session", lambda cid, sid: None)
+    monkeypatch.setattr("agent.sandbox_manager.db.list_background_terminal_sessions", lambda cid: [
+        {"session_id": "bg-one"}, {"session_id": "bg-two"},
+    ])
+    manager = SandboxManager(runtime_factory=lambda **kwargs: Runtime(),
+                             command_runner=lambda *args, **kwargs: None)
+    manager.get_runtime = lambda cid: Runtime()
+    result = manager.run_terminal_background("conversation-bg", session_id="missing")
+    assert result["ok"] is False
+    assert result["available_sessions"] == ["bg-one", "bg-two"]
+
+
 def test_terminal_tool_catalog_exposes_no_control_subtools():
     names = {item["function"]["name"] for item in tools.TOOL_DEFINITIONS}
     assert "terminal" in names
