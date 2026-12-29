@@ -1571,3 +1571,38 @@ def test_stage_report_is_archived_before_compaction_can_reference_it():
         and item.get("scope_id") == scope_id
         for item in archive
     )
+
+
+def test_estimate_tokens_ignores_multimodal_payload_and_counts_text_parts():
+    from agent.context import estimate_tokens
+
+    text_only = [{"role": "user", "content": [{"type": "text", "text": "Describe this image"}]}]
+    with_payload = [{"role": "user", "content": [
+        {"type": "text", "text": "Describe this image"},
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64," + ("A" * 200000)}},
+    ]}]
+    assert estimate_tokens(with_payload) == estimate_tokens(text_only)
+
+
+def test_context_growth_forecast_prefers_provider_exact_counter():
+    from agent.context import context_growth_forecast
+
+    messages = [{"role": "user", "content": "a prompt"}]
+    stats = context_growth_forecast(
+        messages, 10000, model="local-model",
+        exact_counter=lambda supplied: 321,
+    )
+    assert stats["estimated_tokens"] == 321
+    assert stats["estimate_kind"] == "provider_exact"
+
+
+def test_context_growth_forecast_falls_back_when_provider_counter_unavailable():
+    from agent.context import context_growth_forecast
+
+    messages = [{"role": "user", "content": "a prompt"}]
+    stats = context_growth_forecast(
+        messages, 10000, model="local-model",
+        exact_counter=lambda supplied: None,
+    )
+    assert stats["estimated_tokens"] > 0
+    assert stats["estimate_kind"] == "conservative_script_aware_heuristic"

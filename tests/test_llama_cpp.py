@@ -621,3 +621,48 @@ def test_generation_budget_prefers_exact_server_token_count(monkeypatch):
     assert opener.payload["max_tokens"] == 24893
     assert client.last_generation_stats["estimated_prompt_tokens"] == 40643
     assert client.last_generation_stats["prompt_estimate_source"] == "llama_cpp_exact"
+
+
+def test_input_token_counter_retries_after_transient_failure(monkeypatch):
+    import time
+    from agent.llama_cpp import LlamaCppClient
+
+    client = LlamaCppClient()
+    calls = []
+    def fake_request(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("Cannot connect to llama.cpp: temporary timeout")
+        return {"input_tokens": 123}
+
+    monkeypatch.setattr(client, "_json_request", fake_request)
+    assert client._count_prompt_tokens("model", [{"role": "user", "content": "hello"}]) is None
+    assert client._input_token_count_supported is not False
+    # Expire the short backoff without sleeping.
+    client._input_token_count_retry_after = time.monotonic() - 1
+    assert client._count_prompt_tokens("model", [{"role": "user", "content": "hello"}]) == 123
+    assert len(calls) == 2
+
+
+def test_input_token_counter_disables_only_on_explicit_unsupported_status(monkeypatch):
+    from agent.llama_cpp import LlamaCppClient
+
+    client = LlamaCppClient()
+    monkeypatch.setattr(
+        client, "_json_request",
+        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("llama.cpp HTTP 404: not found")),
+    )
+    assert client._count_prompt_tokens("model", [{"role": "user", "content": "hello"}]) is None
+    assert client._input_token_count_supported is False
+
+
+def test_input_token_counter_retries_after_malformed_response(monkeypatch):
+    from agent.llama_cpp import LlamaCppClient
+
+    client = LlamaCppClient()
+    responses = iter([{}, {"input_tokens": 77}])
+    monkeypatch.setattr(client, "_json_request", lambda *args, **kwargs: next(responses))
+    assert client._count_prompt_tokens("model", [{"role": "user", "content": "hello"}]) is None
+    assert client._input_token_count_supported is not False
+    client._input_token_count_retry_after = 0
+    assert client._count_prompt_tokens("model", [{"role": "user", "content": "hello"}]) == 77

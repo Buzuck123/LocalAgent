@@ -242,13 +242,40 @@ def estimate_tokens(messages: list[dict[str, Any]], model: str | None = None,
     """
     text_parts = []
     overhead = 0
+
+    def textual_content(value: Any) -> str:
+        # OpenAI multimodal content is a list of typed parts. Include text parts
+        # only; image/audio payloads (often large base64 strings) are accounted
+        # for separately by the media estimator and are not ordinary text.
+        if isinstance(value, str):
+            return value
+        if isinstance(value, list):
+            parts = []
+            for part in value:
+                if not isinstance(part, dict):
+                    continue
+                part_type = str(part.get("type") or "").lower()
+                if part_type in {"text", "input_text"}:
+                    text_value = part.get("text")
+                    if isinstance(text_value, str):
+                        parts.append(text_value)
+            return "\\n".join(parts)
+        if isinstance(value, dict):
+            # Some providers wrap text in a single typed object.
+            if str(value.get("type") or "").lower() in {"text", "input_text"}:
+                return str(value.get("text") or "")
+            return ""
+        return ""
+
     for message in messages:
         if not isinstance(message, dict):
             continue
-        text_parts.append(str(message.get("content", "")))
-        text_parts.append(str(message.get("tool_calls", "")))
+        text_parts.append(textual_content(message.get("content", "")))
+        tool_calls = message.get("tool_calls")
+        if tool_calls:
+            text_parts.append(json.dumps(tool_calls, ensure_ascii=False, default=str))
         overhead += 32
-    text = "\n".join(text_parts)
+    text = "\\n".join(text_parts)
     if tokenizer is not None:
         try:
             return max(1, int(tokenizer(text)) + overhead)
@@ -277,10 +304,26 @@ def estimate_tokens(messages: list[dict[str, Any]], model: str | None = None,
 
 def context_growth_forecast(messages: list[dict[str, Any]], num_ctx: int, *,
                             expected_output_tokens: int | None = None,
-                            model: str | None = None) -> dict[str, Any]:
-    """Return current and projected context usage without mutating history."""
+                            model: str | None = None,
+                            exact_counter: Callable[[list[dict[str, Any]]], int | None] | None = None) -> dict[str, Any]:
+    """Return current and projected context usage without mutating history.
+
+    Use a provider-native counter when supplied; fall back to the conservative
+    local estimator when the provider endpoint is unavailable.
+    """
     limit = max(1, int(num_ctx or 1))
-    current = estimate_tokens(messages, model=model)
+    current = None
+    estimate_kind = "conservative_script_aware_heuristic"
+    if exact_counter is not None:
+        try:
+            exact = exact_counter(messages)
+            if exact is not None and int(exact) >= 0:
+                current = int(exact)
+                estimate_kind = "provider_exact"
+        except Exception:
+            pass
+    if current is None:
+        current = estimate_tokens(messages, model=model)
     recent_tool_chars = [
         len(str(m.get("content", ""))) for m in messages[-8:]
         if isinstance(m, dict) and m.get("role") == "tool"
@@ -299,7 +342,7 @@ def context_growth_forecast(messages: list[dict[str, Any]], num_ctx: int, *,
         "expected_growth_tokens": expected,
         "projected_tokens": projected,
         "projected_ratio": round(projected / limit, 4),
-        "estimate_kind": "conservative_script_aware_heuristic",
+        "estimate_kind": estimate_kind,
     }
 
 

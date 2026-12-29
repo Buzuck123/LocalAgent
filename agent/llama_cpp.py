@@ -374,6 +374,12 @@ class LlamaCppClient:
         """Ask llama.cpp to count the fully templated chat request with its own tokenizer."""
         if getattr(self, "_input_token_count_supported", None) is False:
             return None
+        # A transient server/network failure must not permanently disable the
+        # tokenizer endpoint. Avoid hammering an unavailable server on every
+        # forecast/request, but automatically retry after a short cooldown.
+        retry_after = float(getattr(self, "_input_token_count_retry_after", 0.0) or 0.0)
+        if time.monotonic() < retry_after:
+            return None
         payload = {"model": model, "messages": messages}
         if tools:
             payload["tools"] = tools
@@ -387,15 +393,27 @@ class LlamaCppClient:
                 payload=payload,
                 timeout=min(float(settings.llama_cpp_timeout), 20.0),
             )
-            count = int(result.get("input_tokens"))
-            if count < 0:
+            if not isinstance(result, dict) or "input_tokens" not in result:
+                self._input_token_count_retry_after = time.monotonic() + 5.0
                 return None
-        except Exception:
-            # Older llama.cpp builds may not expose the input-token endpoint.
-            # Fall back to the local estimate rather than blocking generation.
-            self._input_token_count_supported = False
+            count = int(result["input_tokens"])
+            if count < 0:
+                self._input_token_count_retry_after = time.monotonic() + 5.0
+                return None
+        except Exception as exc:
+            # Only an explicit missing/method-not-allowed response proves that
+            # this server build does not implement the endpoint. Timeouts,
+            # connection errors, 5xx responses and malformed responses are
+            # transient/indeterminate and remain eligible for a later retry.
+            error = str(exc).lower()
+            if "http 404" in error or "http 405" in error:
+                self._input_token_count_supported = False
+                self._input_token_count_retry_after = 0.0
+            else:
+                self._input_token_count_retry_after = time.monotonic() + 5.0
             return None
         self._input_token_count_supported = True
+        self._input_token_count_retry_after = 0.0
         return count
 
     def chat(self, messages: list[dict], tools: list[dict] | None = None,
@@ -487,6 +505,7 @@ class LlamaCppClient:
                 "messages": self._trace_safe_messages(model_messages),
                 "tools": tools or [],
                 "context_estimate": context_limit,
+                "context_limit_tokens": context_limit,
                 "estimated_prompt_tokens": estimated_prompt_tokens,
                 "prompt_estimate_source": prompt_estimate_source,
                 "provider": "llama_cpp",
@@ -596,6 +615,15 @@ class LlamaCppClient:
                 elapsed = max(0.001, time.monotonic() - started)
                 completion_tokens = int(usage.get("completion_tokens") or max(0, len(message["content"]) // 4))
                 prompt_tokens = int(usage.get("prompt_tokens") or estimated_prompt_tokens)
+                estimation_error_tokens = (
+                    prompt_tokens - estimated_prompt_tokens
+                    if estimated_prompt_tokens is not None and usage.get("prompt_tokens") is not None
+                    else None
+                )
+                estimation_error_ratio = (
+                    round(abs(estimation_error_tokens) / max(1, estimated_prompt_tokens), 4)
+                    if estimation_error_tokens is not None else None
+                )
                 self.last_generation_stats = {
                     "active": False, "model": selected, "request_id": request_id,
                     "parent_request_id": parent_request_id,
@@ -606,6 +634,10 @@ class LlamaCppClient:
                     "num_ctx": int(context_limit), "num_predict": max_output_tokens,
                     "current_prompt_tokens": prompt_tokens,
                     "estimated_prompt_tokens": estimated_prompt_tokens,
+                    "actual_prompt_tokens": int(usage.get("prompt_tokens")) if usage.get("prompt_tokens") is not None else None,
+                    "estimation_error_tokens": estimation_error_tokens,
+                    "estimation_error_ratio": estimation_error_ratio,
+                    "context_limit_tokens": int(context_limit),
                     "prompt_estimate_source": prompt_estimate_source,
                     "context_used_tokens": prompt_tokens,
                     "prompt_tokens_per_second": None,
@@ -613,6 +645,12 @@ class LlamaCppClient:
                 result = {
                     "model": selected, "message": message,
                     "eval_count": completion_tokens, "prompt_eval_count": prompt_tokens,
+                    "estimated_prompt_tokens": estimated_prompt_tokens,
+                    "actual_prompt_tokens": int(usage.get("prompt_tokens")) if usage.get("prompt_tokens") is not None else None,
+                    "estimation_error_tokens": estimation_error_tokens,
+                    "estimation_error_ratio": estimation_error_ratio,
+                    "context_limit_tokens": int(context_limit),
+                    "prompt_estimate_source": prompt_estimate_source,
                     "eval_duration": int(elapsed * 1_000_000_000),
                     "prompt_eval_duration": 0, "done": True,
                     "num_predict": max_output_tokens,
