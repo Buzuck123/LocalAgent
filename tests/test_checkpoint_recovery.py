@@ -866,3 +866,40 @@ def test_resume_continues_current_stage_without_re_reviewing_accepted_stages(mon
     assert "PRIVATE-OVERALL-GOAL-SENTINEL" not in serialized
     assert "Accepted interfaces from earlier stages." in serialized
     assert any(update.get("status") == "completed" for update in updates)
+
+
+def test_planner_control_action_receipt_uses_current_tool_message_schema():
+    tool_name = "request_project_knowledge_update"
+    tool_result = {"ok": True, "subtask_id": "subtask-123"}
+    planner_call = {
+        "id": "planner-call-123",
+        "function": {
+            "name": tool_name,
+            "arguments": {"reason": "Verify the current project structure."},
+        },
+    }
+
+    receipt = core._build_planner_tool_result_message(
+        planner_call, tool_name, tool_result,
+    )
+    definitions = [{
+        "type": "function",
+        "function": {
+            "name": tool_name,
+            "parameters": {
+                "type": "object",
+                "properties": {"reason": {"type": "string"}},
+            },
+        },
+    }]
+
+    sanitized = core._sanitize_messages_for_ollama(
+        [receipt], tool_definitions=definitions,
+    )
+
+    assert len(sanitized) == 1
+    assert sanitized[0]["role"] == "tool"
+    assert sanitized[0]["tool_name"] == tool_name
+    assert sanitized[0]["tool_call_id"] == "planner-call-123"
+    assert "name" not in sanitized[0]
+    assert json.loads(sanitized[0]["content"]) == tool_result
