@@ -1,0 +1,151 @@
+{
+  "version": 2,
+  "capabilities": [
+    {
+      "name": "Веб-поиск",
+      "example": "web-search \"запрос\" --json --limit 10",
+      "checks": {
+        "commands": [
+          "web-search"
+        ]
+      }
+    },
+    {
+      "name": "Браузер",
+      "example": "Playwright + Chromium: открытие сайтов, DOM, JavaScript, формы, взаимодействия и загрузка файлов.",
+      "checks": {
+        "python_imports": [
+          "playwright"
+        ],
+        "paths": [
+          "/opt/playwright"
+        ],
+        "playwright_browser": "chromium"
+      }
+    },
+    {
+      "name": "HTTP и API",
+      "example": "requests, httpx, aiohttp и localagent_http с поддержкой прокси через переменные окружения.",
+      "checks": {
+        "python_imports": [
+          "requests",
+          "httpx",
+          "aiohttp",
+          "localagent_http"
+        ]
+      }
+    },
+    {
+      "name": "Python и анализ данных",
+      "example": "Python, NumPy, pandas, SciPy, scikit-learn, Matplotlib, Excel и SQLAlchemy.",
+      "checks": {
+        "commands": [
+          "python3"
+        ],
+        "python_imports": [
+          "numpy",
+          "pandas",
+          "scipy",
+          "sklearn",
+          "matplotlib",
+          "openpyxl",
+          "xlsxwriter",
+          "xlrd",
+          "pyxlsb",
+          "sqlalchemy",
+          "alembic"
+        ]
+      }
+    },
+    {
+      "name": "Документы и офисные форматы",
+      "example": "DOCX, PPTX, ODT/ODS, LibreOffice, Pandoc и извлечение текста из старых офисных форматов.",
+      "checks": {
+        "commands": [
+          "libreoffice",
+          "pandoc"
+        ],
+        "python_imports": [
+          "docx",
+          "pptx",
+          "odf",
+          "pypandoc"
+        ]
+      }
+    },
+    {
+      "name": "PDF",
+      "example": "Чтение, извлечение, рендеринг и создание PDF через pypdf, PyMuPDF, pdfplumber, pdfium и ReportLab.",
+      "checks": {
+        "commands": [
+          "pdftotext",
+          "pdfinfo"
+        ],
+        "python_imports": [
+          "pypdf",
+          "fitz",
+          "pdfplumber",
+          "pypdfium2",
+          "pdfminer",
+          "reportlab"
+        ]
+      }
+    },
+    {
+      "name": "Изображения, компьютерное зрение и OCR",
+      "example": "Pillow, OpenCV, Tesseract OCR, ImageMagick и Ghostscript.",
+      "checks": {
+        "commands": [
+          "tesseract",
+          "convert",
+          "gs"
+        ],
+        "python_imports": [
+          "PIL",
+          "cv2",
+          "pytesseract"
+        ]
+      }
+    },
+    {
+      "name": "Аудио, видео и ML на CPU",
+      "example": "FFmpeg/ffprobe, PyTorch CPU, torchaudio, ONNX Runtime, librosa и pyannote.audio. GPU контейнеру не требуется.",
+      "checks": {
+        "commands": [
+          "ffmpeg",
+          "ffprobe"
+        ],
+        "python_imports": [
+          "torch",
+          "torchaudio",
+          "onnxruntime",
+          "librosa",
+          "pyannote.audio"
+        ]
+      }
+    },
+    {
+      "name": "Linux и разработка",
+      "example": "Bash, Git, curl/wget, jq, SQLite, CMake, Ninja, Node.js/npm, uv, компиляторы и системные библиотеки.",
+      "checks": {
+        "commands": [
+          "bash",
+          "git",
+          "curl",
+          "wget",
+          "jq",
+          "sqlite3",
+          "pip3",
+          "cmake",
+          "ninja",
+          "node",
+          "npm",
+          "uv",
+          "gcc",
+          "g++",
+          "make"
+        ]
+      }
+    }
+  ]
+}
