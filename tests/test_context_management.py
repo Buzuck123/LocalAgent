@@ -25,7 +25,7 @@ def test_pending_ask_model_answer_is_delivered_after_compaction_when_it_fits(mon
     monkeypatch.setattr(core, "_remaining_context_char_budget", lambda *args, **kwargs: 500)
     monkeypatch.setattr(
         core, "context_growth_forecast",
-        lambda messages, limit, expected_output_tokens=None, model=None: {"projected_ratio": 0.5},
+        lambda messages, limit, expected_output_tokens=None, model=None, **kwargs: {"projected_ratio": 0.5},
     )
     operation_id = "operation-123"
     result_id = "tr_1234567890abcdef"
@@ -68,7 +68,7 @@ def test_pending_ask_model_returns_short_error_when_answer_still_does_not_fit(mo
     monkeypatch.setattr(core, "_remaining_context_char_budget", lambda *args, **kwargs: 10)
     monkeypatch.setattr(
         core, "context_growth_forecast",
-        lambda messages, limit, expected_output_tokens=None, model=None: {"projected_ratio": 0.5},
+        lambda messages, limit, expected_output_tokens=None, model=None, **kwargs: {"projected_ratio": 0.5},
     )
     operation_id = "operation-456"
     result_id = "tr_abcdef0123456789"
